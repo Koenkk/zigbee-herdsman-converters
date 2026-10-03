@@ -733,7 +733,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withValueMax(45)
                 .withValueStep(0.5),
             e
-                .numeric("min_floor_temp_coolnig", ea.STATE_SET)
+                .numeric("min_floor_temp_cooling", ea.STATE_SET)
                 .withUnit("°C")
                 .withDescription("Minimum floor temperature while cooling (requires sensor mode floor_temp)")
                 .withValueMin(5)
@@ -1116,7 +1116,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withValueMax(45)
                 .withValueStep(0.5),
             e
-                .numeric("min_floor_temp_coolnig", ea.STATE_SET)
+                .numeric("min_floor_temp_cooling", ea.STATE_SET)
                 .withUnit("°C")
                 .withDescription("Minimum floor temperature while cooling (requires sensor mode floor_temp)")
                 .withValueMin(5)
