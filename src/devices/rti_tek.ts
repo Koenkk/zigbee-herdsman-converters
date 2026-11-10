@@ -1908,7 +1908,7 @@ const etrvZb01TemporaryManualStatus: ModernExtend = {
     isModernExtend: true,
 };
 
-const etrvZb01Definitions: DefinitionWithExtend[] = [
+export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: [{modelID: "eTRV-ZB01", manufacturerName: "Rti-Tek"}],
         model: "eTRV-ZB01",
@@ -2053,9 +2053,6 @@ const etrvZb01Definitions: DefinitionWithExtend[] = [
             },
         ],
     },
-];
-
-export const definitions: DefinitionWithExtend[] = [
     {
         zigbeeModel: ["STHZB"],
         model: "STHZB",
@@ -2208,5 +2205,4 @@ export const definitions: DefinitionWithExtend[] = [
             }
         },
     },
-    ...etrvZb01Definitions,
 ];
