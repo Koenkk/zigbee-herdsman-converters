@@ -7219,6 +7219,7 @@ export const definitions: DefinitionWithExtend[] = [
             ...lumi.lumiModernExtend.fp400SoftwareZones(),
             ...lumi.lumiModernExtend.fp400Areas(),
             ...lumi.lumiModernExtend.fp400NativeZones(),
+            lumi.lumiModernExtend.fp400Restore(),
             m.identify(),
             lumi.lumiModernExtend.lumiZigbeeOTA(),
             // Herdsman cannot parse Aqara's 0x8A/0x8B frames and answers each with a Default Response (UNSUP_COMMAND):
