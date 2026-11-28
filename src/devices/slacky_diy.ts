@@ -168,6 +168,36 @@ interface SlackyDiyLevel {
     commandResponses: never;
 }
 
+const osThermostatAlarmNames: Record<number, string> = {
+    128: "unknown fault",
+    129: "internal sensor open",
+    130: "internal sensor short",
+    131: "external sensor open",
+    132: "external sensor short",
+    133: "internal sensor timeout",
+    134: "external sensor timeout",
+    144: "internal temperature too high",
+    145: "internal temperature too low",
+    146: "external temperature too high",
+    147: "external temperature too low",
+};
+
+const osThermostatAlarmOrder = [
+    "unknown fault",
+    "internal sensor open",
+    "internal sensor short",
+    "external sensor open",
+    "external sensor short",
+    "internal sensor timeout",
+    "external sensor timeout",
+    "internal temperature too high",
+    "internal temperature too low",
+    "external temperature too high",
+    "external temperature too low",
+];
+
+const osThermostatAlarmPending = new Map<string, Set<string>>();
+
 const fzLocal = {
     thermostat_custom_fw: {
         cluster: "hvacThermostat",
@@ -269,6 +299,35 @@ const fzLocal = {
             return Object.fromEntries(daysOfWeekNums.map((d) => [`schedule_${daysOfWeek[d]}`, schedule]));
         },
     } satisfies Fz.Converter<"hvacThermostat", undefined, ["commandSetWeeklySchedule", "commandGetWeeklyScheduleRsp"]>,
+    thermostat_alarm: {
+        cluster: "genAlarms",
+        type: ["commandAlarm"],
+        convert: (model, msg, publish, options, meta) => {
+            const name = osThermostatAlarmNames[msg.data.alarmcode];
+            if (name === undefined) return;
+            const key = meta.device.ieeeAddr;
+            const pending = osThermostatAlarmPending.get(key) ?? new Set<string>();
+            pending.add(name);
+            osThermostatAlarmPending.set(key, pending);
+        },
+    } satisfies Fz.Converter<"genAlarms", undefined, ["commandAlarm"]>,
+    thermostat_alarm_count: {
+        cluster: "genAlarms",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            const count = msg.data.alarmCount;
+            if (count === undefined) return;
+            const key = meta.device.ieeeAddr;
+            const pending = osThermostatAlarmPending.get(key);
+            osThermostatAlarmPending.delete(key);
+            if (count === 0) {
+                return {fault: "none"};
+            }
+            if (pending !== undefined && pending.size === count) {
+                return {fault: osThermostatAlarmOrder.filter((n) => pending.has(n)).join(", ")};
+            }
+        },
+    } satisfies Fz.Converter<"genAlarms", undefined, ["attributeReport", "readResponse"]>,
     fancontrol_control: {
         cluster: "hvacFanCtrl",
         type: ["attributeReport", "readResponse"],
@@ -1379,7 +1438,7 @@ const air_extend = {
     },
 };
 
-const osThermostat = (programmingOperationModes: ThermostatProgrammingOperationMode[]): ModernExtend[] => [
+const osThermostat = (programmingOperationModes: ThermostatProgrammingOperationMode[], {alarms = true}: {alarms?: boolean} = {}): ModernExtend[] => [
     m.deviceAddCustomCluster("hvacThermostat", {
         name: "hvacThermostat",
         ID: Zcl.Clusters.hvacThermostat.ID,
@@ -1422,6 +1481,7 @@ const osThermostat = (programmingOperationModes: ThermostatProgrammingOperationM
         configure: [m.setupConfigureForReporting("hvacThermostat", "programingOperMode", {config: {min: 0, max: 3600, change: 0}})],
         isModernExtend: true,
     },
+    osThermostatScheduleText(true),
     m.numeric({
         name: "outdoor_temperature",
         access: "STATE_GET",
@@ -1490,9 +1550,15 @@ const osThermostat = (programmingOperationModes: ThermostatProgrammingOperationM
             return {state: {[key]: value}};
         },
     }),
+    ...(alarms ? osThermostatAlarms() : []),
 ];
 
-const osThermostatAlarmCount = () =>
+const osThermostatAlarms = (): ModernExtend[] => [
+    {
+        exposes: [e.text("fault", ea.STATE).withDescription("Active thermostat faults (sensor errors or temperature range)")],
+        fromZigbee: [fzLocal.thermostat_alarm, fzLocal.thermostat_alarm_count],
+        isModernExtend: true,
+    },
     m.numeric({
         name: "alarm_count",
         access: "STATE_GET",
@@ -1500,7 +1566,31 @@ const osThermostatAlarmCount = () =>
         attribute: "alarmCount",
         description: "Number of active thermostat alarms",
         entityCategory: "diagnostic",
-    });
+    }),
+];
+
+const osThermostatScheduleDays = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+const osThermostatScheduleText = (fetch = false): ModernExtend => {
+    const result: ModernExtend = {
+        exposes: osThermostatScheduleDays.map((day) =>
+            e.text(`schedule_${day}`, ea.STATE).withDescription(`${day.charAt(0).toUpperCase() + day.slice(1)}'s schedule`),
+        ),
+        fromZigbee: [fzLocal.thermostat_schedule],
+        isModernExtend: true,
+    };
+
+    if (fetch) {
+        result.configure = [
+            async (device) => {
+                const endpoint = device.getEndpoint(1);
+                await endpoint.command("hvacThermostat", "getWeeklySchedule", {daystoreturn: 0xff, modetoreturn: 1});
+            },
+        ];
+    }
+
+    return result;
+};
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -7486,7 +7576,7 @@ export const definitions: DefinitionWithExtend[] = [
             {model: "OS_Thermostat_r03", fingerprint: [{modelID: "OS_Thermostat_r03"}]},
             {model: "OS_Thermostat_r05", fingerprint: [{modelID: "OS_Thermostat_r05"}]},
         ],
-        extend: [...osThermostat(["setpoint", "schedule", "eco", "schedule_with_eco"]), osThermostatAlarmCount()],
+        extend: osThermostat(["setpoint", "schedule", "eco", "schedule_with_eco"]),
         ota: true,
     },
     {
@@ -7496,7 +7586,6 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Open source thermostat with external relay based on Tuya",
         extend: [
             ...osThermostat(["setpoint", "schedule", "eco", "schedule_with_eco"]),
-            osThermostatAlarmCount(),
             m.onOff({
                 powerOnBehavior: false,
                 endpointNames: ["1", "2"],
@@ -7510,7 +7599,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "OS_Thermostat_r0b",
         vendor: "Slacky-DIY",
         description: "Open source thermostat based on Tuya",
-        extend: osThermostat(["setpoint", "schedule"]),
+        extend: osThermostat(["setpoint", "schedule"], {alarms: false}),
         ota: true,
     },
 ];
