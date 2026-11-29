@@ -615,6 +615,12 @@ export const numericAttributes2Payload = async (
                     // We don't know what the value means for these devices.
                 }
                 break;
+            case "155":
+                if (["SP-EUC01"].includes(model.model)) {
+                    // Same value as attribute 0x0207 (519), but sent periodically in the 0x00F7 struct
+                    payload.consumer_connected = value === 1;
+                }
+                break;
             case "159":
                 if (["JT-BZ-01AQ/A"].includes(model.model)) {
                     payload.gas_sensitivity = getFromLookup(value, {1: "15%LEL", 2: "10%LEL"});
