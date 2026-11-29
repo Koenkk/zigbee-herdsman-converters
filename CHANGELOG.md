@@ -1,5 +1,28 @@
 # Changelog
 
+## [26.139.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.138.0...v26.139.0) (2026-11-29)
+
+
+### Features
+
+* **add:** EFEKTA_TH_Max, EFEKTA_TH_Max_LR, EFEKTA_MS_V1_A, EFEKTA_T2_v3, EFEKTA_T2_v3_LR, EFEKTA_TH_Combo_lr ([#13978](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13978)) ([9eafcf5](https://github.com/Koenkk/zigbee-herdsman-converters/commit/9eafcf592bd353505bb37ac747d2430ea288f994))
+* **add:** LS-L05E https://github.com/Koenkk/zigbee2mqtt/issues/33847 ([fe49ce4](https://github.com/Koenkk/zigbee-herdsman-converters/commit/fe49ce403a41f36f5b8f7e23599186b397d2f791))
+* **add:** Sensor Unit TP1 Z ([#13964](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13964)) ([e8ba9b0](https://github.com/Koenkk/zigbee-herdsman-converters/commit/e8ba9b0c23463671d3f43856ed5c69a5b470c24c))
+* **add:** SWDZ-1-B ([#13987](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13987)) ([66d9eb6](https://github.com/Koenkk/zigbee-herdsman-converters/commit/66d9eb6f6af42ac3475066ab07db0f47a9d4b428))
+* **add:** SY-6872860 ([#13967](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13967)) ([be380c2](https://github.com/Koenkk/zigbee-herdsman-converters/commit/be380c23ea74e07611436abaa4167c26fbe94ef8))
+* **add:** ZG-307Z, ZG-807ZP, ZG-107Z ([#13979](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13979)) ([09d75df](https://github.com/Koenkk/zigbee-herdsman-converters/commit/09d75dfc1cbf24fd9e5faf5e782ce527129a8469))
+
+
+### Bug Fixes
+
+* Danfoss Ally: fix incorrect adaptation status when valve characteristics are lost ([#13984](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13984)) ([52af258](https://github.com/Koenkk/zigbee-herdsman-converters/commit/52af2588028e5e08696930ffabcfbc96a3573bfd))
+* Eurotronic SPZB0001: report heating demand above 39% ([#13981](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13981)) ([0b21d64](https://github.com/Koenkk/zigbee-herdsman-converters/commit/0b21d64a1da141594013580767e149a14134c210))
+* **ignore:** bump the minor-patch group with 3 updates ([#13986](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13986)) ([5c68504](https://github.com/Koenkk/zigbee-herdsman-converters/commit/5c6850440fce64cdb3fc9442504f8f0239c63872))
+* Paulmann 500.54 and 503.95: fix incorrect device detection ([#13980](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13980)) ([770371f](https://github.com/Koenkk/zigbee-herdsman-converters/commit/770371f5337e958eac866601f19067be52ec5fb5))
+* Skydance WZ5_dim_2: fix colour dimming without turning on the white LEDs ([#13962](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13962)) ([0b75494](https://github.com/Koenkk/zigbee-herdsman-converters/commit/0b754943b25a0b9e542e2e2519c11503af88ed39))
+* Tuya ZT08: fix temperature occasionally reported as -6553.6 near 0 °C https://github.com/Koenkk/zigbee2mqtt/issues/33850 ([b0a32b0](https://github.com/Koenkk/zigbee-herdsman-converters/commit/b0a32b0f212ed9daea8e46e24f62df220d026962))
+* Xiaomi WS-K08E: report only single press actions for top buttons ([#13985](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13985)) ([938f9a6](https://github.com/Koenkk/zigbee-herdsman-converters/commit/938f9a6ba0a8f13fdeb436f8b851eb83b07f2de1))
+
 ## [26.138.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.137.0...v26.138.0) (2026-11-27)
 
 
