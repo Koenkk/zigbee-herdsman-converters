@@ -169,31 +169,31 @@ interface SlackyDiyLevel {
 }
 
 const osThermostatAlarmNames: Record<number, string> = {
-    128: "unknown fault",
-    129: "internal sensor open",
-    130: "internal sensor short",
-    131: "external sensor open",
-    132: "external sensor short",
-    133: "internal sensor timeout",
-    134: "external sensor timeout",
-    144: "internal temperature too high",
-    145: "internal temperature too low",
-    146: "external temperature too high",
-    147: "external temperature too low",
+    128: "unknown_fault",
+    129: "internal_sensor_open",
+    130: "internal_sensor_short",
+    131: "external_sensor_open",
+    132: "external_sensor_short",
+    133: "internal_sensor_timeout",
+    134: "external_sensor_timeout",
+    144: "internal_temperature_too_high",
+    145: "internal_temperature_too_low",
+    146: "external_temperature_too_high",
+    147: "external_temperature_too_low",
 };
 
 const osThermostatAlarmOrder = [
-    "unknown fault",
-    "internal sensor open",
-    "internal sensor short",
-    "external sensor open",
-    "external sensor short",
-    "internal sensor timeout",
-    "external sensor timeout",
-    "internal temperature too high",
-    "internal temperature too low",
-    "external temperature too high",
-    "external temperature too low",
+    "unknown_fault",
+    "internal_sensor_open",
+    "internal_sensor_short",
+    "external_sensor_open",
+    "external_sensor_short",
+    "internal_sensor_timeout",
+    "external_sensor_timeout",
+    "internal_temperature_too_high",
+    "internal_temperature_too_low",
+    "external_temperature_too_high",
+    "external_temperature_too_low",
 ];
 
 const osThermostatAlarmPending = new Map<string, Set<string>>();
