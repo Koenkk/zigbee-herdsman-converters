@@ -6860,4 +6860,11 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), lumi.lumiModernExtend.lumiZigbeeOTA()],
         whiteLabel: [{vendor: "Aqara", model: "LS-L08E"}],
     },
+    {
+        zigbeeModel: ["lumi.models.4447_6212"],
+        model: "LS-L05E",
+        vendor: "Aqara",
+        description: "LED strip T2",
+        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), lumi.lumiModernExtend.lumiZigbeeOTA()],
+    },
 ];
