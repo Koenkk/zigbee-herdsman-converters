@@ -5304,18 +5304,14 @@ const tuyaModernExtend = {
         return result;
     },
     /**
-     * Effects (Tuya scenes, lightingColorCtrl command 0xF1) played by the light itself, exposed as `effect`,
-     * plus `scene_data` for custom scenes. Use together with `tuyaLight({effect: false, ...})` and list it before it:
-     * it takes over setting `color` / `color_temp` to leave the scene before passing them on.
+     * Adds effects (Tuya scenes, lightingColorCtrl command 0xF1) played by the light itself to a light extend:
+     * `effect` (replacing the identify effects) and `scene_data` for custom scenes.
      * `lightConverter` replaces the color converters of the light, e.g. for lights that need their own one.
      */
-    tuyaLightEffects: (args: {effects: Record<string, TuyaLightSceneUnit[]>; lightConverter?: Tz.Converter}): ModernExtend => {
+    tuyaLightEffects: (light: ModernExtend, args: {effects: Record<string, TuyaLightSceneUnit[]>; lightConverter?: Tz.Converter}): ModernExtend => {
         const {effects, lightConverter} = args;
-        const findConverter = (meta: Tz.Meta, key: string, skip: Tz.Converter) => {
-            if (lightConverter?.key.includes(key)) return lightConverter;
-            const definition = Array.isArray(meta.mapped) ? meta.mapped[0] : meta.mapped;
-            return definition?.toZigbee.find((c) => c !== skip && c.key?.includes(key));
-        };
+        const lightToZigbee = (light.toZigbee ?? []).filter((c) => !c.key.includes("effect"));
+        const findConverter = (key: string) => (lightConverter?.key.includes(key) ? lightConverter : lightToZigbee.find((c) => c.key.includes(key)));
         const setMode = async (entity: Zh.Endpoint | Zh.Group, mode: TuyaLightMode) => {
             await entity.command<"lightingColorCtrl", "tuyaRgbMode", TuyaLightingColorCtrl>("lightingColorCtrl", "tuyaRgbMode", {enable: mode});
         };
@@ -5325,38 +5321,57 @@ const tuyaModernExtend = {
             });
             await setMode(entity, TuyaLightMode.Scene);
         };
+        const leaveScene = async (entity: Zh.Endpoint | Zh.Group, color: boolean, state: KeyValue) => {
+            await setMode(entity, color ? TuyaLightMode.Color : TuyaLightMode.White);
+            // Some lights (e.g. Skydance WZS5) keep playing the scene after a bare mode switch, a ZCL color command makes them leave it
+            const options = {optionsMask: 0, optionsOverride: 0, transtime: 0};
+            if (color) {
+                const {hue = 0, saturation = 100} = (state.color ?? {}) as KeyValue;
+                await entity.command("lightingColorCtrl", "moveToHueAndSaturation", {
+                    hue: Math.round(((hue as number) * 254) / 360),
+                    saturation: Math.round((saturation as number) * 2.54),
+                    ...options,
+                });
+            } else {
+                await entity.command("lightingColorCtrl", "moveToColorTemp", {colortemp: (state.color_temp as number) ?? 300, ...options});
+            }
+        };
+        const isColorKey = (key: string) => key === "color" || key.startsWith("color_temp");
 
-        // Setting a color or color temperature does not leave the scene by itself
-        const leaveScene: Tz.Converter = {
-            key: lightConverter?.key ?? ["color", "color_temp", "color_temp_percent"],
+        const lightConverterWithScenes: Tz.Converter = {
+            key: [...new Set([...(lightConverter?.key ?? []), "color", "color_temp", "color_temp_percent"])],
             options: lightConverter?.options,
             convertSet: async (entity, key, value, meta) => {
-                const converter = findConverter(meta, key, leaveScene);
+                const converter = findConverter(key);
                 if (!converter?.convertSet) return;
-                if (meta.state.effect !== undefined && meta.state.effect !== "stop") {
-                    await setMode(entity, key === "color" ? TuyaLightMode.Color : TuyaLightMode.White);
-                }
+                const leave = isColorKey(key) && meta.state.effect !== undefined && meta.state.effect !== "stop";
+                if (leave) await leaveScene(entity, key === "color", meta.state);
                 const result = (await converter.convertSet(entity, key, value, meta)) || {};
-                return {...result, state: {...result.state, effect: "stop"}};
+                return isColorKey(key) ? {...result, state: {...result.state, effect: "stop"}} : result;
             },
             convertGet: async (entity, key, meta) => {
-                await findConverter(meta, key, leaveScene)?.convertGet?.(entity, key, meta);
+                await findConverter(key)?.convertGet?.(entity, key, meta);
             },
         };
         const effect: Tz.Converter = {
             key: ["effect"],
             convertSet: async (entity, key, value, meta) => {
                 if (value === "stop") {
-                    const colorMode = meta.state.color_mode === "hs" || meta.state.color_mode === "xy";
-                    await setMode(entity, colorMode ? TuyaLightMode.Color : TuyaLightMode.White);
-                    // Some lights (e.g. Skydance WZS5) ignore a bare mode switch, re-sending the state makes them leave the scene
-                    for (const restore of [colorMode ? "color" : "color_temp", "brightness"]) {
-                        const restoreValue = meta.state[restore];
-                        const converter = findConverter(meta, restore, leaveScene);
-                        if (restoreValue === undefined || !converter?.convertSet) continue;
-                        await converter.convertSet(entity, restore, restoreValue, {
+                    const color = meta.state.color_mode === "hs" || meta.state.color_mode === "xy";
+                    await leaveScene(entity, color, meta.state);
+                    const restore: KeyValue = {};
+                    for (const k of [color ? "color" : "color_temp", "brightness"]) {
+                        if (meta.state[k] !== undefined) restore[k] = meta.state[k];
+                    }
+                    const used = new Set<Tz.Converter>();
+                    for (const k of Object.keys(restore)) {
+                        const converter = findConverter(k);
+                        if (!converter?.convertSet || used.has(converter)) continue;
+                        used.add(converter);
+                        const message = Object.fromEntries(Object.entries(restore).filter(([r]) => converter.key.includes(r)));
+                        await converter.convertSet(entity, k, restore[k], {
                             ...meta,
-                            message: {[restore]: restoreValue, transition: 0},
+                            message: {...message, transition: 0},
                             state: {...meta.state, effect: value},
                         });
                     }
@@ -5383,8 +5398,10 @@ const tuyaModernExtend = {
         };
 
         return {
-            toZigbee: [leaveScene, effect, sceneData],
+            ...light,
+            toZigbee: [lightConverterWithScenes, effect, sceneData, ...lightToZigbee],
             exposes: [
+                ...(light.exposes ?? []).filter((expose) => typeof expose === "function" || expose.name !== "effect"),
                 e.enum("effect", ea.STATE_SET, [...Object.keys(effects), "stop"]).withDescription("Effect played by the light, 'stop' ends it"),
                 e
                     .text("scene_data", ea.STATE_SET)
@@ -5393,7 +5410,6 @@ const tuyaModernExtend = {
                             "mode (01 jump, 02 gradient), H (0-360), S, V, brightness and color temperature (0-1000), each 2 bytes",
                     ),
             ],
-            isModernExtend: true,
         };
     },
     tuyaOnOff: (

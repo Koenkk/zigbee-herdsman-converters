@@ -1086,9 +1086,12 @@ describe("lib/tuya", () => {
         const wzs5 = () => setup("TS0505B", "_TZB210_3zfp8mki");
         const wzs2 = () => setup("TS0502B", "_TZ3210_3fokyaq6");
 
-        it("exposes effects for WZS5 and WZS2", async () => {
-            expect((await wzs5()).exposed).toEqual(expect.arrayContaining(["effect", "scene_data"]));
-            expect((await wzs2()).exposed).toEqual(expect.arrayContaining(["effect", "scene_data"]));
+        it("exposes effects after the light for WZS5 and WZS2", async () => {
+            for (const {definition, exposed} of [await wzs5(), await wzs2()]) {
+                expect(exposed.filter((name) => name === "effect")).toHaveLength(1);
+                expect(exposed.indexOf("effect")).toBeGreaterThan(definition.exposes.findIndex((expose) => expose.type === "light"));
+                expect(exposed).toContain("scene_data");
+            }
         });
 
         it("plays an effect", async () => {
@@ -1119,8 +1122,9 @@ describe("lib/tuya", () => {
             await convertSet("effect", "stop", {effect: "rainbow", color_mode: "hs", color: {hue: 120, saturation: 100}, brightness: 200});
             expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaRgbMode", {enable: tuya.TuyaLightMode.Color});
             expect(endpoint.command).toHaveBeenCalledTimes(3);
-            expect(vi.mocked(endpoint.command).mock.calls[1][1]).toStrictEqual("tuyaMoveToHueAndSaturationBrightness2");
-            expect(vi.mocked(endpoint.command).mock.calls[1][2]).toStrictEqual({brightness: 787, hue: 120, saturation: 1000});
+            expect(vi.mocked(endpoint.command).mock.calls[1][1]).toStrictEqual("moveToHueAndSaturation");
+            expect(vi.mocked(endpoint.command).mock.calls[2][1]).toStrictEqual("tuyaMoveToHueAndSaturationBrightness2");
+            expect(vi.mocked(endpoint.command).mock.calls[2][2]).toStrictEqual({brightness: 787, hue: 120, saturation: 1000});
         });
 
         it("leaves the effect when a color is set", async () => {
