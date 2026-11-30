@@ -5643,9 +5643,11 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Zigbee 3.0 RGB+CCT LED controller",
         whiteLabel: [{vendor: "Skydance", model: "WZ5_dim_2", description: "Zigbee & RF 5 in 1 LED controller (DIM mode)"}],
         extend: [
+            tuya.modernExtend.tuyaLightEffects({effects: tuya.lightEffects.color}),
             tuya.modernExtend.tuyaLight({
                 colorTemp: {range: [153, 500]},
                 color: {modes: ["hs"]},
+                effect: false,
                 // Not supported by the firmware: commands are ignored, the light always restores its previous state
                 doNotDisturb: false,
                 colorPowerOnBehavior: false,
@@ -8521,7 +8523,10 @@ export const definitions: DefinitionWithExtend[] = [
         model: "WZS2",
         vendor: "Skydance",
         description: "Zigbee 3.0 CCT LED controller",
-        extend: [tuya.modernExtend.tuyaLight({colorTemp: {range: [153, 500]}, configureReporting: true, colorPowerOnBehavior: true})],
+        extend: [
+            tuya.modernExtend.tuyaLightEffects({effects: tuya.lightEffects.white}),
+            tuya.modernExtend.tuyaLight({colorTemp: {range: [153, 500]}, configureReporting: true, colorPowerOnBehavior: true, effect: false}),
+        ],
         configure: async (device, coordinatorEndpoint) => {
             device.getEndpoint(1).saveClusterAttributeKeyValue("lightingColorCtrl", {colorCapabilities: 16});
             await tuya.configureMagicPacket(device, coordinatorEndpoint);
