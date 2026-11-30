@@ -252,7 +252,7 @@ const fzLocal = {
                 /* 0x0227 */ "daysProfileCurrentCalendar",
                 /* 0x0228 */ "daysProfileNextCalendar",
             ] as const;
-            const kWhP = options?.kWh_precision ? options.kWh_precision : 2;
+            const kWhP = options?.kWh_precision ?? 2;
             utils.assertNumber(kWhP);
             for (const at of elements) {
                 const at_snake = at
@@ -475,7 +475,8 @@ const fzLocal = {
                 /* 0x0307 */ "siteId",
                 /* 0x0308 */ "meterSerialNumber",
             ] as const;
-            const kWhP = options?.kWh_precision ? options.kWh_precision : 2;
+            const kWhP = options?.kWh_precision ?? 2;
+            utils.assertNumber(kWhP);
             for (const at of elements) {
                 const at_snake = at
                     .split(/(?=[A-Z])/)
@@ -510,14 +511,18 @@ const fzLocal = {
                     }
                 }
             }
-            // TODO: Check if all tarifs which doesn't publish "currentSummDelivered" use just Tier1 & Tier2
-            if (
-                result.current_summ_delivered === 0 &&
-                // @ts-expect-error ignore
-                (result.current_tier1_summ_delivered > 0 || result.current_tier2_summ_delivered > 0)
-            ) {
-                // @ts-expect-error ignore
-                result.current_summ_delivered = result.current_tier1_summ_delivered + result.current_tier2_summ_delivered;
+            // Some tarifs don't publish "currentSummDelivered" (always 0): use the sum of the tier indexes instead.
+            // Tiers are usually reported separately, so also use the ones from the state.
+            if (result.current_summ_delivered === 0) {
+                const state = {...meta.state, ...result};
+                let total = 0;
+                for (let i = 1; i <= 10; i++) {
+                    const tier = state[`current_tier${i}_summ_delivered`];
+                    if (typeof tier === "number") total += tier;
+                }
+                if (total > 0) {
+                    result.current_summ_delivered = utils.precisionRound(total, kWhP);
+                }
             }
             return result;
         },
@@ -1135,7 +1140,7 @@ const allPhaseData = [
             .numeric("CCAIN", ea.STATE)
             .withUnit("W")
             .withProperty("injected_active_load_n")
-            .withDescription("Point n of the withdrawn active load curve"),
+            .withDescription("Point n of the injected active load curve"),
     },
     {
         cluster: clustersDef._0xFF66,
@@ -1146,7 +1151,7 @@ const allPhaseData = [
             .numeric("CCAIN-1", ea.STATE)
             .withUnit("W")
             .withProperty("injected_active_load_n1")
-            .withDescription("Point n-1 of the withdrawn active load curve"),
+            .withDescription("Point n-1 of the injected active load curve"),
     },
     {
         cluster: clustersDef._0xFF66,
@@ -1584,7 +1589,7 @@ const legacyData = [
         att: "motDEtat",
         reportable: false,
         onlyProducer: false,
-        exposes: e.text("MOTDETAT", ea.STATE).withProperty("MOTDETAT").withDescription("Meter Status Word"),
+        exposes: e.text("MOTDETAT", ea.STATE).withProperty("mot_d_etat").withDescription("Meter Status Word"),
     },
     {
         linkyPhase: linkyPhaseDef.all,
@@ -1841,7 +1846,7 @@ function getCurrentConfig(device: Zh.Device, options: KeyValue) {
     let currentTarf = "";
 
     if (options?.tarif != null && options.tarif !== "auto") {
-        currentTarf = Object.entries(tarifsDef).find(([k, v]) => v.fname === options.tarif)[1].currentTarf;
+        currentTarf = Object.values(tarifsDef).find((v) => v.fname === options.tarif)?.currentTarf ?? "";
     } else {
         try {
             const lixAtts = endpoint.clusters[clustersDef._0xFF66].attributes;
@@ -1855,46 +1860,14 @@ function getCurrentConfig(device: Zh.Device, options: KeyValue) {
 
     logger.debug(`zlinky config: mode=${linkyMode}, phases=${linkyPhase}, production=${linkyProduction}, tariff=${currentTarf}`, NS);
 
-    switch (currentTarf) {
-        case linkyMode === linkyModeDef.legacy && tarifsDef.histo_BASE.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.histo_BASE.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.legacy && tarifsDef.histo_HCHP.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.histo_HCHP.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.legacy && tarifsDef.histo_EJP.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.histo_EJP.excluded.includes(a.exposes.name));
-            break;
-        // @ts-expect-error ignore
-        case linkyMode === linkyModeDef.legacy && currentTarf && currentTarf.startsWith(tarifsDef.histo_BBR.currentTarf):
-            myExpose = myExpose.filter((a) => !tarifsDef.histo_BBR.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_SEM_WE_LUNDI.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_SEM_WE_LUNDI.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_SEM_WE_MERCR.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_SEM_WE_MERCR.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_SEM_WE_VENDR.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_SEM_WE_VENDR.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_HPHC.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_HPHC.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_BASE.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_BASE.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_H_SUPER_CREUSES.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_H_SUPER_CREUSES.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_TEMPO.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_TEMPO.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_ZEN_FLEX.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_ZEN_FLEX.excluded.includes(a.exposes.name));
-            break;
-        default:
-            break;
+    // Tarifs are keyed by mode ("histo_" or "stand_"), the historique BBR OPTARIF is "BBRx" (x is the Tempo program)
+    const tarifPrefix = linkyMode === linkyModeDef.legacy ? "histo_" : "stand_";
+    const tarif = Object.entries(tarifsDef).find(
+        ([key, def]) =>
+            key.startsWith(tarifPrefix) && (key === "histo_BBR" ? currentTarf?.startsWith(def.currentTarf) : currentTarf === def.currentTarf),
+    );
+    if (tarif) {
+        myExpose = myExpose.filter((a) => !tarif[1].excluded.includes(a.exposes.name));
     }
 
     // Filter exposed attributes with user whitelist
