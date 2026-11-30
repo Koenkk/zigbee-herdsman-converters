@@ -5642,7 +5642,15 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Skydance",
         description: "Zigbee 3.0 RGB+CCT LED controller",
         whiteLabel: [{vendor: "Skydance", model: "WZ5_dim_2", description: "Zigbee & RF 5 in 1 LED controller (DIM mode)"}],
-        extend: [tuya.modernExtend.tuyaLight({colorTemp: {range: [153, 500]}, color: {modes: ["hs"]}})],
+        extend: [
+            tuya.modernExtend.tuyaLight({
+                colorTemp: {range: [153, 500]},
+                color: {modes: ["hs"]},
+                // Not supported by the firmware: commands are ignored, the light always restores its previous state
+                doNotDisturb: false,
+                colorPowerOnBehavior: false,
+            }),
+        ],
         configure: (device, coordinatorEndpoint) => {
             device.getEndpoint(1).saveClusterAttributeKeyValue("lightingColorCtrl", {colorCapabilities: 29});
         },
