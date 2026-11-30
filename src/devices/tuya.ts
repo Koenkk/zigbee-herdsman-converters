@@ -5648,7 +5648,7 @@ export const definitions: DefinitionWithExtend[] = [
                 colorTemp: {range: [153, 500]},
                 color: {modes: ["hs"]},
                 effect: false,
-                // Not supported by the firmware: commands are ignored, the light always restores its previous state
+                // Not supported by the firmware
                 doNotDisturb: false,
                 colorPowerOnBehavior: false,
             }),

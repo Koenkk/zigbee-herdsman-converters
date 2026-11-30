@@ -795,7 +795,7 @@ describe("lib/tuya", () => {
     });
 
     describe("lightScene", () => {
-        const unit = (h: number, mode: 1 | 2, speed: number): tuya.TuyaLightSceneUnit => ({
+        const unit = (h: number, mode: tuya.TuyaLightSceneMode, speed: number): tuya.TuyaLightSceneUnit => ({
             speed,
             duration: speed,
             mode,
@@ -808,13 +808,13 @@ describe("lib/tuya", () => {
 
         it("encodes a gradient scene", () => {
             // Verified on a Skydance WZS5: red <-> blue, fading
-            const scene = {id: 6, units: [unit(0, 2, 30), unit(240, 2, 30)]};
+            const scene = {id: 6, units: [unit(0, tuya.TuyaLightSceneMode.Gradient, 30), unit(240, tuya.TuyaLightSceneMode.Gradient, 30)]};
             expect(tuya.lightScene.encode(scene).toString("hex")).toStrictEqual("06031e1e00f0e8e800001e1ef0f0e8e80000");
         });
 
         it("encodes a jump scene", () => {
             // Verified on a Skydance WZS5: red <-> blue, jumping
-            const scene = {id: 6, units: [unit(0, 1, 70), unit(240, 1, 70)]};
+            const scene = {id: 6, units: [unit(0, tuya.TuyaLightSceneMode.Jump, 70), unit(240, tuya.TuyaLightSceneMode.Jump, 70)]};
             expect(tuya.lightScene.encode(scene).toString("hex")).toStrictEqual("0600c64600f0e8e80000c646f0f0e8e80000");
         });
 
@@ -871,7 +871,7 @@ describe("lib/tuya", () => {
             const {endpoint, convertSet} = await wzs5();
             const result = await convertSet("effect", "police");
             expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaSceneData", {data: expect.any(Buffer)});
-            expect(endpoint.command).toHaveBeenNthCalledWith(2, "lightingColorCtrl", "tuyaRgbMode", {enable: 2});
+            expect(endpoint.command).toHaveBeenNthCalledWith(2, "lightingColorCtrl", "tuyaRgbMode", {enable: tuya.TuyaLightMode.Scene});
             expect(result.state.effect).toStrictEqual("police");
         });
 
@@ -887,13 +887,13 @@ describe("lib/tuya", () => {
         it("stops the effect", async () => {
             const {endpoint, convertSet} = await wzs5();
             await convertSet("effect", "stop", {color_mode: "color_temp"});
-            expect(endpoint.command).toHaveBeenCalledWith("lightingColorCtrl", "tuyaRgbMode", {enable: 0});
+            expect(endpoint.command).toHaveBeenCalledWith("lightingColorCtrl", "tuyaRgbMode", {enable: tuya.TuyaLightMode.White});
         });
 
         it("restores the color when the effect stops", async () => {
             const {endpoint, convertSet} = await wzs5();
             await convertSet("effect", "stop", {effect: "rainbow", color_mode: "hs", color: {hue: 120, saturation: 100}, brightness: 200});
-            expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaRgbMode", {enable: 1});
+            expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaRgbMode", {enable: tuya.TuyaLightMode.Color});
             expect(endpoint.command).toHaveBeenCalledTimes(3);
             expect(vi.mocked(endpoint.command).mock.calls[1][1]).toStrictEqual("moveToHueAndSaturation");
             expect(vi.mocked(endpoint.command).mock.calls[2][0]).toStrictEqual("genLevelCtrl");
@@ -902,7 +902,7 @@ describe("lib/tuya", () => {
         it("leaves the effect when a color is set", async () => {
             const {endpoint, convertSet} = await wzs5();
             const result = await convertSet("color", {hue: 120, saturation: 100}, {effect: "rainbow"});
-            expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaRgbMode", {enable: 1});
+            expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaRgbMode", {enable: tuya.TuyaLightMode.Color});
             expect(result.state.effect).toStrictEqual("stop");
         });
 

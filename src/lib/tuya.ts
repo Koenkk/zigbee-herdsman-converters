@@ -3141,22 +3141,26 @@ export const valueConverter = {
     },
 };
 
+export enum TuyaLightSceneMode {
+    Static = 0,
+    Jump = 1,
+    Gradient = 2,
+}
+
+export enum TuyaLightMode {
+    White = 0,
+    Color = 1,
+    Scene = 2,
+}
+
 export interface TuyaLightSceneUnit {
-    /** 0-100, higher is faster */
     speed: number;
-    /** 0-100 */
     duration: number;
-    /** 1 = jump, 2 = gradient (0 = static is ignored by the firmware) */
-    mode: 0 | 1 | 2;
-    /** Hue 0-360 */
+    mode: TuyaLightSceneMode;
     h: number;
-    /** Saturation 0-1000 */
     s: number;
-    /** Colour value 0-1000 */
     v: number;
-    /** White brightness 0-1000 */
     b: number;
-    /** White temperature 0-1000, 0 = warm */
     t: number;
 }
 
@@ -3166,8 +3170,8 @@ export interface TuyaLightScene {
 }
 
 /**
- * Tuya Zigbee light scene (DP6) helpers.
- * Cloud format: 1 byte scene id + 13 bytes per unit: speed, duration, mode, H, S, V, B, T (16 bit BE).
+ * Tuya light scene (DP6). Cloud format: 1 byte scene id + 13 bytes per unit: speed (0-100), duration (0-100), mode,
+ * H (0-360), S, V, B, T (0-1000), 16 bit BE.
  * Zigbee format (lightingColorCtrl command 0xF1): scene id, mode MSB bitmap (bit 0 = unit 1),
  * then 8 bytes per unit: [mode LSB:1|speed:7] [H bit 8:1|duration:7] [H 7..0] [S/V/B/T bits 9..8] [S] [V] [B] [T].
  */
@@ -3203,7 +3207,7 @@ export const lightScene = {
         for (let i = 0, o = 2; o < data.length; i++, o += 8) {
             const high = data[o + 3];
             units.push({
-                mode: ((((data[1] >> i) & 1) << 1) | (data[o] >> 7)) as 0 | 1 | 2,
+                mode: ((((data[1] >> i) & 1) << 1) | (data[o] >> 7)) as TuyaLightSceneMode,
                 speed: data[o] & 0x7f,
                 duration: data[o + 1] & 0x7f,
                 h: ((data[o + 1] >> 7) << 8) | data[o + 2],
@@ -3226,7 +3230,7 @@ export const lightScene = {
             units.push({
                 speed: buffer[o],
                 duration: buffer[o + 1],
-                mode: buffer[o + 2] as 0 | 1 | 2,
+                mode: buffer[o + 2] as TuyaLightSceneMode,
                 h: buffer.readUInt16BE(o + 3),
                 s: buffer.readUInt16BE(o + 5),
                 v: buffer.readUInt16BE(o + 7),
@@ -3254,7 +3258,7 @@ export const lightScene = {
     },
 };
 
-const sceneColor = (h: number, mode: 1 | 2, speed: number, duration = speed, v = 1000, s = 1000): TuyaLightSceneUnit => ({
+const sceneColor = (h: number, mode: TuyaLightSceneMode, speed: number, duration = speed, v = 1000, s = 1000): TuyaLightSceneUnit => ({
     speed,
     duration,
     mode,
@@ -3264,7 +3268,7 @@ const sceneColor = (h: number, mode: 1 | 2, speed: number, duration = speed, v =
     b: 0,
     t: 0,
 });
-const sceneWhite = (b: number, t: number, mode: 1 | 2, speed: number, duration = speed): TuyaLightSceneUnit => ({
+const sceneWhite = (b: number, t: number, mode: TuyaLightSceneMode, speed: number, duration = speed): TuyaLightSceneUnit => ({
     speed,
     duration,
     mode,
@@ -3275,44 +3279,50 @@ const sceneWhite = (b: number, t: number, mode: 1 | 2, speed: number, duration =
     t,
 });
 
+const {Jump, Gradient} = TuyaLightSceneMode;
 const whiteLightEffects: Record<string, TuyaLightSceneUnit[]> = {
-    breathe_white: [sceneWhite(1000, 500, 2, 40), sceneWhite(30, 500, 2, 40)],
-    warm_cold_fade: [sceneWhite(1000, 0, 2, 30), sceneWhite(1000, 1000, 2, 30)],
+    breathe_white: [sceneWhite(1000, 500, Gradient, 40), sceneWhite(30, 500, Gradient, 40)],
+    warm_cold_fade: [sceneWhite(1000, 0, Gradient, 30), sceneWhite(1000, 1000, Gradient, 30)],
     candle_flicker: [
-        sceneWhite(800, 0, 2, 80),
-        sceneWhite(450, 0, 2, 80),
-        sceneWhite(950, 60, 2, 80),
-        sceneWhite(350, 0, 2, 80),
-        sceneWhite(700, 30, 2, 80),
-        sceneWhite(500, 0, 2, 80),
-        sceneWhite(900, 0, 2, 80),
-        sceneWhite(400, 20, 2, 80),
+        sceneWhite(800, 0, Gradient, 80),
+        sceneWhite(450, 0, Gradient, 80),
+        sceneWhite(950, 60, Gradient, 80),
+        sceneWhite(350, 0, Gradient, 80),
+        sceneWhite(700, 30, Gradient, 80),
+        sceneWhite(500, 0, Gradient, 80),
+        sceneWhite(900, 0, Gradient, 80),
+        sceneWhite(400, 20, Gradient, 80),
     ],
-    flash_white: [sceneWhite(1000, 500, 1, 90), sceneWhite(10, 500, 1, 90)],
+    flash_white: [sceneWhite(1000, 500, Jump, 90), sceneWhite(10, 500, Jump, 90)],
 };
 
 export const lightEffects: {white: Record<string, TuyaLightSceneUnit[]>; color: Record<string, TuyaLightSceneUnit[]>} = {
     white: whiteLightEffects,
     color: {
         ...whiteLightEffects,
-        rainbow: [0, 60, 120, 180, 240, 300].map((h) => sceneColor(h, 2, 50)),
-        rgb_fade: [0, 120, 240].map((h) => sceneColor(h, 2, 40)),
-        rgb_jump: [0, 120, 240].map((h) => sceneColor(h, 1, 70)),
-        party: [0, 300, 60, 180, 30, 240, 120, 270].map((h) => sceneColor(h, 1, 95)),
-        sunset: [sceneColor(30, 2, 25), sceneColor(10, 2, 25, 25, 700), sceneColor(345, 2, 25, 25, 500), sceneColor(280, 2, 25, 25, 300)],
-        ocean: [sceneColor(200, 2, 25), sceneColor(225, 2, 25, 25, 600), sceneColor(180, 2, 25, 25, 900, 800)],
-        fireplace: [
-            sceneColor(20, 2, 80, 80, 1000),
-            sceneColor(28, 2, 80, 80, 550),
-            sceneColor(15, 2, 80, 80, 900),
-            sceneColor(35, 2, 80, 80, 400),
-            sceneColor(22, 2, 80, 80, 1000),
-            sceneColor(12, 2, 80, 80, 650),
-            sceneColor(30, 2, 80, 80, 850),
-            sceneColor(18, 2, 80, 80, 450),
+        rainbow: [0, 60, 120, 180, 240, 300].map((h) => sceneColor(h, Gradient, 50)),
+        rgb_fade: [0, 120, 240].map((h) => sceneColor(h, Gradient, 40)),
+        rgb_jump: [0, 120, 240].map((h) => sceneColor(h, Jump, 70)),
+        party: [0, 300, 60, 180, 30, 240, 120, 270].map((h) => sceneColor(h, Jump, 95)),
+        sunset: [
+            sceneColor(30, Gradient, 25),
+            sceneColor(10, Gradient, 25, 25, 700),
+            sceneColor(345, Gradient, 25, 25, 500),
+            sceneColor(280, Gradient, 25, 25, 300),
         ],
-        police: [sceneColor(0, 1, 100), sceneColor(240, 1, 100)],
-        breathe_color: [sceneColor(0, 2, 40), sceneColor(0, 2, 40, 40, 30)],
+        ocean: [sceneColor(200, Gradient, 25), sceneColor(225, Gradient, 25, 25, 600), sceneColor(180, Gradient, 25, 25, 900, 800)],
+        fireplace: [
+            sceneColor(20, Gradient, 80, 80, 1000),
+            sceneColor(28, Gradient, 80, 80, 550),
+            sceneColor(15, Gradient, 80, 80, 900),
+            sceneColor(35, Gradient, 80, 80, 400),
+            sceneColor(22, Gradient, 80, 80, 1000),
+            sceneColor(12, Gradient, 80, 80, 650),
+            sceneColor(30, Gradient, 80, 80, 850),
+            sceneColor(18, Gradient, 80, 80, 450),
+        ],
+        police: [sceneColor(0, Jump, 100), sceneColor(240, Jump, 100)],
+        breathe_color: [sceneColor(0, Gradient, 40), sceneColor(0, Gradient, 40, 40, 30)],
     },
 };
 
@@ -3465,8 +3475,7 @@ const tuyaTz = {
         key: ["color_power_on_behavior"],
         convertSet: async (entity, key, value, meta) => {
             const v = utils.getFromLookup(value, {initial: 0, previous: 1, customized: 2});
-            // Data is H (0-360), S, V, brightness and color temperature (0-1000), 16 bit BE.
-            // For customized the current light state is used.
+            // H (0-360), S, V, brightness, color temperature (0-1000), 16 bit BE; customized stores the current state
             const data = Buffer.alloc(10);
             if (v === 2) {
                 const brightness = Math.round(Math.max(10, Math.min(1000, (((meta.state.brightness as number) ?? 254) / 254) * 1000)));
@@ -5232,7 +5241,6 @@ const tuyaModernExtend = {
             minBrightness?: "none" | "attribute" | "command";
             switchType?: boolean;
             doNotDisturb?: boolean;
-            /** Defaults to true for lights with color */
             colorPowerOnBehavior?: boolean;
         },
     ): ModernExtend {
@@ -5308,25 +5316,24 @@ const tuyaModernExtend = {
             const definition = Array.isArray(meta.mapped) ? meta.mapped[0] : meta.mapped;
             return definition?.toZigbee.find((c) => c !== skip && c.key?.includes(key));
         };
-        const setMode = async (entity: Zh.Endpoint | Zh.Group, mode: 0 | 1 | 2) => {
-            // 0 = white, 1 = color, 2 = scene
+        const setMode = async (entity: Zh.Endpoint | Zh.Group, mode: TuyaLightMode) => {
             await entity.command<"lightingColorCtrl", "tuyaRgbMode", TuyaLightingColorCtrl>("lightingColorCtrl", "tuyaRgbMode", {enable: mode});
         };
         const playScene = async (entity: Zh.Endpoint | Zh.Group, scene: TuyaLightScene) => {
             await entity.command<"lightingColorCtrl", "tuyaSceneData", TuyaLightingColorCtrl>("lightingColorCtrl", "tuyaSceneData", {
                 data: lightScene.encode(scene),
             });
-            await setMode(entity, 2);
+            await setMode(entity, TuyaLightMode.Scene);
         };
 
-        // The light stays in scene mode until the mode is changed, so leave it when a color or color temperature is set.
+        // Setting a color or color temperature does not leave the scene by itself
         const leaveScene: Tz.Converter = {
             key: ["color", "color_temp", "color_temp_percent"],
             convertSet: async (entity, key, value, meta) => {
                 const converter = findConverter(meta, key, leaveScene);
                 if (!converter?.convertSet) return;
                 if (meta.state.effect !== undefined && meta.state.effect !== "stop") {
-                    await setMode(entity, key === "color" ? 1 : 0);
+                    await setMode(entity, key === "color" ? TuyaLightMode.Color : TuyaLightMode.White);
                 }
                 const result = (await converter.convertSet(entity, key, value, meta)) || {};
                 return {...result, state: {...result.state, effect: "stop"}};
@@ -5340,9 +5347,8 @@ const tuyaModernExtend = {
             convertSet: async (entity, key, value, meta) => {
                 if (value === "stop") {
                     const colorMode = meta.state.color_mode === "hs" || meta.state.color_mode === "xy";
-                    await setMode(entity, colorMode ? 1 : 0);
-                    // Some lights (e.g. Skydance WZS5) keep playing the scene after a bare mode switch,
-                    // re-sending the current color and brightness makes them leave it.
+                    await setMode(entity, colorMode ? TuyaLightMode.Color : TuyaLightMode.White);
+                    // Some lights (e.g. Skydance WZS5) ignore a bare mode switch, re-sending the state makes them leave the scene
                     for (const restore of [colorMode ? "color" : "color_temp", "brightness"]) {
                         const restoreValue = meta.state[restore];
                         const converter = findConverter(meta, restore, leaveScene);
@@ -5367,7 +5373,7 @@ const tuyaModernExtend = {
             convertSet: async (entity, key, value, meta) => {
                 utils.assertString(value, key);
                 const scene = lightScene.fromCloudHex(value);
-                if (scene.units.every((unit) => unit.mode === 0)) {
+                if (scene.units.every((unit) => unit.mode === TuyaLightSceneMode.Static)) {
                     throw new Error("Static scenes are not supported, use jump (01) or gradient (02) units");
                 }
                 await playScene(entity, scene);
