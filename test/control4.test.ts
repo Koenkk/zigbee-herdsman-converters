@@ -7,12 +7,12 @@ import {mockDevice} from "./utils";
 // Frames captured from an SR260 (firmware 2.2.50) joined to an EM357 coordinator.
 const COORDINATOR = "0x000fff0000622978";
 
-const sr260 = async () => {
+const sr260 = async (ieeeAddr = "0x000fff00005a90e5") => {
     const device = mockDevice(
         {
             modelID: "C4-Zigbee",
             manufacturerID: 0xabcd,
-            ieeeAddr: "0x000fff00005a90e5",
+            ieeeAddr,
             endpoints: [
                 {ID: 1, inputClusters: ["genPowerCfg", "genBasic"]},
                 {ID: 2, inputClusters: []},
@@ -117,5 +117,141 @@ describe("Control4 SR260", () => {
                 {profileId: 0xc25d, srcEndpoint: 2, disableDefaultResponse: true},
             ],
         ]);
+    });
+});
+
+describe("Control4 SR260 screen", () => {
+    // The bytes a zclCommand call puts on the air, as the remote reads them.
+    const sent = (zclCommand: ReturnType<typeof vi.fn>) =>
+        zclCommand.mock.calls.map(([cluster, command, payload, options]) =>
+            Zcl.Frame.create(
+                Zcl.FrameType.GLOBAL,
+                Zcl.Direction.CLIENT_TO_SERVER,
+                options.disableDefaultResponse,
+                undefined,
+                options.transactionSequenceNumber,
+                command,
+                cluster,
+                payload,
+                {},
+                options.reservedBits,
+            )
+                .toBuffer()
+                .toString("latin1"),
+        );
+    const masked = (lines: string[]) => lines.map((l) => l.replace(/^0(.)[0-9a-f]{4}/, "0$1####"));
+
+    let remotes = 0;
+    const setup = async () => {
+        const {device, definition} = await sr260(`0x000fff00000000${(++remotes).toString(16).padStart(2, "0")}`);
+        vi.spyOn(device, "save").mockImplementation(() => {});
+        const zclCommand = vi.spyOn(device.getEndpoint(1), "zclCommand").mockResolvedValue(undefined);
+        const meta = (key: string, value?: unknown) => ({device, state: {}, message: {[key]: value}, mapped: definition}) as never;
+        const set = (key: string, value: unknown) =>
+            definition.toZigbee.find((c) => c.key?.includes(key))?.convertSet?.(device.getEndpoint(1), key, value, meta(key, value));
+        const get = (key: string) => definition.toZigbee.find((c) => c.key?.includes(key))?.convertGet?.(device.getEndpoint(1), key, meta(key));
+        const receive = async (s: string) => {
+            const c = definition.fromZigbee.find((c) => c.type.includes("raw"));
+            const msg = {
+                data: text(s),
+                endpoint: device.getEndpoint(0xc5),
+                device,
+                type: "raw",
+                cluster: "genPowerCfg",
+                meta: {},
+            } as unknown as Fz.Message;
+            return await c?.convert(definition, msg, () => {}, {}, {state: {}, device} as unknown as Fz.Meta);
+        };
+        return {device, zclCommand, set, get, receive};
+    };
+
+    it("sends its rows, colour and pop-up messages", async () => {
+        const {zclCommand, set} = await setup();
+        expect(await set("room_name", "Den")).toStrictEqual({state: {room_name: "Den"}});
+        await set("active_source", "Radio");
+        await set("text_color", "#ff0000");
+        await set("message", 'Hi "there"');
+        await set("message", {text: "Doorbell", duration: 20});
+        expect(masked(sent(zclCommand))).toStrictEqual([
+            '0s#### c4.ln.ri "Den" ""\r\n',
+            '0s#### c4.ln.ri "Den" "Radio"\r\n',
+            "0s#### c4.zr.tc e0\r\n",
+            '0i#### c4.ln.dm 05 "Hi there"\r\n',
+            '0i#### c4.ln.dm 14 "Doorbell"\r\n',
+        ]);
+    });
+
+    it("beeps, shows the volume bar, and sets and reads its screen settings", async () => {
+        const {zclCommand, set, get, receive} = await setup();
+        await set("beep", 3);
+        await set("volume_bar", 50);
+        expect(await set("screen_brightness", 100)).toStrictEqual({state: {screen_brightness: 100}});
+        expect(await set("awake_time", 30)).toStrictEqual({state: {awake_time: 30}});
+        await get("screen_brightness");
+        await get("awake_time");
+        expect(masked(sent(zclCommand))).toStrictEqual([
+            "0i#### c4.zr.fr 01 03\r\n",
+            '0i#### c4.ln.sc 0a 0 64 32 "Volume"\r\n',
+            "0s#### c4.zr.blb 64\r\n",
+            "0s#### c4.zr.st 1e\r\n",
+            "0g#### c4.zr.blb\r\n",
+            "0g#### c4.zr.st\r\n",
+        ]);
+        expect(await receive("0r0201 000 c4.zr.blb 46")).toStrictEqual({screen_brightness: 70});
+        expect(await receive("0r0207 000 c4.zr.st 0f")).toStrictEqual({awake_time: 15});
+    });
+
+    it("shows a menu with icons, answers its page requests and reports the pick", async () => {
+        const {device, zclCommand, set, receive} = await setup();
+        await set("show_list", {
+            title: "Doors",
+            items: [{label: "Front", icon: "locked"}, {label: "Garage", icon: "garage_open"}, "Back"],
+            selected: 1,
+        });
+        await receive("0i6df2 c4.ln.gi 0002 0000 0003 00");
+        expect(await receive("0t6e65 sa c4.ln.is 0002 0001 0001")).toStrictEqual({action: "list_select", list_index: 1, list_item: "Garage"});
+        expect(device.meta.c4List).toBeUndefined();
+        const lines = sent(zclCommand);
+        expect(lines[0]).toMatch(/^0i[0-9a-f]{4} c4\.ln\.sl 0002 0003 0001 "\x81Doors"\r\n$/);
+        expect(lines[1]).toBe('0r6df2 000 "\x17Front" "\x1aGarage" "\x01Back"\r\n');
+        expect(lines[2]).toMatch(/^0i[0-9a-f]{4} c4\.ln\.le\r\n$/);
+        await expect(set("show_list", {items: [{label: "X", icon: "rocket"}]})).rejects.toThrow(/Unknown icon 'rocket'/);
+    });
+
+    it("splits long pages and cancels", async () => {
+        const {zclCommand, set, receive} = await setup();
+        await set("show_list", {title: "Long", items: ["Living room", "Dining room", "Master bedroom", "Guest bedroom", "Basement"]});
+        await receive("0i0001 c4.ln.gi 0002 0000 0005 00");
+        const page = sent(zclCommand)[1];
+        expect(page.length).toBeLessThanOrEqual(70);
+        expect(page.startsWith('0r0001 000 "\x01Living room"')).toBe(true);
+        expect(page).not.toContain("Basement");
+        expect(await receive("0t0002 sa c4.ln.cn 0002 0000")).toStrictEqual({action: "list_cancel"});
+        await set("show_list", {items: ["Next"]});
+        expect(sent(zclCommand).at(-1)).toMatch(/c4\.ln\.sl 0003 0001 0000/);
+    });
+
+    it("puts its screen back on wake, re-showing only a menu sent before it", async () => {
+        const {device, zclCommand, set, receive} = await setup();
+        await set("room_name", "Den");
+        await set("show_list", {title: "Rooms", items: ["A", "B"]});
+        device.meta.c4List.sentAt -= 60000; // shown a minute ago
+        zclCommand.mockClear();
+        expect(await receive("0t422b sa c4.zr.mot")).toStrictEqual({action: "wake"});
+        await vi.waitFor(() => expect(zclCommand).toHaveBeenCalledTimes(3));
+        const lines = sent(zclCommand);
+        expect(lines[0]).toMatch(/^0s[0-9a-f]{4} c4\.zr\.tm [0-9a-f]{2} [0-9a-f]{2} [0-9a-f]{2} 01\r\n$/);
+        expect(lines[1]).toMatch(/c4\.ln\.ri "Den" ""/);
+        expect(lines[2]).toMatch(/c4\.ln\.sl 0002 0002 0000 "\x81Rooms"/);
+
+        // A menu shown after a wake is on screen already: the next wake moments later (or the identity read that
+        // follows it) doesn't send it again.
+        const other = await setup();
+        await other.receive("0t422c sa c4.zr.mot");
+        await vi.waitFor(() => expect(other.zclCommand).toHaveBeenCalledTimes(2));
+        await other.set("show_list", {items: ["C"]});
+        await other.receive("0t422d sa c4.zr.mot");
+        await new Promise((r) => setTimeout(r, 50));
+        expect(sent(other.zclCommand).filter((l) => l.includes("c4.ln.sl"))).toHaveLength(1);
     });
 });
