@@ -6854,6 +6854,21 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), lumi.lumiModernExtend.lumiZigbeeOTA()],
     },
     {
+        zigbeeModel: ["lumi.models.4447_6205"],
+        model: "LB-L13D",
+        vendor: "Aqara",
+        description: "Outdoor string lights H1",
+        extend: [
+            lumi.lumiModernExtend.lumiStringLightsAddCluster(),
+            m.identify(),
+            m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}),
+            lumi.lumiModernExtend.lumiStringLightsScene(),
+            lumi.lumiModernExtend.lumiStringLightsCustomScene(),
+            lumi.lumiModernExtend.lumiStringLightsPattern(),
+            ...lumi.lumiModernExtend.lumiStringLightsMusicSync(),
+        ],
+    },
+    {
         zigbeeModel: ["lumi.models.4447_6213"],
         model: "LS-L08D",
         vendor: "Aqara",
