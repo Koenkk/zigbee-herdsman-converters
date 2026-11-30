@@ -7614,6 +7614,7 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZE284_lbhh5o6z",
             "_TZE28C1000000_lbhh5o6z",
             "_TZE204_58of2pfn",
+            "_TZE284_o82bxgpq",
         ]),
         model: "TS0601_switch_4_gang_1",
         vendor: "Tuya",
