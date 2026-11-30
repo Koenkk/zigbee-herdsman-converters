@@ -3287,9 +3287,25 @@ const tuyaTz = {
         key: ["color_power_on_behavior"],
         convertSet: async (entity, key, value, meta) => {
             const v = utils.getFromLookup(value, {initial: 0, previous: 1, customized: 2});
+            // Data is H (0-360), S, V, brightness and color temperature (0-1000), 16 bit BE.
+            // For customized the current light state is used.
+            const data = Buffer.alloc(10);
+            if (v === 2) {
+                const brightness = Math.round(Math.max(10, Math.min(1000, (((meta.state.brightness as number) ?? 254) / 254) * 1000)));
+                if (meta.state.color_mode === "hs" || meta.state.color_mode === "xy") {
+                    const color = (meta.state.color ?? {}) as KeyValue;
+                    data.writeUInt16BE(Math.round(Math.min(360, (color.hue as number) ?? 0)), 0);
+                    data.writeUInt16BE(Math.round(Math.min(1000, ((color.saturation as number) ?? 100) * 10)), 2);
+                    data.writeUInt16BE(brightness, 4);
+                } else {
+                    const mireds = Math.max(153, Math.min(500, (meta.state.color_temp as number) ?? 300));
+                    data.writeUInt16BE(brightness, 6);
+                    data.writeUInt16BE(Math.round(((500 - mireds) / (500 - 153)) * 1000), 8);
+                }
+            }
             await entity.command<"lightingColorCtrl", "tuyaOnStartUp", TuyaLightingColorCtrl>("lightingColorCtrl", "tuyaOnStartUp", {
                 mode: v * 256,
-                data: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                data: [...data],
             });
             return {state: {color_power_on_behavior: value}};
         },
@@ -5038,10 +5054,11 @@ const tuyaModernExtend = {
             minBrightness?: "none" | "attribute" | "command";
             switchType?: boolean;
             doNotDisturb?: boolean;
+            /** Defaults to true for lights with color */
             colorPowerOnBehavior?: boolean;
         },
     ): ModernExtend {
-        args = {minBrightness: "none", powerOnBehavior: false, switchType: false, doNotDisturb: true, colorPowerOnBehavior: true, ...args};
+        args = {minBrightness: "none", powerOnBehavior: false, switchType: false, doNotDisturb: true, colorPowerOnBehavior: !!args?.color, ...args};
         if (args.colorTemp) {
             args.colorTemp = {startup: false, ...args.colorTemp};
         }
@@ -5085,7 +5102,7 @@ const tuyaModernExtend = {
             );
         }
 
-        if (args.color && args.colorPowerOnBehavior) {
+        if (args.colorPowerOnBehavior) {
             result.toZigbee.push(tuyaTz.color_power_on_behavior);
             result.exposes.push(tuyaExposes.colorPowerOnBehavior());
         }

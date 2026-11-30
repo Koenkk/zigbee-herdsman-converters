@@ -793,6 +793,64 @@ describe("lib/tuya", () => {
             );
         });
     });
+
+    describe("Skydance WZS", () => {
+        const setup = async (modelID: string, manufacturerName: string) => {
+            const device = mockDevice({modelID, manufacturerName, endpoints: [{ID: 1}]});
+            const definition = await findByDevice(device);
+            const endpoint = device.getEndpoint(1);
+            const exposed = (definition.exposes as Definition["exposes"] & unknown[]).map((expose) => ("name" in expose ? expose.name : undefined));
+            const convertSet = async (key: string, value: unknown, state: KeyValueAny = {}) => {
+                const converter = definition.toZigbee.find((c) => c.key.includes(key));
+                return await converter.convertSet(endpoint, key, value, {
+                    device,
+                    mapped: definition,
+                    message: {[key]: value},
+                    options: {},
+                    state,
+                    endpoint_name: undefined,
+                    publish: () => {},
+                });
+            };
+            return {definition, endpoint, exposed, convertSet};
+        };
+        const wzs5 = () => setup("TS0505B", "_TZB210_3zfp8mki");
+        const wzs2 = () => setup("TS0502B", "_TZ3210_3fokyaq6");
+
+        it("does not expose power on behavior and do not disturb for WZS5", async () => {
+            const {definition, exposed} = await wzs5();
+            expect(definition.model).toStrictEqual("WZS5");
+            expect(exposed).not.toContain("color_power_on_behavior");
+            expect(exposed).not.toContain("do_not_disturb");
+        });
+
+        it("exposes power on behavior and do not disturb for WZS2", async () => {
+            const {definition, exposed} = await wzs2();
+            expect(definition.model).toStrictEqual("WZS2");
+            expect(exposed).toContain("color_power_on_behavior");
+            expect(exposed).toContain("do_not_disturb");
+        });
+
+        it("stores the current color temperature as customized power on state", async () => {
+            const {endpoint, convertSet} = await wzs2();
+            await convertSet("color_power_on_behavior", "customized", {brightness: 127, color_mode: "color_temp", color_temp: 153});
+            expect(endpoint.command).toHaveBeenCalledWith("lightingColorCtrl", "tuyaOnStartUp", {
+                mode: 512,
+                data: [0, 0, 0, 0, 0, 0, 0x01, 0xf4, 0x03, 0xe8],
+            });
+        });
+
+        it("stores the current color as customized power on state", async () => {
+            const {endpoint} = await wzs2();
+            const converter = tuya.modernExtend.tuyaLight({color: true}).toZigbee.find((c) => c.key.includes("color_power_on_behavior"));
+            const state = {brightness: 254, color_mode: "hs", color: {hue: 200, saturation: 50}};
+            await converter.convertSet(endpoint, "color_power_on_behavior", "customized", {state} as unknown as Tz.Meta);
+            expect(endpoint.command).toHaveBeenCalledWith("lightingColorCtrl", "tuyaOnStartUp", {
+                mode: 512,
+                data: [0x00, 0xc8, 0x01, 0xf4, 0x03, 0xe8, 0, 0, 0, 0],
+            });
+        });
+    });
 });
 
 describe("legacy.fz.moes_thermostat", () => {
