@@ -1615,7 +1615,7 @@ const syncWeeklySchedules = async (device: Zh.Device) => {
     if (!ieeeAddr || !endpoint) return;
 
     const existingSync = weeklyScheduleSyncs.get(ieeeAddr);
-    if (existingSync) return existingSync;
+    if (existingSync !== undefined) return existingSync;
     if (weeklyScheduleRetryTimers.has(ieeeAddr)) return;
 
     const allDays = (1 << weeklyScheduleDays.length) - 1;
