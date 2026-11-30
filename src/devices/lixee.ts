@@ -32,7 +32,7 @@ const local = {
                 if (event.type === "start") {
                     event.data.device
                         .getEndpoint(1)
-                        .read<"liXeePrivate", LiXeePrivate>("liXeePrivate", ["linkyMode", "currentTarif"], {manufacturerCode: null})
+                        .read<"liXeePrivate", LiXeePrivate>("liXeePrivate", ["linkyMode", "currentTarif"])
                         .catch((e) => {
                             // https://github.com/Koenkk/zigbee2mqtt/issues/11674
                             logger.warning(`Failed to read Zigbee attributes during startup: ${e}`, NS);
@@ -45,7 +45,6 @@ const local = {
             m.deviceAddCustomCluster("liXeePrivate", {
                 name: "liXeePrivate",
                 ID: 0xff66,
-                manufacturerCode: Zcl.ManufacturerCode.NXP_SEMICONDUCTORS,
                 attributes: {
                     currentTarif: {name: "currentTarif", ID: 0x0000, type: Zcl.DataType.CHAR_STR, write: true},
                     tomorrowColor: {name: "tomorrowColor", ID: 0x0001, type: Zcl.DataType.CHAR_STR, write: true},
@@ -1729,6 +1728,49 @@ const legacyData = [
 
 const exposedData = [allPhaseData, singlePhaseData, threePhasesData, legacyData].flat();
 
+/**
+ * Data types used by firmwares older than the cluster definitions.
+ * The ZLinky silently drops (no response, timeout) a configureReporting whose data type
+ * doesn't match its own attribute definition, so it must match the firmware exactly.
+ */
+const legacyReportingDataTypes = [
+    // SINSTI, SMAXIN and CCAIN are INT16 up to v16, UINT16 since v17
+    {maxVersion: 16, cluster: clustersDef._0xFF66, att: "injectedVA", ID: 0x0207, type: Zcl.DataType.INT16},
+    {maxVersion: 16, cluster: clustersDef._0xFF66, att: "injectedVAMaxN", ID: 0x0208, type: Zcl.DataType.INT16},
+    {maxVersion: 16, cluster: clustersDef._0xFF66, att: "injectedActiveLoadN", ID: 0x0210, type: Zcl.DataType.INT16},
+    // ERQ1 and three-phase SINSTS are 16-bit up to v15, 32-bit since v16
+    {maxVersion: 15, cluster: clustersDef._0x0B04, att: "totalReactivePower", ID: 0x0305, type: Zcl.DataType.INT16},
+    {maxVersion: 15, cluster: clustersDef._0x0B04, att: "totalApparentPower", ID: 0x0306, type: Zcl.DataType.UINT16},
+];
+
+/**
+ * ZLinky firmware version parsed from its softwareBuildID (e.g. "4000-0017" is v17).
+ * The applicationVersion can't be used: it is 0x10 for both v16 and v17.
+ */
+function getFirmwareVersion(device: Zh.Device): number | undefined {
+    const match = /^\d{4}-(\d{4})/.exec(device.softwareBuildID ?? "");
+    return match ? Number(match[1]) : undefined;
+}
+
+/**
+ * Attribute to use in configureReporting: an explicit ID and data type when the firmware differs
+ * from the cluster definitions, the attribute name otherwise (unknown firmware is assumed up to date).
+ */
+function getReportingAttribute(firmwareVersion: number | undefined, cluster: string, att: string) {
+    if (firmwareVersion === undefined) return att;
+    const legacy = legacyReportingDataTypes.find((l) => firmwareVersion <= l.maxVersion && l.cluster === cluster && l.att === att);
+    return legacy ? {ID: legacy.ID, type: legacy.type} : att;
+}
+
+/** Names of the attributes whose reporting configuration failed (reasons are logged at debug level). */
+function getReportingFailures(names: string[], results: PromiseSettledResult<unknown>[]): string[] {
+    return results.flatMap((result, i) => {
+        if (result.status === "fulfilled") return [];
+        logger.debug(`Reporting of ${names[i]} failed: ${result.reason}`, NS);
+        return [names[i]];
+    });
+}
+
 function getCurrentConfig(device: Zh.Device, options: KeyValue) {
     let endpoint: Zh.Endpoint;
     try {
@@ -1936,74 +1978,68 @@ export const definitions: DefinitionWithExtend[] = [
                 clustersDef._0xFF66 /* liXeePrivate */,
             ]);
 
-            await endpoint.read<"liXeePrivate", LiXeePrivate>("liXeePrivate", ["linkyMode", "currentTarif"], {manufacturerCode: null}).catch((e) => {
+            await endpoint.read<"liXeePrivate", LiXeePrivate>("liXeePrivate", ["linkyMode", "currentTarif"]).catch((e) => {
                 // https://github.com/Koenkk/zigbee2mqtt/issues/11674
                 logger.warning(`Failed to read Zigbee attributes during configure: ${e}`, NS);
             });
 
-            const configReportings = [];
+            const firmwareVersion = getFirmwareVersion(device);
             const subscribeNew = getCurrentConfig(device, {}).filter((e) => e.reportable);
 
+            // Unsubscribe reports that doesn't correspond with the current config
             const unsubscribe = endpoint.configuredReportings.filter(
                 (e) => !subscribeNew.some((r) => e.cluster.name === r.cluster && e.attribute.name === r.att),
             );
-            // Unsubscribe reports that doesn't correspond with the current config
-            (
-                await Promise.allSettled(
-                    unsubscribe.map((e) =>
-                        endpoint.configureReporting(
-                            e.cluster.name,
-                            reporting.payload(
-                                // @ts-expect-error dynamic, expected correct since already applied
-                                e.attribute.name,
-                                e.minimumReportInterval,
-                                65535,
-                                e.reportableChange,
-                            ),
-                            {manufacturerCode: null},
+            const unsubscribeResults = await Promise.allSettled(
+                unsubscribe.map((e) =>
+                    endpoint.configureReporting(
+                        e.cluster.name,
+                        reporting.payload(
+                            // @ts-expect-error dynamic, expected correct since already applied
+                            e.attribute.name,
+                            e.minimumReportInterval,
+                            65535,
+                            e.reportableChange,
                         ),
                     ),
-                )
-            )
-                .filter((e) => e.status === "rejected")
-                .forEach((e) => {
-                    throw e.reason;
-                });
+                ),
+            );
+            const unsubscribeFailures = getReportingFailures(
+                unsubscribe.map((e) => `${e.cluster.name}.${e.attribute.name}`),
+                unsubscribeResults,
+            );
+            if (unsubscribeFailures.length > 0) {
+                logger.warning(`Failed to unsubscribe reporting of ${unsubscribeFailures.join(", ")}`, NS);
+            }
 
-            for (const e of subscribeNew) {
-                let params = {
-                    att: e.att,
-                    min: repInterval.MINUTE,
-                    max: repInterval.MINUTES_15,
-                    change: 1,
-                };
-                // Override reportings
-                // @ts-expect-error ignore
-                if (e.report !== undefined) {
-                    // @ts-expect-error ignore
-                    params = {...params, ...e.report};
-                }
-                configReportings.push(
-                    endpoint.configureReporting(
+            const subscribeResults = await Promise.allSettled(
+                subscribeNew.map((e) => {
+                    const params = {min: repInterval.MINUTE, max: repInterval.MINUTES_15, change: 1, ...("report" in e ? e.report : {})};
+                    return endpoint.configureReporting(
                         e.cluster,
                         reporting.payload(
                             // @ts-expect-error dynamic, expected correct since already applied
-                            params.att,
+                            getReportingAttribute(firmwareVersion, e.cluster, e.att),
                             params.min,
                             params.max,
                             params.change,
                         ),
-                        {
-                            manufacturerCode: null,
-                        },
-                    ),
-                );
+                    );
+                }),
+            );
+            const subscribeFailures = getReportingFailures(
+                subscribeNew.map((e) => `${e.cluster}.${e.att}`),
+                subscribeResults,
+            );
+            if (subscribeFailures.length > 0) {
+                if (subscribeFailures.length === subscribeResults.length) {
+                    // Nothing succeeded, the device is most likely unreachable: fail so the configure is retried later
+                    throw (subscribeResults[0] as PromiseRejectedResult).reason;
+                }
+                // Don't fail the whole configure for a few attributes: it would be retried endlessly, resetting the
+                // user's reporting settings each time. Attributes without reporting are polled instead.
+                logger.warning(`Failed to configure reporting of ${subscribeFailures.join(", ")}, these attributes will be polled instead`, NS);
             }
-            (await Promise.allSettled(configReportings))
-                .filter((e) => e.status === "rejected")
-                .forEach((e) => {
-                    throw e.reason;
-                });
         },
         ota: {manufacturerName: "LiXee"}, // TODO: not sure if it's set properly in device
         extend: [
@@ -2037,7 +2073,7 @@ export const definitions: DefinitionWithExtend[] = [
                                 let j: number;
                                 // Split array by chunks
                                 for (i = 0, j = targ.length; i < j; i += measurement_poll_chunk) {
-                                    await endpoint.read(cluster, targ.slice(i, i + measurement_poll_chunk), {manufacturerCode: null}).catch((e) => {
+                                    await endpoint.read(cluster, targ.slice(i, i + measurement_poll_chunk)).catch((e) => {
                                         // https://github.com/Koenkk/zigbee2mqtt/issues/11674
                                         logger.warning(
                                             `Failed to read Zigbee attributes during poll. If you see many of these messages, try reducing 'Measurement poll chunk'. ${e}`,
