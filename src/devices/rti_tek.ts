@@ -1082,7 +1082,7 @@ const modeRestrictedSettings: Tz.Converter = {
             if (typeof value !== "number") throw new Error("valve_switching_difference must be a number");
             const temperatureControlMode = await readNumberAttribute(entity, rtiTekFd22, "temperatureControlMode");
             if (temperatureControlMode !== temperatureControlModeEco) {
-                throw new Error("valve_switching_difference is only available in eco mode");
+                throw new Error("valve_switching_difference is only available in ON-OFF mode");
             }
             await writeAttributes(entity, rtiTekFd22, {valveSwitchingDifference: Math.round(value * 100)});
             return {state: {[key]: value}};
@@ -1269,7 +1269,7 @@ const refreshTemporaryManualMode = (ieeeAddr: string, publish: (payload: Record<
 
     const transition = nextTemporaryManualTransition(ieeeAddr);
     clearTemporaryManualTimer(ieeeAddr);
-    if (!transition) return "unknown";
+    if (!transition) return clearTemporaryManualMode(ieeeAddr);
 
     const timer = setTimeout(
         () => {
@@ -1295,7 +1295,7 @@ const temporaryManualModeFromReportedSetpoint = (ieeeAddr: string, publish: (pay
     if (reportedSetpoint === undefined) return undefined;
 
     const scheduledSetpoint = currentWeeklyScheduleSetpoint(ieeeAddr);
-    if (scheduledSetpoint === undefined) return "unknown";
+    if (scheduledSetpoint === undefined) return clearTemporaryManualMode(ieeeAddr);
     if (reportedSetpoint !== scheduledSetpoint) return setTemporaryManualMode(ieeeAddr, publish);
 
     // A matching temperature may still have been set manually, which the protocol cannot distinguish.
@@ -1717,11 +1717,11 @@ const weeklyScheduleFromZigbee: Fz.Converter<"hvacThermostat", undefined, ["comm
         if (!Number.isInteger(dayofweek)) {
             return undefined;
         }
-        resolveWeeklyScheduleResponse(msg.device, dayofweek);
-
         const transitions = trimWeeklySchedulePadding(msg.data.transitions);
         const schedule = formatWeeklySchedule(transitions);
         if (!schedule) return undefined;
+
+        resolveWeeklyScheduleResponse(msg.device, dayofweek);
 
         const state: Record<string, string> = {};
         for (const [index, day] of weeklyScheduleDays.entries()) {
@@ -1850,7 +1850,7 @@ const etrvZb01OccupiedHeatingSetpoint: Tz.Converter = {
 const etrvZb01TemporaryManualStatus: ModernExtend = {
     exposes: [
         e
-            .enum("temporary_manual_mode", ea.STATE, ["active", "inactive", "unknown"])
+            .enum("temporary_manual_mode", ea.STATE, ["active", "inactive"])
             .withCategory("diagnostic")
             .withDescription("Temporary manual temperature status"),
     ],
@@ -1888,7 +1888,7 @@ const etrvZb01TemporaryManualStatus: ModernExtend = {
                     if (temporaryManualMode) publish({temporary_manual_mode: temporaryManualMode});
                 } catch {
                     clearTemporaryManualMode(ieeeAddr);
-                    publish({temporary_manual_mode: "unknown"});
+                    publish({temporary_manual_mode: "inactive"});
                 }
             },
         },
@@ -1901,7 +1901,7 @@ const etrvZb01TemporaryManualStatus: ModernExtend = {
             }
             if ((event.type === "start" || event.type === "deviceAnnounce") && event.data.device?.ieeeAddr && event.data.state) {
                 clearTemporaryManualMode(event.data.device.ieeeAddr);
-                event.data.state.temporary_manual_mode = "unknown";
+                event.data.state.temporary_manual_mode = "inactive";
             }
         },
     ],

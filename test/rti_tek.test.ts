@@ -511,6 +511,11 @@ describe("Rti-Tek eTRV-ZB01 converter", () => {
         expect(screenDirection).toMatchObject({values: ["0", "180"]});
     });
 
+    it("reports temporary manual mode as active or inactive", () => {
+        const temporaryManualMode = resolveEtrvZb01Exposes(definition, device).find((expose) => expose.name === "temporary_manual_mode");
+        expect(temporaryManualMode).toMatchObject({values: ["active", "inactive"]});
+    });
+
     it("maps private reports to readable state", async () => {
         const {state, meta} = await runFz("rtiTekFd22", {
             productName: "eTRV-602",
