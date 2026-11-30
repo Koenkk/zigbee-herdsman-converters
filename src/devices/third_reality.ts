@@ -506,7 +506,7 @@ export const definitions: DefinitionWithExtend[] = [
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await endpoint.read("genPowerCfg", ["batteryPercentageRemaining"]);
-            await endpoint.read("3rMotionSpecialCluster", ["coolDownTime"]);
+            await endpoint.read<"3rMotionSpecialCluster", ThirdMotionSpecialCluster>("3rMotionSpecialCluster", ["coolDownTime"]);
             device.powerSource = "Battery";
             device.save();
         },
@@ -821,7 +821,7 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Garage door tilt sensor",
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
-            await endpoint.read("3rGarageDoorSpecialCluster", ["delayOpenAttrId"]);
+            await endpoint.read<"3rGarageDoorSpecialCluster", ThirdGarageDoorSensor>("3rGarageDoorSpecialCluster", ["delayOpenAttrId"]);
         },
         extend: [
             m.battery({percentageReporting: false}),
@@ -1007,7 +1007,7 @@ export const definitions: DefinitionWithExtend[] = [
         exposes: [e.action(["single", "double", "hold", "release"])],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
-            await endpoint.read("3rButtonSpecialCluster", ["cancelDoubleClick"]);
+            await endpoint.read<"3rButtonSpecialCluster", ThirdButton>("3rButtonSpecialCluster", ["cancelDoubleClick"]);
         },
         extend: [
             m.battery(),
@@ -1342,7 +1342,11 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.rmsCurrent(endpoint, {change: 50});
             await reporting.rmsVoltage(endpoint, {change: 5});
             await reporting.readMeteringMultiplierDivisor(endpoint);
-            await endpoint.read("3rPlugGen2SpecialCluster", ["countdownToTurnOff", "countdownToTurnOn", "ledBrightness"]);
+            await endpoint.read<"3rPlugGen2SpecialCluster", ThirdPlug>("3rPlugGen2SpecialCluster", [
+                "countdownToTurnOff",
+                "countdownToTurnOn",
+                "ledBrightness",
+            ]);
             endpoint.saveClusterAttributeKeyValue("seMetering", {divisor: 3600000, multiplier: 1});
             endpoint.saveClusterAttributeKeyValue("haElectricalMeasurement", {
                 acVoltageMultiplier: 1,
