@@ -2660,17 +2660,6 @@ const am43Position = (converter: Tuya.ValueConverterSingle): Tuya.ValueConverter
     },
 });
 
-// Keep the tested boolean converter: the generic lookup converter rejected
-// boolean values when writing child_lock and window_check on this device.
-const sv60BooleanConverter: Tuya.ValueConverterSingle = {
-    from: (value) => value === true || value === 1,
-    to: (value) => {
-        if (value === true || value === "true" || value === 1) return true;
-        if (value === false || value === "false" || value === 0) return false;
-        throw new Error(`Invalid boolean value: ${value}`);
-    },
-};
-
 export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: [{modelID: "TS0601", manufacturerName: "_TZE204_wo2axd51"}],
@@ -2774,8 +2763,8 @@ export const definitions: DefinitionWithExtend[] = [
                 [4, "target_temperature", tuya.valueConverter.divideBy10],
                 [5, "current_temperature", tuya.valueConverter.divideBy10],
                 [6, "battery", tuya.valueConverter.raw],
-                [7, "child_lock", sv60BooleanConverter],
-                [14, "window_check", sv60BooleanConverter],
+                [7, "child_lock", tuya.valueConverter.raw],
+                [14, "window_check", tuya.valueConverter.raw],
                 [
                     2,
                     "mode",
@@ -2825,7 +2814,7 @@ export const definitions: DefinitionWithExtend[] = [
                 [119, "comfort_set_temp", tuya.valueConverter.divideBy10],
                 [120, "eco_set_temp", tuya.valueConverter.divideBy10],
                 [121, "antifreeze_set_temp", tuya.valueConverter.divideBy10],
-                [122, "antifreeze_enabled", sv60BooleanConverter],
+                [122, "antifreeze_enabled", tuya.valueConverter.raw],
                 [124, "temporary_start_time", tuya.valueConverter.raw],
                 [127, "system_mode_raw", tuya.valueConverter.raw],
                 [125, "support_features", tuya.valueConverter.raw],
