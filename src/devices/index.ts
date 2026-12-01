@@ -12,6 +12,7 @@ import {definitions as alchemy} from "./alchemy";
 import {definitions as aldi} from "./aldi";
 import {definitions as alecto} from "./alecto";
 import {definitions as allesin} from "./allesin";
+import {definitions as alurix} from "./alurix";
 import {definitions as amina} from "./amina";
 import {definitions as anchor} from "./anchor";
 import {definitions as ariston} from "./ariston";
@@ -427,6 +428,7 @@ const definitions: DefinitionWithExtend[] = [
     ...aldi,
     ...alecto,
     ...allesin,
+    ...alurix,
     ...amina,
     ...anchor,
     ...ariston,
