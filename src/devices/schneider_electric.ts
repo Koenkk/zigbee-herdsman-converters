@@ -3274,7 +3274,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .climate()
                 .withSetpoint("occupied_heating_setpoint", 4, 30, 0.5)
                 .withLocalTemperature()
-                .withSystemMode(["off", "auto", "heat"])
+                .withSystemMode(["off", "heat"])
                 .withPiHeatingDemand(),
         ],
         configure: async (device, coordinatorEndpoint) => {
