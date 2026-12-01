@@ -2617,6 +2617,34 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
+        zigbeeModel: ["L1-E"],
+        model: "L1-E",
+        vendor: "Heiman",
+        description: "Smart Water leakage sensor",
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg", "heimanClusterSpecial"]);
+            await reporting.batteryPercentageRemaining(endpoint);
+            await endpoint.read("ssIasZone", ["zoneStatus", "zoneState", "iasCieAddr", "zoneId"]);
+            await endpoint.read<"heimanClusterSpecial", HeimanPrivateCluster>(
+                "heimanClusterSpecial",
+                ["indicatorLightLevelControlOf1", "rebootedCount", "rejoinedCount", "reportedPackages"],
+                {
+                    manufacturerCode: Zcl.ManufacturerCode.HEIMAN_TECHNOLOGY_CO_LTD,
+                },
+            );
+        },
+        extend: [
+            m.battery(),
+            m.iasZoneAlarm({zoneType: "water_leak", zoneAttributes: ["alarm_1", "battery_low"]}),
+            heimanExtend.heimanClusterSpecial(),
+            heimanExtend.heimanClusterIndicatorLight("alarm_indicator"),
+            heimanExtend.reportedPackages(),
+            heimanExtend.rejoinedCount(),
+            heimanExtend.rebootedCount(),
+        ],
+    },
+    {
         fingerprint: [{modelID: "RC-N", manufacturerName: "HEIMAN"}],
         model: "HS1RC-N",
         vendor: "Heiman",
@@ -2856,6 +2884,99 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.humidity(endpoint2);
         },
         exposes: [e.battery(), e.temperature(), e.humidity()],
+    },
+    {
+        zigbeeModel: ["H1-E"],
+        model: "H1-E",
+        vendor: "Heiman",
+        description: "Smart Temperature & humidity sensor",
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint1 = device.getEndpoint(1);
+            await reporting.bind(endpoint1, coordinatorEndpoint, ["genPowerCfg", "msTemperatureMeasurement", "heimanClusterSpecial"]);
+            await reporting.batteryPercentageRemaining(endpoint1);
+            await endpoint1.read("msTemperatureMeasurement", ["measuredValue"]);
+            await endpoint1.read("msTemperatureMeasurement", [0xf002], {manufacturerCode: Zcl.ManufacturerCode.HEIMAN_TECHNOLOGY_CO_LTD});
+            await endpoint1.read<"heimanClusterSpecial", HeimanPrivateCluster>(
+                "heimanClusterSpecial",
+                ["humidityOffset", "temperatureOffset", "rebootedCount", "rejoinedCount", "reportedPackages"],
+                {
+                    manufacturerCode: Zcl.ManufacturerCode.HEIMAN_TECHNOLOGY_CO_LTD,
+                },
+            );
+            const endpoint2 = device.getEndpoint(2);
+            await reporting.bind(endpoint2, coordinatorEndpoint, ["msRelativeHumidity"]);
+            await endpoint2.read("msRelativeHumidity", ["measuredValue"]);
+        },
+        extend: [
+            m.battery(),
+            m.numeric({
+                name: "comfort_temperature_min",
+                homeassistant: {name: "Comfort temperature min"},
+                cluster: "msTemperatureMeasurement",
+                attribute: {ID: 0xf000, type: Zcl.DataType.INT16},
+                description: "Minimum temperature that is considered comfortable",
+                unit: "°C",
+                valueMin: -50,
+                valueMax: 120,
+                valueStep: 0.01,
+                scale: 100,
+                entityCategory: "config",
+                zigbeeCommandOptions: {manufacturerCode: Zcl.ManufacturerCode.HEIMAN_TECHNOLOGY_CO_LTD},
+            }),
+            m.numeric({
+                name: "comfort_temperature_max",
+                homeassistant: {name: "Comfort temperature max"},
+                cluster: "msTemperatureMeasurement",
+                attribute: {ID: 0xf001, type: Zcl.DataType.INT16},
+                description: "Maximum temperature that is considered comfortable",
+                unit: "°C",
+                valueMin: -50,
+                valueMax: 120,
+                valueStep: 0.01,
+                scale: 100,
+                entityCategory: "config",
+                zigbeeCommandOptions: {manufacturerCode: Zcl.ManufacturerCode.HEIMAN_TECHNOLOGY_CO_LTD},
+            }),
+            m.numeric({
+                name: "comfort_humidity_min",
+                cluster: "msRelativeHumidity",
+                attribute: {ID: 0xf000, type: Zcl.DataType.INT16},
+                description: "Minimum relative humidity that is considered comfortable",
+                unit: "%",
+                valueMin: 0,
+                valueMax: 100,
+                scale: 100,
+                entityCategory: "config",
+                zigbeeCommandOptions: {manufacturerCode: Zcl.ManufacturerCode.HEIMAN_TECHNOLOGY_CO_LTD},
+            }),
+            m.numeric({
+                name: "comfort_humidity_max",
+                cluster: "msRelativeHumidity",
+                attribute: {ID: 0xf001, type: Zcl.DataType.INT16},
+                description: "Maximum relative humidity that is considered comfortable",
+                unit: "%",
+                valueMin: 0,
+                valueMax: 100,
+                scale: 100,
+                entityCategory: "config",
+                zigbeeCommandOptions: {manufacturerCode: Zcl.ManufacturerCode.HEIMAN_TECHNOLOGY_CO_LTD},
+            }),
+            heimanExtend.heimanClusterSpecial(),
+            m.enumLookup({
+                name: "temperature_display_mode",
+                cluster: "msTemperatureMeasurement",
+                attribute: {ID: 0xf002, type: Zcl.DataType.UINT8},
+                lookup: {celsius: 0, fahrenheit: 1},
+                description: "Temperature unit displayed on the device screen",
+                entityCategory: "config",
+                zigbeeCommandOptions: {manufacturerCode: Zcl.ManufacturerCode.HEIMAN_TECHNOLOGY_CO_LTD},
+            }),
+            heimanExtend.temperatureOffset(),
+            heimanExtend.humidityOffset(),
+            heimanExtend.reportedPackages(),
+            heimanExtend.rejoinedCount(),
+            heimanExtend.rebootedCount(),
+        ],
     },
     {
         zigbeeModel: ["GASSensor-EM", "358e4e3e03c644709905034dae81433e"],
@@ -4097,8 +4218,8 @@ export const definitions: DefinitionWithExtend[] = [
         ota: true,
     },
     {
-        zigbeeModel: ["S1-TL"],
-        model: "S1-TL",
+        zigbeeModel: ["S1-TL", "S1-E"],
+        model: "S1-E",
         vendor: "Heiman",
         description: "Smart smoke alarm",
         fromZigbee: [fzLocal.heimanClusterSpecialfz],
@@ -4294,7 +4415,7 @@ export const definitions: DefinitionWithExtend[] = [
         ota: true,
     },
     {
-        zigbeeModel: ["S2-E"],
+        zigbeeModel: ["S2-E", "S2-E Edge"],
         model: "S2-E",
         vendor: "Heiman",
         description: "Smart smoke alarm",
@@ -4312,7 +4433,6 @@ export const definitions: DefinitionWithExtend[] = [
                     "sensorFaultState",
                     "deviceMuteControl",
                     "deviceMuteState",
-                    "sensorPrealarmState",
                     "indicatorLightLevelControlOf1",
                     "interconnectable",
                     "smokeConcentrationLevel",
@@ -4341,14 +4461,6 @@ export const definitions: DefinitionWithExtend[] = [
             m.temperature({reporting: {min: 10, max: 3600, change: 200}}),
             m.iasZoneAlarm({zoneType: "smoke", zoneAttributes: ["alarm_1", "battery_low", "test"]}),
             heimanExtend.heimanClusterSpecial(),
-            m.enumLookup<"heimanClusterSpecial", HeimanPrivateCluster>({
-                name: "alarm_state",
-                lookup: {normal: 0, prealarm: 1, alarmed: 2, critical_alarm: 3},
-                cluster: "heimanClusterSpecial",
-                attribute: "sensorPrealarmState",
-                description: "It indicates the level of alarm states",
-                access: "STATE_GET",
-            }),
             heimanExtend.heimanClusterSensorFaultState(),
             heimanExtend.heimanClusterDeviceMuteState(),
             heimanExtend.iasZoneInitiateTestMode(),

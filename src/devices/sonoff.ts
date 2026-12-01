@@ -202,6 +202,7 @@ interface SonoffTrvzb {
         temporaryModeTime: number;
         temporaryModeTemp: number;
         smartTempControl: number;
+        screenDirection: number;
     };
     commands: never;
     commandResponses: never;
@@ -1542,8 +1543,10 @@ const featureGates = {
     zbminil2_external_switch_trigger_mode: firmwareSupportFeaturesVersion("1.0.19", "higher", {modelID: "ZBMINIL2"}),
     zbrbs_single_switch_mode: firmwareSupportFeaturesVersion("1.2.0", "higher", {modelID: "MINI-ZBRBS"}),
     mini_zb2gs_external_switch_actions: firmwareSupportFeaturesVersion("1.1.2", "higher", {modelID: "MINI-ZB2GS"}),
+    mini_zb2gsl_external_switch_actions: firmwareSupportFeaturesVersion("1.0.5", "higher", {modelID: "MINI-ZB2GS-L"}),
     snzb09p_support_chime: firmwareSupportFeaturesVersion("1.1.9", "higher", {modelID: "SNZB-09P"}),
     snzb09p_support_alarm_status: firmwareSupportFeaturesVersion("1.1.9", "higher", {modelID: "SNZB-09P"}),
+    trvzb_support_screen_orientation: firmwareSupportFeaturesVersion("1.4.0", "higher", {modelID: "TRVZB"}),
     // Single-channel SWV-ZF* supports unified units from 1.1.0; dual-channel SWV-ZF2 supports them from 1.0.9.
     swvzne_supports_unified_imperial_gallon: (device?: Zh.Device): boolean => {
         if (!device) return false;
@@ -9888,9 +9891,11 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZBCurtain",
         vendor: "SONOFF",
         description: "Zigbee smart curtain motor",
+        version: "0.0.1",
         fromZigbee: [fz.cover_position_tilt, fz.battery],
         toZigbee: [tz.cover_state, tz.cover_position_tilt],
         exposes: [e.cover_position(), e.battery()],
+        extend: [m.forcePowerSource({powerSource: "Battery"})],
     },
     {
         zigbeeModel: ["SA-029-1", "SA-028-1"],
@@ -10229,6 +10234,7 @@ export const definitions: DefinitionWithExtend[] = [
                         max: 0xff,
                     },
                     smartTempControl: {name: "smartTempControl", ID: 0x6017, type: Zcl.DataType.BITMAP8, write: true},
+                    screenDirection: {name: "screenDirection", ID: 0x0021, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
@@ -10440,6 +10446,18 @@ export const definitions: DefinitionWithExtend[] = [
                 valueOn: [true, 0x02],
                 valueOff: [false, 0x00],
             }),
+            withConditionalExpose(
+                m.enumLookup<"customSonoffTrvzb", SonoffTrvzb>({
+                    name: "screen_orientation",
+                    label: "Screen orientation",
+                    lookup: {standard: 2, flipped: 0},
+                    cluster: "customSonoffTrvzb",
+                    attribute: "screenDirection",
+                    entityCategory: "config",
+                    description: "Select the display orientation.",
+                }),
+                featureGates.trvzb_support_screen_orientation,
+            ),
         ],
         ota: true,
         configure: async (device, coordinatorEndpoint) => {
@@ -12049,7 +12067,7 @@ export const definitions: DefinitionWithExtend[] = [
         ota: true,
         extend: [
             m.deviceEndpoints({endpoints: {l1: 1, l2: 2}}),
-            m.commandsOnOff({commands: ["toggle"], endpointNames: ["l1", "l2"]}),
+            sonoffExtend.externalSwitchActions({endpointNames: ["l1", "l2"], gate: featureGates.mini_zb2gsl_external_switch_actions}),
             m.onOff({endpointNames: ["l1", "l2"]}),
             sonoffExtend.addCustomClusterEwelink(),
             sonoffExtend.externalSwitchTriggerMode({endpointNames: ["l1", "l2"]}),
@@ -12101,7 +12119,7 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.bind(endpoint2, coordinatorEndpoint, ["genOnOff", "customClusterEwelink"]);
             await reporting.onOff(endpoint2, {min: 1, max: 1800, change: 0});
             await endpoint2.read("genOnOff", [0x0000, 0x4003], defaultResponseOptions);
-            await endpoint1.read("customClusterEwelink", [0x0014, 0x0015, 0x0016], defaultResponseOptions);
+            await endpoint2.read("customClusterEwelink", [0x0014, 0x0015, 0x0016], defaultResponseOptions);
             await endpoint2.configureReporting<"customClusterEwelink", SonoffEwelink>("customClusterEwelink", [
                 {attribute: "externalTriggerMode", minimumReportInterval: 0, maximumReportInterval: 3600, reportableChange: 1},
             ]);
@@ -12711,7 +12729,8 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        zigbeeModel: ["SNZB-02B"],
+        zigbeeModel: ["SNZB-02B", "SNZT-02B"],
+        whiteLabel: [{model: "SNZT-02B", vendor: "SONOFF", fingerprint: [{modelID: "SNZT-02B"}]}],
         model: "SNZB-02B",
         vendor: "SONOFF",
         description: "Temperature and humidity sensor",
@@ -14744,5 +14763,14 @@ export const definitions: DefinitionWithExtend[] = [
             }),
         ],
         ota: true,
+    },
+    {
+        zigbeeModel: ["CAM-Router"],
+        model: "CAM-Router",
+        vendor: "SONOFF",
+        description: "CAM Outdoor DUO Dual-Lens Smart Security Camera with Switchable Zigbee Hub and Router Modes",
+        fromZigbee: [fz.linkquality_from_basic],
+        toZigbee: [],
+        extend: [m.forcePowerSource({powerSource: "Mains (single phase)"})],
     },
 ];
