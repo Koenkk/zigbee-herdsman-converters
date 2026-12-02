@@ -6,8 +6,8 @@ import {mockDevice} from "./utils";
 
 const hex = (value: string) => Buffer.from(value, "hex");
 
-function lights() {
-    return mockDevice({modelID: "lumi.models.4447_6205", endpoints: [{ID: 1, inputClusterIDs: [0x0000, 0x0003, 0x0006, 0x0008, 0x0300, 0xfc0f]}]});
+function lights(modelID = "lumi.models.4447_6205") {
+    return mockDevice({modelID, endpoints: [{ID: 1, inputClusterIDs: [0x0000, 0x0003, 0x0006, 0x0008, 0x0300, 0xfc0f]}]});
 }
 
 async function set(device: Zh.Device, key: string, value: unknown, state: KeyValueAny = {}) {
@@ -84,6 +84,19 @@ describe("Aqara Outdoor String Lights H1 (LB-L13D)", () => {
                     "music_sync_sensitivity",
                 ]),
             );
+        });
+
+        it("gives the Permanent Outdoor Lights H1 the same controls", async () => {
+            const permanent = await findByDevice(lights("lumi.models.4447_6206"));
+            const strings = await findByDevice(lights());
+            expect(permanent.model).toBe("LB-L15D");
+            expect(permanent.whiteLabel?.map((w) => w.model)).toStrictEqual(["LB-L16D", "LB-L17D"]);
+            const properties = async (definition: Definition, modelID?: string) =>
+                (typeof definition.exposes === "function" ? definition.exposes(lights(modelID), {}) : definition.exposes).map(
+                    (expose) => expose.property ?? expose.type,
+                );
+            expect(await properties(permanent, "lumi.models.4447_6206")).toStrictEqual(await properties(strings));
+            expect(permanent.toZigbee.map((c) => c.key.join())).toStrictEqual(strings.toZigbee.map((c) => c.key.join()));
         });
 
         it("recalls a stored scene by label, switching music sync off first", async () => {
