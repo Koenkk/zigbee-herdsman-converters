@@ -1,10 +1,10 @@
+import {Zcl} from "zigbee-herdsman";
 import * as fz from "../converters/fromZigbee";
-import * as tz from "../converters/toZigbee";
 import * as exposes from "../lib/exposes";
 import * as legacy from "../lib/legacy";
 import * as m from "../lib/modernExtend";
 import * as tuya from "../lib/tuya";
-import type {DefinitionWithExtend, Fz, Tz, Zh} from "../lib/types";
+import type {DefinitionWithExtend} from "../lib/types";
 
 const e = exposes.presets;
 const ea = exposes.access;
@@ -13,153 +13,44 @@ const te = tuya.exposes;
 const NAS_PS10B2_PRESENCE_TIME_MIN = 3; // seconds, per device spec
 const NAS_PS10B2_PRESENCE_TIME_MAX = 600; // seconds, per device spec
 
-// ── NEO water valve private cluster helpers ────────────────────────────────
-const NEO_PRIVATE_CLUSTER = 0xfe01;
-const NEO_MFG = {manufacturerCode: 0x137f};
-const NEO_ATTR_OTA_LED = 0x0002;
-const NEO_ATTR_DIR_SWAP = 0x0003;
-const NEO_ATTR_VALVE_STATE = 0x0120;
-const NEO_ATTR_NOTIF_MASK = 0x0121;
-const NEO_ATTR_BTN_FUNC = 0x0200;
+interface NeoValveCluster {
+    attributes: {otaLedMode: number; directionSwap: number};
+    commands: never;
+    commandResponses: never;
+}
 
-const neoValveExposes = [
-    e.enum("ota_led_mode", ea.ALL, ["off", "blink"]).withDescription("OTA LED indicator mode"),
-    e.binary("direction_swap", ea.ALL, true, false).withDescription("Swap valve open/close direction"),
-    e.enum("valve_motor_status", ea.STATE, ["stopped", "closing", "opening", "motor_abnormal"]).withDescription("Current valve motor status"),
-    e.binary("battery_charging", ea.STATE, true, false).withDescription("Battery is charging"),
-    e.binary("freeze_protection_active", ea.STATE, true, false).withDescription("Freeze protection is active (valve closed)"),
-    e.binary("anti_freeze_enabled", ea.ALL, true, false).withDescription("Enable anti-freeze protection (trigger <=2 °C, release >=3 °C)"),
-    e.binary("configure_button_enabled", ea.ALL, true, false).withDescription("Enable the Configure button"),
-    e.binary("control_button_enabled", ea.ALL, true, false).withDescription("Enable the Control (valve) button"),
-    e.binary("child_lock", ea.ALL, "LOCK", "UNLOCK").withDescription("Enables/disables physical buttons on the device"),
+const neoValveExtend = [
+    m.deviceAddCustomCluster("neoValve", {
+        name: "neoValve",
+        ID: 0xfe01,
+        manufacturerCode: 0x137f,
+        attributes: {
+            otaLedMode: {name: "otaLedMode", ID: 0x0002, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+            directionSwap: {name: "directionSwap", ID: 0x0003, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+        },
+        commands: {},
+        commandsResponse: {},
+    }),
+    m.onOff({powerOnBehavior: false}),
+    m.battery(),
+    m.enumLookup<"neoValve", NeoValveCluster>({
+        name: "ota_led_mode",
+        cluster: "neoValve",
+        attribute: "otaLedMode",
+        lookup: {off: 0, blink: 1},
+        description: "OTA LED indicator mode",
+        entityCategory: "config",
+    }),
+    m.binary<"neoValve", NeoValveCluster>({
+        name: "direction_swap",
+        cluster: "neoValve",
+        attribute: "directionSwap",
+        valueOn: ["ON", 1],
+        valueOff: ["OFF", 0],
+        description: "Swap valve open/close direction",
+        entityCategory: "config",
+    }),
 ];
-
-const fzLocal = {
-    neoPrivate: {
-        cluster: NEO_PRIVATE_CLUSTER,
-        type: ["attributeReport", "readResponse"],
-        convert: (model, msg, publish, options, meta) => {
-            const result: Record<string, unknown> = {};
-            const data = msg.data;
-
-            if (data[NEO_ATTR_VALVE_STATE] !== undefined) {
-                const bm = Number(data[NEO_ATTR_VALVE_STATE]);
-                result.valve_motor_status = ["stopped", "closing", "opening", "motor_abnormal"][(bm >> 8) & 0x03];
-                result.battery_charging = Boolean(bm & (1 << 14));
-                result.freeze_protection_active = Boolean(bm & (1 << 15));
-            }
-            if (data[NEO_ATTR_NOTIF_MASK] !== undefined) {
-                result.anti_freeze_enabled = Boolean(Number(data[NEO_ATTR_NOTIF_MASK]) & (1 << 15));
-            }
-            if (data[NEO_ATTR_OTA_LED] !== undefined) {
-                result.ota_led_mode = Number(data[NEO_ATTR_OTA_LED]) === 1 ? "blink" : "off";
-            }
-            if (data[NEO_ATTR_DIR_SWAP] !== undefined) {
-                result.direction_swap = Number(data[NEO_ATTR_DIR_SWAP]) === 1;
-            }
-            if (data[NEO_ATTR_BTN_FUNC] !== undefined) {
-                const bm = Number(data[NEO_ATTR_BTN_FUNC]);
-                result.configure_button_enabled = Boolean(bm & (1 << 0));
-                result.control_button_enabled = Boolean(bm & (1 << 1));
-                result.child_lock = bm & (1 << 7) ? "LOCK" : "UNLOCK";
-            }
-
-            return result;
-        },
-    } satisfies Fz.Converter<number>,
-};
-
-async function neoReadPrivate(entity: Zh.Endpoint | Zh.Group, attr: number): Promise<number | undefined> {
-    try {
-        const result = await entity.read(NEO_PRIVATE_CLUSTER, [attr], NEO_MFG);
-        return Number(result[attr]);
-    } catch {
-        return undefined;
-    }
-}
-
-async function neoWritePrivate(entity: Zh.Endpoint | Zh.Group, attr: number, value: number): Promise<void> {
-    const type = attr === NEO_ATTR_NOTIF_MASK ? 0x21 : 0x30; // bitmap16 for 0x0121, enum8 for the rest
-    await entity.write(NEO_PRIVATE_CLUSTER, {[attr]: {value, type}}, NEO_MFG);
-}
-
-const tzLocal = {
-    neoPrivate: {
-        key: ["ota_led_mode", "direction_swap", "anti_freeze_enabled", "configure_button_enabled", "control_button_enabled", "child_lock"],
-        convertSet: async (entity, key, value, meta) => {
-            switch (key) {
-                case "ota_led_mode": {
-                    const v = value === "blink" ? 1 : 0;
-                    await neoWritePrivate(entity, NEO_ATTR_OTA_LED, v);
-                    return {state: {ota_led_mode: value}};
-                }
-                case "direction_swap": {
-                    await neoWritePrivate(entity, NEO_ATTR_DIR_SWAP, value ? 1 : 0);
-                    return {state: {direction_swap: Boolean(value)}};
-                }
-                case "anti_freeze_enabled": {
-                    const current = (await neoReadPrivate(entity, NEO_ATTR_NOTIF_MASK)) ?? 0;
-                    const v = value ? current | (1 << 15) : current & ~(1 << 15);
-                    await neoWritePrivate(entity, NEO_ATTR_NOTIF_MASK, v);
-                    return {state: {anti_freeze_enabled: Boolean(value)}};
-                }
-                case "configure_button_enabled":
-                case "control_button_enabled":
-                case "child_lock": {
-                    const current = (await neoReadPrivate(entity, NEO_ATTR_BTN_FUNC)) ?? 0;
-                    const bit = key === "configure_button_enabled" ? 0 : key === "control_button_enabled" ? 1 : 7;
-                    const v = value ? current | (1 << bit) : current & ~(1 << bit);
-                    await neoWritePrivate(entity, NEO_ATTR_BTN_FUNC, v);
-                    if (key === "child_lock") {
-                        return {state: {child_lock: value ? "LOCK" : "UNLOCK"}};
-                    }
-                    return {state: {[key]: Boolean(value)}};
-                }
-                default:
-                    return;
-            }
-        },
-        convertGet: async (entity, key, meta) => {
-            switch (key) {
-                case "ota_led_mode":
-                    await entity.read(NEO_PRIVATE_CLUSTER, [NEO_ATTR_OTA_LED], NEO_MFG);
-                    break;
-                case "direction_swap":
-                    await entity.read(NEO_PRIVATE_CLUSTER, [NEO_ATTR_DIR_SWAP], NEO_MFG);
-                    break;
-                case "anti_freeze_enabled":
-                    await entity.read(NEO_PRIVATE_CLUSTER, [NEO_ATTR_NOTIF_MASK], NEO_MFG);
-                    break;
-                case "configure_button_enabled":
-                case "control_button_enabled":
-                case "child_lock":
-                    await entity.read(NEO_PRIVATE_CLUSTER, [NEO_ATTR_BTN_FUNC], NEO_MFG);
-                    break;
-            }
-        },
-    } satisfies Tz.Converter,
-};
-
-async function neoValveConfigure(device: Zh.Device, coordinatorEndpoint: Zh.Endpoint, withTemperature: boolean): Promise<void> {
-    const ep = device.getEndpoint(1);
-
-    await ep.bind("genOnOff", coordinatorEndpoint);
-    await ep.configureReporting("genOnOff", [{attribute: "onOff", minimumReportInterval: 0, maximumReportInterval: 65000, reportableChange: 1}]);
-
-    if (withTemperature) {
-        await ep.bind("msTemperatureMeasurement", coordinatorEndpoint);
-        await ep.configureReporting("msTemperatureMeasurement", [
-            {attribute: "measuredValue", minimumReportInterval: 10, maximumReportInterval: 3600, reportableChange: 10},
-        ]);
-    }
-
-    await ep.bind("genPowerCfg", coordinatorEndpoint);
-    await ep.configureReporting("genPowerCfg", [
-        {attribute: "batteryPercentageRemaining", minimumReportInterval: 3600, maximumReportInterval: 65000, reportableChange: 10},
-    ]);
-
-    await ep.read(NEO_PRIVATE_CLUSTER, [NEO_ATTR_OTA_LED, NEO_ATTR_DIR_SWAP, NEO_ATTR_VALVE_STATE, NEO_ATTR_NOTIF_MASK, NEO_ATTR_BTN_FUNC], NEO_MFG);
-}
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -636,34 +527,18 @@ export const definitions: DefinitionWithExtend[] = [
             ],
         },
     },
-    // ── NEO NAS-WV10B6 / NAS-WV11B6 smart water valve (Zigbee, private cluster 0xFE01) ──
-    // Manufacturer-specific cluster 0xFE01, manufacturer code 0x137F (NEO / SZNEO / Haozee).
-    // Attributes: 0x0002 OTA LED mode, 0x0003 direction swap, 0x0120 valve state notify,
-    //             0x0121 notification mask, 0x0200 button function.
     {
-        fingerprint: [
-            {modelID: "NAS-WV10B6", manufacturerName: "NEO"},
-            {modelID: "NAS-WV10B6", manufacturerName: "SZNEO"},
-        ],
+        zigbeeModel: ["NAS-WV10B6"],
         model: "NAS-WV10B6",
         vendor: "NEO",
         description: "Smart water valve with temperature sensor",
-        fromZigbee: [fz.on_off, fz.battery, fz.temperature, fzLocal.neoPrivate],
-        toZigbee: [tz.on_off, tzLocal.neoPrivate],
-        exposes: [e.switch("Valve on/off state"), e.battery(), e.battery_low(), e.temperature(), ...neoValveExposes],
-        configure: async (device, coordinatorEndpoint) => await neoValveConfigure(device, coordinatorEndpoint, true),
+        extend: [...neoValveExtend, m.temperature()],
     },
     {
-        fingerprint: [
-            {modelID: "NAS-WV11B6", manufacturerName: "NEO"},
-            {modelID: "NAS-WV11B6", manufacturerName: "SZNEO"},
-        ],
+        zigbeeModel: ["NAS-WV11B6"],
         model: "NAS-WV11B6",
         vendor: "NEO",
         description: "Smart water valve",
-        fromZigbee: [fz.on_off, fz.battery, fzLocal.neoPrivate],
-        toZigbee: [tz.on_off, tzLocal.neoPrivate],
-        exposes: [e.switch("Valve on/off state"), e.battery(), e.battery_low(), ...neoValveExposes],
-        configure: async (device, coordinatorEndpoint) => await neoValveConfigure(device, coordinatorEndpoint, false),
+        extend: neoValveExtend,
     },
 ];
