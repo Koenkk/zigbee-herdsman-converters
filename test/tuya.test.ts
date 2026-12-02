@@ -4,7 +4,7 @@ import {findByDevice, type Tz} from "../src/index";
 import * as legacy from "../src/lib/legacy";
 import * as globalStore from "../src/lib/store";
 import * as tuya from "../src/lib/tuya";
-import type {Definition, Fz, KeyValue, KeyValueAny, OnEvent} from "../src/lib/types";
+import type {Definition, Fz, KeyValue, KeyValueAny, OnEvent, Tuya} from "../src/lib/types";
 import {mockDevice} from "./utils";
 
 describe("lib/tuya", () => {
@@ -1197,5 +1197,35 @@ describe("thermostatScheduleDayMultiDP configurable temperatures", () => {
         expect(converter.to(text)).toStrictEqual(bytes);
         expect(converter.from(bytes as unknown as string)).toStrictEqual(text);
         expect(() => converter.to("06:00/31 10:30/68 13:30/100 17:30/104")).toThrow("Invalid hour, minute or temperature");
+    });
+});
+
+describe("Zemismart ZM25TQ position", () => {
+    const setup = async (manufacturerName: string) => {
+        const device = mockDevice({modelID: "TS0601", manufacturerName, endpoints: [{ID: 1}]});
+        const definition = (await findByDevice(device)) as Definition;
+        const datapoints = definition.meta?.tuyaDatapoints as Tuya.MetaTuyaDataPoints;
+        const converter = datapoints.find((dp) => dp[0] === 3)?.[2] as Tuya.ValueConverterSingle;
+        const report = (value: number, options: KeyValue = {}) => converter.from(value, {device} as Fz.Meta, options, vi.fn());
+        const set = (value: number, options: KeyValue = {}) => converter.to(value, {device, options} as unknown as Tz.Meta);
+        return {definition, report, set};
+    };
+
+    it("is not inverted for _TZE200_fzo2pocs", async () => {
+        const {definition, report, set} = await setup("_TZE200_fzo2pocs");
+        expect(definition.model).toBe("ZM25TQ");
+        expect(report(74)).toBe(74);
+        expect(set(74)).toBe(74);
+        expect(report(74, {invert_cover: true})).toBe(26);
+        expect(set(74, {invert_cover: true})).toBe(26);
+    });
+
+    it("stays inverted for _TZE284_fzo2pocs", async () => {
+        const {definition, report, set} = await setup("_TZE284_fzo2pocs");
+        expect(definition.model).toBe("ZM25TQ");
+        expect(report(74)).toBe(26);
+        expect(set(74)).toBe(26);
+        expect(report(74, {invert_cover: true})).toBe(74);
+        expect(set(74, {invert_cover: true})).toBe(74);
     });
 });

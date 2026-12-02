@@ -2774,6 +2774,18 @@ const am43Position = (converter: Tuya.ValueConverterSingle): Tuya.ValueConverter
     },
 });
 
+// _TZE284_fzo2pocs has always used the inverted mapping, _TZE200_fzo2pocs reports the position as is
+const zm25tqPosition: Tuya.ValueConverterSingle = {
+    to: (v, meta) =>
+        meta.device.manufacturerName === "_TZE284_fzo2pocs"
+            ? tuya.valueConverter.coverPositionInverted.to(v, meta)
+            : tuya.valueConverter.coverPosition.to(v, meta),
+    from: (v, meta, options, publish) =>
+        meta.device.manufacturerName === "_TZE284_fzo2pocs"
+            ? tuya.valueConverter.coverPositionInverted.from(v, meta, options, publish)
+            : tuya.valueConverter.coverPosition.from(v, meta, options, publish),
+};
+
 export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: tuya.fingerprint("TS0601", ["_TZE284_5qfrnbqs"]),
@@ -10862,8 +10874,8 @@ export const definitions: DefinitionWithExtend[] = [
         meta: {
             tuyaDatapoints: [
                 [1, "state", tuya.valueConverter.coverAction],
-                [2, "position", tuya.valueConverter.coverPosition],
-                [3, "position", tuya.valueConverter.coverPosition],
+                [2, "position", zm25tqPosition],
+                [3, "position", zm25tqPosition],
                 [5, "reverse_direction", tuya.valueConverterBasic.lookup({forward: tuya.enum(0), back: tuya.enum(1)})],
                 [7, "work_state", tuya.valueConverterBasic.lookup({opening: tuya.enum(0), closing: tuya.enum(1)})],
                 [12, "motor_fault", tuya.valueConverter.trueFalse1],
