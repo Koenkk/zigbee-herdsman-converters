@@ -2774,161 +2774,6 @@ const am43Position = (converter: Tuya.ValueConverterSingle): Tuya.ValueConverter
     },
 });
 
-const fingerbotProChargingEffects: Record<string, number> = {
-    Off: 0,
-    "Fill Loop": 5,
-    "Run Light": 2,
-    Classic: 3,
-    Breathe: 1,
-    Ripple: 7,
-    Wave: 10,
-    Starry: 11,
-    Rainbow: 4,
-    "Rainbow Breathe": 6,
-    "Rainbow Chase": 8,
-    "Rainbow Fill": 9,
-};
-const fingerbotProTriggerEffects: Record<string, number> = {
-    Off: 0,
-    Chase: 2,
-    Solid: 1,
-    Meteor: 3,
-    Heartbeat: 5,
-    "Dual Chase": 6,
-    "Breathe Flash": 7,
-    Firework: 11,
-    Rainbow: 4,
-    "Rainbow Chase": 8,
-    "Rainbow Meteor": 9,
-    "Rainbow Heartbeat": 10,
-};
-const fingerbotProTimerActions = ["off", "click", "switch_on", "switch_off", "program_on", "program_off"];
-const fingerbotProProgramKeys = ["program_repeat", "program_return_position", "program_steps"];
-const fingerbotProNameOf = (map: Record<string, number>, byte: number) => Object.keys(map).find((k) => map[k] === byte) ?? "Off";
-const fingerbotPro = {
-    chargingEffects: fingerbotProChargingEffects,
-    triggerEffects: fingerbotProTriggerEffects,
-    timerActions: fingerbotProTimerActions,
-    ledFrom: (v: Buffer) => {
-        const result: KeyValueAny = {
-            led_charging_effect: fingerbotProNameOf(fingerbotProChargingEffects, v[0]),
-            led_trigger_effect: fingerbotProNameOf(fingerbotProTriggerEffects, v[1]),
-        };
-        const [r, g, b] = [v[2], v[3], v[4]];
-        if (r === 0 && g === 0 && b === 0) {
-            result.state_led = "OFF";
-            return result;
-        }
-        const hsv = new libColor.ColorRGB(r / 255, g / 255, b / 255).toHSV();
-        const hue = Math.round(hsv.hue);
-        const saturation = Math.round(hsv.saturation);
-        result.state_led = "ON";
-        result.brightness_led = Math.max(1, Math.round((hsv.value / 100) * 254));
-        result.color_led = {hue, saturation, h: hue, s: saturation};
-        result.color_mode_led = "hs";
-        return result;
-    },
-    ledTo: (ownKey: string): Tuya.ValueConverterSingle => ({
-        to: (value, meta) => {
-            const isLight = meta.endpoint_name === "led";
-            const order = isLight ? ["state", "brightness", "color"] : ["led_charging_effect", "led_trigger_effect"];
-            if (order.find((k) => meta.message[k] !== undefined) !== ownKey) return undefined;
-            const msg = meta.message as KeyValueAny;
-            const s = (meta.state ?? {}) as KeyValueAny;
-            const charging = (!isLight && msg.led_charging_effect) || s.led_charging_effect || "Off";
-            const trigger = (!isLight && msg.led_trigger_effect) || s.led_trigger_effect || "Off";
-            if (fingerbotProChargingEffects[charging] === undefined) throw new Error(`Invalid LED charging effect '${charging}'`);
-            if (fingerbotProTriggerEffects[trigger] === undefined) throw new Error(`Invalid LED trigger effect '${trigger}'`);
-            let state = s.state_led ?? "ON";
-            let brightness = s.brightness_led ?? 254;
-            let hue = 0;
-            let saturation = 0;
-            const toHS = (input: unknown) => {
-                const c = libColor.Color.fromConverterArg(input);
-                const hsv = c.isHSV() ? c.hsv : c.isRGB() ? c.rgb.toHSV() : c.xy.toHSV();
-                if (hsv.hue !== null) hue = hsv.hue;
-                if (hsv.saturation !== null) saturation = hsv.saturation;
-            };
-            if (s.color_led) {
-                try {
-                    toHS(s.color_led);
-                } catch {
-                    // Ignore an unreadable cached color
-                }
-            }
-            if (isLight) {
-                if (msg.state !== undefined) {
-                    const st = String(msg.state).toUpperCase();
-                    state = st === "TOGGLE" ? (state === "ON" ? "OFF" : "ON") : st;
-                } else {
-                    state = "ON";
-                }
-                if (msg.brightness !== undefined) brightness = Number(msg.brightness);
-                if (msg.color !== undefined) toHS(msg.color);
-            }
-            let rgb = [0, 0, 0];
-            if (state === "ON" && brightness > 0) {
-                const out = new libColor.ColorHSV(hue, saturation, (Math.min(brightness, 254) / 254) * 100).toRGB();
-                rgb = [out.red, out.green, out.blue].map((x) => Math.round(x * 255));
-            }
-            return [fingerbotProChargingEffects[charging], fingerbotProTriggerEffects[trigger], ...rgb];
-        },
-    }),
-    timerFrom: (v: Buffer) =>
-        v[0] === 0 ? {timer_action: "off"} : {timer_action: fingerbotProTimerActions[v[0]] ?? "off", timer_duration: v.readUInt32BE(1)},
-    timerTo: {
-        to: (value: string, meta: Tz.Meta) => {
-            const a = fingerbotProTimerActions.indexOf(value);
-            const duration = Number(meta.message.timer_duration ?? meta.state?.timer_duration ?? 0);
-            if (a < 0) throw new Error(`Invalid timer_action '${value}'`);
-            if (a !== 0 && (!Number.isInteger(duration) || duration < 1)) throw new Error("Set a timer duration above 0 s first");
-            const d = a === 0 ? 0 : duration;
-            return [a, (d >>> 24) & 0xff, (d >>> 16) & 0xff, (d >>> 8) & 0xff, d & 0xff];
-        },
-    } as Tuya.ValueConverterSingle,
-    programFrom: (b: Buffer) => {
-        if (b.length < 4) return {};
-        const steps = [];
-        for (let i = 0; i < b[3] && 4 + i * 3 + 2 < b.length; i++) {
-            const o = 4 + i * 3;
-            steps.push({position: b[o], delay: b.readUInt16BE(o + 1)});
-        }
-        return {
-            program_repeat: b.readUInt16BE(0),
-            program_return_position: b[2] === 0xff ? "off" : b[2],
-            program_steps: steps,
-        };
-    },
-    programTo: (ownKey: string): Tuya.ValueConverterSingle => ({
-        to: (value, meta) => {
-            if (fingerbotProProgramKeys.find((k) => meta.message[k] !== undefined) !== ownKey) return undefined;
-            const s = (meta.state ?? {}) as KeyValueAny;
-            const pick = (k: string, d: unknown) => meta.message[k] ?? s[k] ?? d;
-            const r = pick("program_repeat", 1);
-            const repeat = r === "forever" ? 65535 : Number(r);
-            const p = pick("program_return_position", 0);
-            const ret = p === "off" ? 0xff : Number(p);
-            const steps = pick("program_steps", []) as KeyValueAny[];
-            if (!Number.isInteger(repeat) || repeat < 1 || repeat > 65535) throw new Error("Program repeat must be 1 to 65535 (65535 = forever)");
-            if (ret !== 0xff && (!Number.isInteger(ret) || ret < 0 || ret > 100)) throw new Error("Return position must be 0 to 100 or off");
-            if (!Array.isArray(steps) || steps.length > 41) throw new Error("Program supports up to 41 steps");
-            const out = [repeat >> 8, repeat & 0xff, ret, steps.length];
-            for (const step of steps) {
-                const pos = Number(step.position);
-                const d = Number(step.delay ?? 0);
-                if (!Number.isInteger(pos) || pos < 0 || pos > 100) throw new Error("Step position must be 0 to 100");
-                if (!Number.isInteger(d) || d < 0 || d > 65535) throw new Error("Step delay must be 0 to 65535");
-                out.push(pos, d >> 8, d & 0xff);
-            }
-            return out;
-        },
-    }),
-    tzClick: {
-        key: ["click"],
-        convertSet: async (entity, key, value, meta) => await tz.on_off.convertSet(entity, "state", "TOGGLE", {...meta, message: {state: "TOGGLE"}}),
-    } satisfies Tz.Converter,
-};
-
 export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: tuya.fingerprint("TS0601", ["_TZE284_5qfrnbqs"]),
@@ -20641,189 +20486,54 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Zigbee fingerbot pro",
         ota: true,
         fromZigbee: [fz.on_off],
-        toZigbee: [{...tuya.tz.datapoints, key: ["state", "brightness", "color"], endpoints: ["led"]}, fingerbotPro.tzClick, tz.on_off],
+        toZigbee: [tz.on_off],
         extend: [tuya.modernExtend.tuyaBase({dp: true})],
-        endpoint: () => ({led: 1}),
-        configure: async (device, coordinatorEndpoint) => {
-            await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["genOnOff"]);
-        },
         exposes: [
             e.switch(),
-            e
-                .enum("click", ea.SET, ["Click"])
-                .withLabel("Click")
-                .withDescription("Click mode: full press and release. Switch mode: alternates between press and raise"),
-            e.enum("operating_mode", ea.STATE_SET, ["Click", "Switch", "Program"]).withLabel("Operating mode"),
+            e.battery(),
+            e.enum("charge_status", ea.STATE, ["none", "charging", "charged", "uncharge"]).withDescription("Charging state"),
+            e.enum("operating_mode", ea.STATE_SET, ["click", "switch", "program"]).withDescription("Operating mode"),
             e
                 .numeric("down_position", ea.STATE_SET)
                 .withValueMin(51)
                 .withValueMax(100)
                 .withValueStep(1)
                 .withUnit("%")
-                .withLabel("Down position")
-                .withDescription("Press position of the arm in %")
-                .withCategory("config"),
-            e
-                .numeric("up_position", ea.STATE_SET)
-                .withValueMin(0)
-                .withValueMax(50)
-                .withValueStep(1)
-                .withUnit("%")
-                .withLabel("Up position")
-                .withDescription("Return position of the arm in %")
-                .withCategory("config"),
+                .withDescription("Press position"),
+            e.numeric("up_position", ea.STATE_SET).withValueMin(0).withValueMax(50).withValueStep(1).withUnit("%").withDescription("Return position"),
             e
                 .numeric("hold_time", ea.STATE_SET)
                 .withValueMin(0)
                 .withValueMax(10)
                 .withValueStep(1)
                 .withUnit("s")
-                .withLabel("Hold time")
-                .withDescription("Hold time at press position in seconds in Click mode")
-                .withCategory("config"),
-            e
-                .enum("switch_direction", ea.STATE_SET, ["UP = OFF", "UP = ON"])
-                .withLabel("Switch direction")
-                .withDescription("Reverse switch direction")
-                .withCategory("config"),
-            e
-                .numeric("program_repeat", ea.STATE_SET)
-                .withValueMin(1)
-                .withValueMax(65535)
-                .withValueStep(1)
-                .withPreset("forever", 65535, "Repeat until the switch is turned OFF")
-                .withLabel("Program repeat")
-                .withDescription("How many times the steps run in Program mode")
-                .withCategory("config"),
-            e
-                .numeric("program_return_position", ea.STATE_SET)
-                .withValueMin(0)
-                .withValueMax(100)
-                .withValueStep(1)
-                .withUnit("%")
-                .withPreset("off", "off", "Arm stays where the last step ended")
-                .withLabel("Program return position")
-                .withDescription("Arm position after the program ends")
-                .withCategory("config"),
-            e
-                .list(
-                    "program_steps",
-                    ea.STATE_SET,
-                    e
-                        .composite("step", "step", ea.STATE_SET)
-                        .withFeature(
-                            e
-                                .numeric("position", ea.STATE_SET)
-                                .withValueMin(0)
-                                .withValueMax(100)
-                                .withValueStep(1)
-                                .withUnit("%")
-                                .withDescription("Arm position"),
-                        )
-                        .withFeature(
-                            e
-                                .numeric("delay", ea.STATE_SET)
-                                .withValueMin(0)
-                                .withValueMax(65535)
-                                .withValueStep(1)
-                                .withUnit("s")
-                                .withDescription("Wait time after reaching the position"),
-                        ),
-                )
-                .withLengthMax(41)
-                .withLabel("Program steps")
-                .withDescription(
-                    "Steps run in order when the switch turns ON in Program mode. Each step: move the arm to the position, then wait the delay",
-                )
-                .withCategory("config"),
-            e
-                .numeric("timer_duration", ea.STATE_SET)
-                .withValueMin(0)
-                .withValueMax(86400)
-                .withValueStep(1)
-                .withUnit("s")
-                .withLabel("Timer duration")
-                .withDescription("Countdown duration. Set this before picking the action"),
-            e
-                .enum("timer_action", ea.STATE_SET, fingerbotPro.timerActions)
-                .withLabel("Timer action")
-                .withDescription('Starts the countdown with the set duration. "off" cancels the timer'),
-            e
-                .light()
-                .withBrightness()
-                .withColor(["hs"])
-                .withEndpoint("led")
-                .setAccess("state", ea.STATE_SET)
-                .setAccess("brightness", ea.STATE_SET)
-                .setAccess("color_hs", ea.STATE_SET)
-                .withLabel("LED color")
-                .withDescription("Color for non-Rainbow effects. OFF sets the color to black, so color effects show nothing"),
-            e
-                .enum("led_trigger_effect", ea.STATE_SET, Object.keys(fingerbotPro.triggerEffects))
-                .withLabel("LED trigger effect")
-                .withDescription("LED effect on button triggers")
-                .withCategory("config"),
-            e
-                .enum("led_charging_effect", ea.STATE_SET, Object.keys(fingerbotPro.chargingEffects))
-                .withLabel("LED charging effect")
-                .withDescription("LED effect while charging")
-                .withCategory("config"),
-            e
-                .enum("touch_button_control", ea.STATE_SET, ["Enable", "Disable"])
-                .withLabel("Touch button control")
-                .withDescription("Enable or disable the touch and touchless triggers")
-                .withCategory("config"),
-            e
-                .binary("adaptive_movement", ea.STATE_SET, "ON", "OFF")
-                .withLabel("Adaptive movement")
-                .withDescription("Enable or disable adaptive arm movement")
-                .withCategory("config"),
-            e
-                .numeric("arm_resistance", ea.STATE_SET)
-                .withValueMin(10)
-                .withValueMax(20)
-                .withValueStep(1)
-                .withLabel("Arm resistance")
-                .withDescription("Set arm resistance threshold")
-                .withCategory("config"),
+                .withDescription("Hold time in click mode"),
+            e.binary("reverse", ea.STATE_SET, "ON", "OFF").withDescription("Reverse switch direction"),
+            e.binary("touch", ea.STATE_SET, "ON", "OFF").withDescription("Touch control"),
+            e.binary("adaptive_movement", ea.STATE_SET, "ON", "OFF").withDescription("Adaptive arm movement"),
+            e.numeric("arm_resistance", ea.STATE_SET).withValueMin(10).withValueMax(20).withValueStep(1).withDescription("Arm resistance threshold"),
             e
                 .numeric("arm_gain_compensation", ea.STATE_SET)
                 .withValueMin(70)
                 .withValueMax(120)
                 .withValueStep(1)
-                .withLabel("Arm gain compensation")
-                .withDescription("Set upward return gain compensation")
-                .withCategory("config"),
-            e
-                .enum("calibrate", ea.SET, ["Calibrate"])
-                .withLabel("Calibrate")
-                .withDescription("Start motor and arm calibration")
-                .withCategory("config"),
-            e.battery(),
-            e.enum("charge_status", ea.STATE, ["none", "charging", "charged", "uncharge"]).withDescription("Charging state"),
+                .withDescription("Upward return gain compensation"),
             e.numeric("total_movement", ea.STATE).withDescription("Total movement counter").withCategory("diagnostic"),
         ],
+        configure: async (device, coordinatorEndpoint) => {
+            await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["genOnOff"]);
+        },
         meta: {
             tuyaSendCommand: "sendData",
-            multiEndpoint: true,
-            multiEndpointSkip: ["state"],
             tuyaDatapoints: [
-                [101, "operating_mode", tuya.valueConverterBasic.lookup({Click: tuya.enum(0), Switch: tuya.enum(1), Program: tuya.enum(2)})],
+                [101, "operating_mode", tuya.valueConverterBasic.lookup({click: tuya.enum(0), switch: tuya.enum(1), program: tuya.enum(2)})],
                 [102, "down_position", tuya.valueConverter.raw],
                 [103, "hold_time", tuya.valueConverter.raw],
-                [104, "switch_direction", tuya.valueConverterBasic.lookup({"UP = OFF": tuya.enum(0), "UP = ON": tuya.enum(1)})],
+                [104, "reverse", tuya.valueConverterBasic.lookup({ON: tuya.enum(1), OFF: tuya.enum(0)})],
                 [105, "battery", tuya.valueConverter.raw],
                 [106, "up_position", tuya.valueConverter.raw],
-                [107, "touch_button_control", tuya.valueConverterBasic.lookup({Enable: true, Disable: false})],
-                [109, null, {from: fingerbotPro.programFrom}],
-                [109, "program_repeat", fingerbotPro.programTo("program_repeat")],
-                [109, "program_return_position", fingerbotPro.programTo("program_return_position")],
-                [109, "program_steps", fingerbotPro.programTo("program_steps")],
+                [107, "touch", tuya.valueConverter.onOff],
                 [111, "total_movement", tuya.valueConverter.raw],
-                [112, null, {from: fingerbotPro.timerFrom}],
-                [112, "timer_action", fingerbotPro.timerTo],
-                [112, "timer_duration", {to: () => undefined}],
-                [117, "calibrate", {from: (v: boolean) => v, to: (v: unknown, meta: Tz.Meta) => meta.state?.calibrate !== true}, {optimistic: false}],
                 [
                     118,
                     "charge_status",
@@ -20832,12 +20542,6 @@ export const definitions: DefinitionWithExtend[] = [
                 [119, "arm_resistance", tuya.valueConverter.raw],
                 [121, "adaptive_movement", tuya.valueConverter.onOff],
                 [122, "arm_gain_compensation", tuya.valueConverter.raw],
-                [140, null, {from: fingerbotPro.ledFrom}],
-                [140, "led_charging_effect", fingerbotPro.ledTo("led_charging_effect")],
-                [140, "led_trigger_effect", fingerbotPro.ledTo("led_trigger_effect")],
-                [140, "state_led", fingerbotPro.ledTo("state")],
-                [140, "brightness_led", fingerbotPro.ledTo("brightness")],
-                [140, "color_led", fingerbotPro.ledTo("color")],
             ],
         },
     },
