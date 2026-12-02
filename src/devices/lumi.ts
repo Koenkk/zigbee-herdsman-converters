@@ -6851,7 +6851,16 @@ export const definitions: DefinitionWithExtend[] = [
         model: "LB-L18D",
         vendor: "Aqara",
         description: "Floor lamp T1",
-        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), lumi.lumiModernExtend.lumiZigbeeOTA()],
+        whiteLabel: [{vendor: "Aqara", model: "LB-L18E"}],
+        extend: [
+            m.identify(),
+            // The lamp has no hue/saturation attributes and ignores triggerEffect; colorTempPhysicalMin/Max read 111/500 (9000-2000 K)
+            m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy"]}, effect: false}),
+            lumi.lumiModernExtend.lumiOffOnDuration(),
+            lumi.lumiModernExtend.lumiOnOffDuration(),
+            ...lumi.lumiModernExtend.floorLampT1(),
+            lumi.lumiModernExtend.lumiZigbeeOTA(),
+        ],
     },
     {
         zigbeeModel: ["lumi.models.4447_6213"],
