@@ -1684,7 +1684,7 @@ export const definitions: DefinitionWithExtend[] = [
                 commands: {},
                 commandsResponse: {},
             }),
-            m.battery(),
+            m.battery({percentageReporting: false}),
             m.iasZoneAlarm({
                 zoneType: "vibration",
                 zoneAttributes: ["alarm_1"],
