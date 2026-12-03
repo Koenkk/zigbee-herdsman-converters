@@ -5778,12 +5778,24 @@ export const definitions: DefinitionWithExtend[] = [
     {
         // https://github.com/Koenkk/zigbee2mqtt/issues/18301
         fingerprint: tuya.fingerprint("TS0505B", ["_TZB210_3zfp8mki"]),
-        model: "WZ5_dim_2",
+        model: "WZS5",
         vendor: "Skydance",
-        description: "Zigbee & RF 5 in 1 LED controller (DIM mode)",
-        extend: [tuya.modernExtend.tuyaLight({colorTemp: {range: [153, 500]}, color: {modes: ["hs"]}})],
-        // Has separate colour and white channels, genLevelCtrl only controls the white one
-        toZigbee: [tz.on_off, tzLocal.led_control],
+        description: "Zigbee 3.0 RGB+CCT LED controller",
+        whiteLabel: [{vendor: "Skydance", model: "WZ5_dim_2", description: "Zigbee & RF 5 in 1 LED controller (DIM mode)"}],
+        extend: [
+            tuya.modernExtend.tuyaLightEffects(
+                tuya.modernExtend.tuyaLight({
+                    colorTemp: {range: [153, 500]},
+                    color: {modes: ["hs"]},
+                    // Not supported by the firmware
+                    doNotDisturb: false,
+                    colorPowerOnBehavior: false,
+                }),
+                // Has separate colour and white channels, genLevelCtrl only controls the white one
+                {effects: tuya.lightEffects.color, lightConverter: tzLocal.led_control},
+            ),
+        ],
+        toZigbee: [tz.on_off],
         configure: (device, coordinatorEndpoint) => {
             device.getEndpoint(1).saveClusterAttributeKeyValue("lightingColorCtrl", {colorCapabilities: 29});
         },
@@ -8720,6 +8732,22 @@ export const definitions: DefinitionWithExtend[] = [
             device.getEndpoint(1).saveClusterAttributeKeyValue("lightingColorCtrl", {
                 colorCapabilities: 16,
             });
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0502B", ["_TZ3210_3fokyaq6"]),
+        model: "WZS2",
+        vendor: "Skydance",
+        description: "Zigbee 3.0 CCT LED controller",
+        extend: [
+            tuya.modernExtend.tuyaLightEffects(
+                tuya.modernExtend.tuyaLight({colorTemp: {range: [153, 500]}, configureReporting: true, colorPowerOnBehavior: true}),
+                {effects: tuya.lightEffects.white},
+            ),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            device.getEndpoint(1).saveClusterAttributeKeyValue("lightingColorCtrl", {colorCapabilities: 16});
+            await tuya.configureMagicPacket(device, coordinatorEndpoint);
         },
     },
     {
