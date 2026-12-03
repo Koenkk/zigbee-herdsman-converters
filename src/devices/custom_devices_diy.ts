@@ -1347,6 +1347,302 @@ interface RamsesTxCluster {
     commandResponses: never;
 }
 
+interface ZBee154PanelCluster {
+    attributes: {
+        line1: string;
+        line2: string;
+        line3: string;
+        line4: string;
+        accent: number;
+        panelTimeouts: number;
+        notifyLed: number;
+        panelTempRaw: number;
+        invert: boolean;
+        icon: number;
+        layout: number;
+        refreshSeq: number;
+        panelStatus: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
+function zbee154Panel(): ModernExtend {
+    const panelCluster = "manuSpecificZBee154Panel";
+    type PanelAttrs = ZBee154PanelCluster["attributes"];
+    type PanelKey = "layout" | "icon" | "line1" | "line2" | "line3" | "line4" | "accent" | "notify_led" | "invert";
+
+    const panelKeys: readonly PanelKey[] = ["layout", "icon", "line1", "line2", "line3", "line4", "accent", "notify_led", "invert"];
+    const lineKeys = ["line1", "line2", "line3", "line4"] as const;
+    const maxLineLen = 36;
+    const maxQrLen = 106;
+    const maxZclBytes = 64;
+
+    const accentByName: Record<string, number> = {normal: 0, yellow: 1, red: 2};
+    const accentByValue: Record<number, string> = {0: "normal", 1: "yellow", 2: "red"};
+
+    const ledByName: Record<string, number> = {off: 0, red: 1, green: 2, blue: 3, yellow: 4};
+    const ledByValue: Record<number, string> = {0: "off", 1: "red", 2: "green", 3: "blue", 4: "yellow"};
+
+    const layoutByName: Record<string, number> = {classic: 0, sensor: 1, alert: 2, qr: 3, chart: 4};
+    const layoutByValue: Record<number, string> = {0: "classic", 1: "sensor", 2: "alert", 3: "qr", 4: "chart"};
+
+    const statusByValue: Record<number, string> = {
+        0: "ok",
+        1: "refreshing",
+        2: "low_battery_skip",
+        3: "busy_timeout",
+        4: "qr_error",
+    };
+
+    const iconByName: Record<string, number> = {
+        none: 0,
+        thermometer: 1,
+        humidity: 2,
+        door_open: 3,
+        door_closed: 4,
+        window_open: 5,
+        lock: 6,
+        unlock: 7,
+        sun: 8,
+        cloud: 9,
+        rain: 10,
+        snow: 11,
+        trash: 12,
+        washer: 13,
+        water_drop: 14,
+        flame: 15,
+        wifi: 16,
+        battery_low: 17,
+        alert: 18,
+        check: 19,
+        cross: 20,
+        bell: 21,
+        lightbulb: 22,
+        plug: 23,
+        home: 24,
+    };
+    const iconByValue: Record<number, string> = Object.fromEntries(Object.entries(iconByName).map(([k, v]) => [v, k]));
+
+    const resolveIconId = (val: unknown): number => {
+        if (typeof val === "number") return val;
+        const clean = String(val ?? "none")
+            .trim()
+            .toLowerCase()
+            .replace(/^mdi:/, "")
+            .replace(/-/g, "_");
+        return Object.hasOwn(iconByName, clean) ? iconByName[clean] : 0;
+    };
+
+    const normalizeText = (rawVal: unknown, maxChars: number): string => {
+        if (rawVal === null || rawVal === undefined) return "";
+        return Array.from(String(rawVal)).slice(0, maxChars).join("");
+    };
+
+    const encodeChartPoints = (rawVal: unknown): string => {
+        if (Array.isArray(rawVal)) {
+            const nums = rawVal
+                .map((v) => Number(v))
+                .filter((v) => Number.isFinite(v))
+                .slice(0, 44);
+            if (nums.length === 0) return "";
+            const min = Math.min(...nums);
+            const max = Math.max(...nums);
+            const span = max - min;
+            return nums
+                .map((v) => {
+                    const scaled = span > 0 ? 8 + ((v - min) / span) * 82 : 46;
+                    return String.fromCharCode(32 + Math.max(0, Math.min(92, Math.round(scaled))));
+                })
+                .join("");
+        }
+        return String(rawVal ?? "").slice(0, 44);
+    };
+
+    const estimateAttrBytes = (attrName: keyof PanelAttrs, val: string | number | boolean): number => {
+        if (attrName === "accent" || attrName === "notifyLed" || attrName === "invert" || attrName === "layout" || attrName === "panelStatus") {
+            return 4;
+        }
+        if (attrName === "icon" || attrName === "panelTempRaw" || attrName === "refreshSeq") {
+            return 5;
+        }
+        return 4 + Buffer.byteLength(String(val), "utf8");
+    };
+
+    const fromZigbee: ModernExtend["fromZigbee"] = [
+        {
+            cluster: panelCluster,
+            type: ["attributeReport", "readResponse"],
+            convert: (_model, msg) => {
+                const result: KeyValue = {};
+                for (const key of lineKeys) {
+                    if (msg.data[key] !== undefined) result[key] = msg.data[key];
+                }
+                if (msg.data.accent !== undefined) result.accent = accentByValue[msg.data.accent] ?? "normal";
+                if (msg.data.panelTimeouts !== undefined) result.panel_timeouts = msg.data.panelTimeouts;
+                if (msg.data.notifyLed !== undefined) result.notify_led = ledByValue[msg.data.notifyLed] ?? "off";
+                if (msg.data.panelTempRaw !== undefined) {
+                    result.panel_temp_raw = msg.data.panelTempRaw;
+                    const signed = msg.data.panelTempRaw > 0x7fff ? msg.data.panelTempRaw - 0x10000 : msg.data.panelTempRaw;
+                    result.panel_temp = Math.round((signed / 256) * 10) / 10;
+                }
+                if (msg.data.invert !== undefined) result.invert = Boolean(msg.data.invert);
+                if (msg.data.icon !== undefined) result.icon = iconByValue[msg.data.icon] ?? "none";
+                if (msg.data.layout !== undefined) result.layout = layoutByValue[msg.data.layout] ?? "classic";
+                if (msg.data.refreshSeq !== undefined) result.refresh_seq = msg.data.refreshSeq;
+                if (msg.data.panelStatus !== undefined) result.panel_status = statusByValue[msg.data.panelStatus] ?? "ok";
+
+                return Object.keys(result).length ? result : undefined;
+            },
+        } satisfies Fz.Converter<typeof panelCluster, ZBee154PanelCluster, ["attributeReport", "readResponse"]>,
+    ];
+
+    const toZigbee: Tz.Converter[] = [
+        {
+            key: [...panelKeys],
+            convertSet: async (entity, key, value, meta) => {
+                const msg = (meta.message ?? {}) as KeyValue;
+                const presentKeys = panelKeys.filter((k) => Object.hasOwn(msg, k) && msg[k] !== undefined);
+                if (presentKeys.length > 0 && presentKeys[0] !== key) return;
+
+                const keysToSend: readonly PanelKey[] = presentKeys.length > 0 ? presentKeys : [key as PanelKey];
+                const activeLayout =
+                    typeof msg.layout === "string" ? msg.layout : typeof meta.state?.layout === "string" ? meta.state.layout : "classic";
+                const entries: [keyof PanelAttrs, string | number | boolean][] = [];
+                const state: KeyValue = {};
+
+                for (const k of keysToSend) {
+                    const rawVal = presentKeys.length > 0 ? msg[k] : value;
+                    if (k === "accent") {
+                        const keyStr = String(rawVal ?? "normal");
+                        const num = Object.hasOwn(accentByName, keyStr) ? accentByName[keyStr] : 0;
+                        entries.push(["accent", num]);
+                        state.accent = accentByValue[num];
+                    } else if (k === "notify_led") {
+                        const keyStr = String(rawVal ?? "off");
+                        const num = Object.hasOwn(ledByName, keyStr) ? ledByName[keyStr] : 0;
+                        entries.push(["notifyLed", num]);
+                    } else if (k === "invert") {
+                        const boolVal = typeof rawVal === "boolean" ? rawVal : rawVal === "true" || rawVal === 1 || rawVal === "ON" || rawVal === "1";
+                        entries.push(["invert", boolVal]);
+                        state.invert = boolVal;
+                    } else if (k === "layout") {
+                        const keyStr = String(rawVal ?? "classic");
+                        const num = Object.hasOwn(layoutByName, keyStr) ? layoutByName[keyStr] : 0;
+                        entries.push(["layout", num]);
+                        state.layout = layoutByValue[num];
+                    } else if (k === "icon") {
+                        const num = resolveIconId(rawVal);
+                        entries.push(["icon", num]);
+                        state.icon = iconByValue[num] ?? "none";
+                    } else if (k === "line1" && activeLayout === "qr") {
+                        const str = normalizeText(rawVal, maxQrLen);
+                        entries.push(["line1", str]);
+                        state.line1 = str;
+                    } else if (k === "line4" && activeLayout === "chart") {
+                        const str = encodeChartPoints(rawVal);
+                        entries.push(["line4", str]);
+                        state.line4 = str;
+                    } else {
+                        const str = normalizeText(rawVal, maxLineLen);
+                        entries.push([k, str]);
+                        state[k] = str;
+                    }
+                }
+
+                const chunks: Partial<PanelAttrs>[] = [];
+                let currentEntries: [keyof PanelAttrs, string | number | boolean][] = [];
+                let currentBytes = 3;
+
+                for (const [attrName, attrVal] of entries) {
+                    const attrBytes = estimateAttrBytes(attrName, attrVal);
+                    if (currentEntries.length > 0 && currentBytes + attrBytes > maxZclBytes) {
+                        chunks.push(Object.fromEntries(currentEntries) as Partial<PanelAttrs>);
+                        currentEntries = [];
+                        currentBytes = 3;
+                    }
+                    currentEntries.push([attrName, attrVal]);
+                    currentBytes += attrBytes;
+                }
+                if (currentEntries.length > 0) {
+                    chunks.push(Object.fromEntries(currentEntries) as Partial<PanelAttrs>);
+                }
+
+                for (const chunk of chunks) {
+                    await entity.write<typeof panelCluster, ZBee154PanelCluster>(panelCluster, chunk);
+                }
+                return Object.keys(state).length ? {state} : undefined;
+            },
+            convertGet: async (entity, key) => {
+                const attrMap: Record<string, keyof PanelAttrs> = {
+                    notify_led: "notifyLed",
+                    line1: "line1",
+                    line2: "line2",
+                    line3: "line3",
+                    line4: "line4",
+                    accent: "accent",
+                    invert: "invert",
+                    icon: "icon",
+                    layout: "layout",
+                };
+                const attr = attrMap[key];
+                if (attr) {
+                    await entity.read<typeof panelCluster, ZBee154PanelCluster>(panelCluster, [attr]);
+                }
+            },
+        },
+        {
+            key: ["panel_timeouts", "panel_temp_raw", "panel_temp", "refresh_seq", "panel_status"],
+            convertGet: async (entity, key) => {
+                const attrMap: Record<string, keyof PanelAttrs> = {
+                    panel_timeouts: "panelTimeouts",
+                    panel_temp_raw: "panelTempRaw",
+                    panel_temp: "panelTempRaw",
+                    refresh_seq: "refreshSeq",
+                    panel_status: "panelStatus",
+                };
+                const attr = attrMap[key];
+                if (attr) {
+                    await entity.read<typeof panelCluster, ZBee154PanelCluster>(panelCluster, [attr]);
+                }
+            },
+        },
+    ];
+
+    const exposesList: Expose[] = [
+        e.enum("layout", ea.ALL, Object.keys(layoutByName)).withDescription("Display layout mode"),
+        e.enum("icon", ea.ALL, Object.keys(iconByName)).withDescription("Icon for sensor/alert layouts"),
+        e
+            .text("line1", ea.ALL)
+            .withDescription("classic: Line 1 | sensor: Big value (23.4°C) | alert: Banner title | qr: URL/Wi-Fi (<=106B) | chart: Title"),
+        e.text("line2", ea.ALL).withDescription("classic: Line 2 | sensor: Header | alert: Body 1 | qr: Caption | chart: Big value"),
+        e.text("line3", ea.ALL).withDescription("classic: Line 3 | sensor: Subtitle | alert: Body 2 | chart: Footer"),
+        e.text("line4", ea.ALL).withDescription("classic: Line 4 | sensor: Footer | alert: Body 3 | chart: Numeric array (auto-scaled)"),
+        e.enum("accent", ea.ALL, ["normal", "yellow", "red"]).withDescription("Accent / text colour"),
+        e.binary("invert", ea.ALL, true, false).withDescription("Dark theme"),
+        e.enum("notify_led", ea.SET, ["off", "red", "green", "blue", "yellow"]).withDescription("One-shot pulse-blink LED alert (5 s)"),
+        e.enum("panel_status", ea.STATE_GET, Object.values(statusByValue)).withDescription("Last panel operation status"),
+        e.numeric("panel_timeouts", ea.STATE_GET).withValueMin(0).withValueMax(255).withDescription("Panel BUSY timeouts"),
+        e.numeric("panel_temp", ea.STATE_GET).withUnit("°C").withDescription("Panel controller temperature"),
+        e.numeric("panel_temp_raw", ea.STATE_GET).withValueMin(0).withValueMax(65535).withDescription("Raw CMD 0x40 register"),
+        e.numeric("refresh_seq", ea.STATE_GET).withValueMin(0).withValueMax(65535).withDescription("Increments when EPD refresh completes"),
+    ];
+
+    const configure: ModernExtend["configure"] = [
+        async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            if (endpoint?.supportsInputCluster("genPollCtrl")) {
+                try {
+                    await endpoint.bind("genPollCtrl", coordinatorEndpoint);
+                } catch {
+                    // Ignore if sleepy device is unreachable
+                }
+            }
+        },
+    ];
+
+    return {exposes: exposesList, fromZigbee, toZigbee, configure, isModernExtend: true};
+}
 export const definitions: DefinitionWithExtend[] = [
     /**
      * ELECRAM Ramses_esp32c6 — RAMSES II RF-to-Zigbee bridge (ESP32-C6).
@@ -2568,6 +2864,40 @@ export const definitions: DefinitionWithExtend[] = [
                 configureReporting: true,
             }),
             m.identify(),
+        ],
+    },
+    {
+        fingerprint: [{modelID: "ZBee154", manufacturerName: "steanlab"}],
+        model: "ZBee154",
+        vendor: "steanlab",
+        description: "Zigbee e-paper tag (Hanshow Nebular 154) with multi-language UTF-8, icons, QR/chart layouts, and NFC tap toggle",
+        ota: true,
+        extend: [
+            m.battery({percentage: true, voltage: true, voltageReporting: false}),
+            m.identify(),
+            m.commandsOnOff({commands: ["toggle"], bind: true}),
+            m.deviceAddCustomCluster("manuSpecificZBee154Panel", {
+                name: "manuSpecificZBee154Panel",
+                ID: 0xfc00,
+                attributes: {
+                    line1: {name: "line1", ID: 0x0000, type: Zcl.DataType.CHAR_STR, write: true},
+                    line2: {name: "line2", ID: 0x0001, type: Zcl.DataType.CHAR_STR, write: true},
+                    line3: {name: "line3", ID: 0x0002, type: Zcl.DataType.CHAR_STR, write: true},
+                    line4: {name: "line4", ID: 0x0003, type: Zcl.DataType.CHAR_STR, write: true},
+                    accent: {name: "accent", ID: 0x0004, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                    panelTimeouts: {name: "panelTimeouts", ID: 0x0005, type: Zcl.DataType.UINT8},
+                    notifyLed: {name: "notifyLed", ID: 0x0006, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                    panelTempRaw: {name: "panelTempRaw", ID: 0x0007, type: Zcl.DataType.UINT16},
+                    invert: {name: "invert", ID: 0x0008, type: Zcl.DataType.BOOLEAN, write: true},
+                    icon: {name: "icon", ID: 0x0009, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    layout: {name: "layout", ID: 0x000a, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                    refreshSeq: {name: "refreshSeq", ID: 0x000b, type: Zcl.DataType.UINT16},
+                    panelStatus: {name: "panelStatus", ID: 0x000c, type: Zcl.DataType.UINT8},
+                },
+                commands: {},
+                commandsResponse: {},
+            }),
+            zbee154Panel(),
         ],
     },
 ];
