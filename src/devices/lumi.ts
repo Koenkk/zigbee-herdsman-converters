@@ -14,6 +14,77 @@ import {assertNumber, sleep} from "../lib/utils";
 const e = exposes.presets;
 const ea = exposes.access;
 
+interface LumiLightCluster {
+    attributes: {musicSync: number; musicSyncEffect: number; musicSyncSensitivity: number};
+    commands: {recallScene: {sceneId: number}};
+    commandResponses: never;
+}
+
+// Aqara lights with built-in scenes and music sync on cluster 0xFC0F (string lights, floor lamp T1)
+const lumiLightScene = (sceneMax: number): ModernExtend[] => [
+    m.deviceAddCustomCluster("manuSpecificLumiLight", {
+        name: "manuSpecificLumiLight",
+        ID: 0xfc0f,
+        manufacturerCode: lumi.manufacturerCode,
+        attributes: {
+            musicSync: {name: "musicSync", ID: 0x0013, type: Zcl.DataType.BOOLEAN, write: true},
+            musicSyncEffect: {name: "musicSyncEffect", ID: 0x0015, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+            musicSyncSensitivity: {name: "musicSyncSensitivity", ID: 0x0016, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+        },
+        commands: {recallScene: {name: "recallScene", ID: 0x00, parameters: [{name: "sceneId", type: Zcl.DataType.UINT8}]}},
+        commandsResponse: {},
+    }),
+    {
+        isModernExtend: true,
+        toZigbee: [
+            {
+                key: ["scene"],
+                convertSet: async (entity, key, value) => {
+                    utils.assertNumber(value, key);
+                    await entity.command<"manuSpecificLumiLight", "recallScene", LumiLightCluster>(
+                        "manuSpecificLumiLight",
+                        "recallScene",
+                        {sceneId: value},
+                        {manufacturerCode: lumi.manufacturerCode, disableDefaultResponse: true},
+                    );
+                    return {state: {scene: value}};
+                },
+            },
+        ],
+        exposes: [e.numeric("scene", ea.SET).withValueMin(0).withValueMax(sceneMax).withDescription("Recall a built-in scene")],
+    },
+    m.binary<"manuSpecificLumiLight", LumiLightCluster>({
+        name: "music_sync",
+        cluster: "manuSpecificLumiLight",
+        attribute: "musicSync",
+        valueOn: ["ON", 1],
+        valueOff: ["OFF", 0],
+        description: "Music sync using the built-in microphone",
+        zigbeeCommandOptions: {manufacturerCode: lumi.manufacturerCode},
+        reporting: false,
+    }),
+    m.enumLookup<"manuSpecificLumiLight", LumiLightCluster>({
+        name: "music_sync_effect",
+        cluster: "manuSpecificLumiLight",
+        attribute: "musicSyncEffect",
+        lookup: {stretch: 1, pulse: 2, dash: 3, flash: 4},
+        description: "Music sync effect",
+        zigbeeCommandOptions: {manufacturerCode: lumi.manufacturerCode},
+        reporting: false,
+    }),
+    m.numeric<"manuSpecificLumiLight", LumiLightCluster>({
+        name: "music_sync_sensitivity",
+        cluster: "manuSpecificLumiLight",
+        attribute: "musicSyncSensitivity",
+        valueMin: 0,
+        valueMax: 100,
+        unit: "%",
+        description: "Music sync microphone sensitivity",
+        zigbeeCommandOptions: {manufacturerCode: lumi.manufacturerCode},
+        reporting: false,
+    }),
+];
+
 const {
     lumiAction,
     lumiOperationMode,
@@ -6854,11 +6925,11 @@ export const definitions: DefinitionWithExtend[] = [
         whiteLabel: [{vendor: "Aqara", model: "LB-L18E"}],
         extend: [
             m.identify(),
-            // The lamp has no hue/saturation attributes and ignores triggerEffect; colorTempPhysicalMin/Max read 111/500 (9000-2000 K)
+            // No hue/saturation attributes and triggerEffect is ignored
             m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy"]}, effect: false}),
             lumi.lumiModernExtend.lumiOffOnDuration(),
             lumi.lumiModernExtend.lumiOnOffDuration(),
-            ...lumi.lumiModernExtend.floorLampT1(),
+            ...lumiLightScene(47),
             lumi.lumiModernExtend.lumiZigbeeOTA(),
         ],
     },
