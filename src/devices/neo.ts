@@ -4,7 +4,7 @@ import * as exposes from "../lib/exposes";
 import * as legacy from "../lib/legacy";
 import * as m from "../lib/modernExtend";
 import * as tuya from "../lib/tuya";
-import type {DefinitionWithExtend} from "../lib/types";
+import type {DefinitionWithExtend, Fz, Tz, Zh} from "../lib/types";
 
 const e = exposes.presets;
 const ea = exposes.access;
@@ -13,8 +13,22 @@ const te = tuya.exposes;
 const NAS_PS10B2_PRESENCE_TIME_MIN = 3; // seconds, per device spec
 const NAS_PS10B2_PRESENCE_TIME_MAX = 600; // seconds, per device spec
 
+const NEO_PRIVATE_CLUSTER = 0xfe01;
+const NEO_MFG = {manufacturerCode: 0x137f};
+const NEO_ATTR_OTA_LED = 0x0002;
+const NEO_ATTR_DIR_SWAP = 0x0003;
+const NEO_ATTR_VALVE_STATE = 0x0120;
+const NEO_ATTR_NOTIF_MASK = 0x0121;
+const NEO_ATTR_BTN_FUNC = 0x0200;
+
 interface NeoValveCluster {
-    attributes: {otaLedMode: number; directionSwap: number};
+    attributes: {
+        otaLedMode: number;
+        directionSwap: number;
+        valveStateNotify: number;
+        notifMask: number;
+        buttonFunction: number;
+    };
     commands: never;
     commandResponses: never;
 }
@@ -22,11 +36,14 @@ interface NeoValveCluster {
 const neoValveExtend = [
     m.deviceAddCustomCluster("neoValve", {
         name: "neoValve",
-        ID: 0xfe01,
-        manufacturerCode: 0x137f,
+        ID: NEO_PRIVATE_CLUSTER,
+        manufacturerCode: NEO_MFG.manufacturerCode,
         attributes: {
-            otaLedMode: {name: "otaLedMode", ID: 0x0002, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
-            directionSwap: {name: "directionSwap", ID: 0x0003, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+            otaLedMode: {name: "otaLedMode", ID: NEO_ATTR_OTA_LED, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+            directionSwap: {name: "directionSwap", ID: NEO_ATTR_DIR_SWAP, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+            valveStateNotify: {name: "valveStateNotify", ID: NEO_ATTR_VALVE_STATE, type: Zcl.DataType.BITMAP16},
+            notifMask: {name: "notifMask", ID: NEO_ATTR_NOTIF_MASK, type: Zcl.DataType.BITMAP16, write: true, max: 0xffff},
+            buttonFunction: {name: "buttonFunction", ID: NEO_ATTR_BTN_FUNC, type: Zcl.DataType.BITMAP8, write: true, max: 0xff},
         },
         commands: {},
         commandsResponse: {},
@@ -51,6 +68,89 @@ const neoValveExtend = [
         entityCategory: "config",
     }),
 ];
+
+const neoValveBitExposes = [
+    e.enum("valve_motor_status", ea.STATE, ["stopped", "closing", "opening", "motor_abnormal"]).withDescription("Current valve motor status"),
+    e.binary("battery_charging", ea.STATE, true, false).withDescription("Battery is charging"),
+    e.binary("freeze_protection_active", ea.STATE, true, false).withDescription("Freeze protection is active (valve closed)"),
+    e.binary("anti_freeze_enabled", ea.ALL, true, false).withDescription("Enable anti-freeze protection (trigger <=2 °C, release >=3 °C)"),
+    e.binary("configure_button_enabled", ea.ALL, true, false).withDescription("Enable the Configure button"),
+    e.binary("control_button_enabled", ea.ALL, true, false).withDescription("Enable the Control (valve) button"),
+    e.binary("child_lock", ea.ALL, "LOCK", "UNLOCK").withDescription("Enables/disables physical buttons on the device"),
+];
+
+const fzLocal = {
+    neoValveBits: {
+        cluster: NEO_PRIVATE_CLUSTER,
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            const result: Record<string, unknown> = {};
+            const data = msg.data;
+
+            if (data[NEO_ATTR_VALVE_STATE] !== undefined) {
+                const bm = Number(data[NEO_ATTR_VALVE_STATE]);
+                result.valve_motor_status = ["stopped", "closing", "opening", "motor_abnormal"][(bm >> 8) & 0x03];
+                result.battery_charging = Boolean(bm & (1 << 14));
+                result.freeze_protection_active = Boolean(bm & (1 << 15));
+            }
+            if (data[NEO_ATTR_NOTIF_MASK] !== undefined) {
+                result.anti_freeze_enabled = Boolean(Number(data[NEO_ATTR_NOTIF_MASK]) & (1 << 15));
+            }
+            if (data[NEO_ATTR_BTN_FUNC] !== undefined) {
+                const bm = Number(data[NEO_ATTR_BTN_FUNC]);
+                result.configure_button_enabled = Boolean(bm & (1 << 0));
+                result.control_button_enabled = Boolean(bm & (1 << 1));
+                result.child_lock = bm & (1 << 7) ? "LOCK" : "UNLOCK";
+            }
+
+            return result;
+        },
+    } satisfies Fz.Converter<number>,
+};
+
+async function neoReadPrivate(entity: Zh.Endpoint | Zh.Group, attr: number): Promise<number | undefined> {
+    try {
+        const result = await entity.read(NEO_PRIVATE_CLUSTER, [attr], NEO_MFG);
+        return Number(result[attr]);
+    } catch {
+        return undefined;
+    }
+}
+
+async function neoWritePrivate(entity: Zh.Endpoint | Zh.Group, attr: number, value: number, type: Zcl.DataType): Promise<void> {
+    await entity.write(NEO_PRIVATE_CLUSTER, {[attr]: {value, type}}, NEO_MFG);
+}
+
+const NEO_BIT_WRITE: Record<string, {attr: number; bit: number; type: Zcl.DataType}> = {
+    anti_freeze_enabled: {attr: NEO_ATTR_NOTIF_MASK, bit: 15, type: Zcl.DataType.BITMAP16},
+    configure_button_enabled: {attr: NEO_ATTR_BTN_FUNC, bit: 0, type: Zcl.DataType.BITMAP8},
+    control_button_enabled: {attr: NEO_ATTR_BTN_FUNC, bit: 1, type: Zcl.DataType.BITMAP8},
+    child_lock: {attr: NEO_ATTR_BTN_FUNC, bit: 7, type: Zcl.DataType.BITMAP8},
+};
+
+const tzLocal = {
+    neoValveBits: {
+        key: Object.keys(NEO_BIT_WRITE),
+        convertSet: async (entity, key, value, meta) => {
+            const target = NEO_BIT_WRITE[key];
+            const enabled = value === true || value === 1 || value === "ON" || value === "LOCK";
+            const current = (await neoReadPrivate(entity, target.attr)) ?? 0;
+            const next = enabled ? current | (1 << target.bit) : current & ~(1 << target.bit);
+            await neoWritePrivate(entity, target.attr, next, target.type);
+            const state = key === "child_lock" ? (enabled ? "LOCK" : "UNLOCK") : enabled;
+            return {state: {[key]: state}};
+        },
+        convertGet: async (entity, key, meta) => {
+            await entity.read(NEO_PRIVATE_CLUSTER, [NEO_BIT_WRITE[key].attr], NEO_MFG);
+        },
+    } satisfies Tz.Converter,
+};
+
+async function neoValveConfigure(device: Zh.Device): Promise<void> {
+    await device
+        .getEndpoint(1)
+        .read(NEO_PRIVATE_CLUSTER, [NEO_ATTR_OTA_LED, NEO_ATTR_DIR_SWAP, NEO_ATTR_VALVE_STATE, NEO_ATTR_NOTIF_MASK, NEO_ATTR_BTN_FUNC], NEO_MFG);
+}
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -532,6 +632,10 @@ export const definitions: DefinitionWithExtend[] = [
         model: "NAS-WV10B6",
         vendor: "NEO",
         description: "Smart water valve with temperature sensor",
+        fromZigbee: [fzLocal.neoValveBits],
+        toZigbee: [tzLocal.neoValveBits],
+        exposes: neoValveBitExposes,
+        configure: neoValveConfigure,
         extend: [...neoValveExtend, m.temperature()],
     },
     {
@@ -539,6 +643,10 @@ export const definitions: DefinitionWithExtend[] = [
         model: "NAS-WV11B6",
         vendor: "NEO",
         description: "Smart water valve",
+        fromZigbee: [fzLocal.neoValveBits],
+        toZigbee: [tzLocal.neoValveBits],
+        exposes: neoValveBitExposes,
+        configure: neoValveConfigure,
         extend: neoValveExtend,
     },
 ];
