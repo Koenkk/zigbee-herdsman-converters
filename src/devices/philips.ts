@@ -3388,7 +3388,7 @@ export const definitions: DefinitionWithExtend[] = [
             philips.m.addPhilipsGenBasicCluster(),
             m.deviceEndpoints({endpoints: {l1: 11}}),
             m.identify({endpointNames: ["l1"]}),
-            philips.m.onOff({endpointNames: ["l1"], powerOnBehavior: true})
+            philips.m.onOff({endpointNames: ["l1"], powerOnBehavior: true}),
         ],
         ota: true,
     },
