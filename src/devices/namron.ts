@@ -139,7 +139,12 @@ const fzLocal = {
             // map running *mode* to *state*, as that's what used
             // in homeAssistant climate ui card (red background)
             if (msg.data.runningMode !== undefined) msg.data.runningState = runningModeStateMap[msg.data.runningMode];
-            return fz.thermostat.convert(model, msg, publish, options, meta); // as KeyValue;
+            const result = fz.thermostat.convert(model, msg, publish, options, meta) as KeyValue;
+            // localTemperatureCalibration is in whole °C, not 0.1 °C
+            if (result && msg.data.localTemperatureCalibration !== undefined) {
+                result.local_temperature_calibration = msg.data.localTemperatureCalibration;
+            }
+            return result;
         },
     } satisfies Fz.Converter<"hvacThermostat", undefined, ["attributeReport", "readResponse"]>,
     namronSimplifyRemote: {
@@ -239,6 +244,19 @@ function parseNamronBytes(msg: Fz.Message<"namronPrivateE004", NamronPrivateE004
 }
 // END SimplifyBryter
 const tzLocal = {
+    namron_thermostat2_local_temperature_calibration: {
+        key: ["local_temperature_calibration"],
+        convertSet: async (entity, key, value, meta) => {
+            utils.assertNumber(value);
+            // localTemperatureCalibration is in whole °C, not 0.1 °C
+            const calibration = Math.round(value);
+            await entity.write("hvacThermostat", {localTemperatureCalibration: calibration});
+            return {state: {local_temperature_calibration: calibration}};
+        },
+        convertGet: async (entity, key, meta) => {
+            await entity.read("hvacThermostat", ["localTemperatureCalibration"]);
+        },
+    } satisfies Tz.Converter,
     namron_panelheater: {
         key: ["display_brightnesss", "display_auto_off", "power_up_status", "window_detection", "hysterersis", "window_open"],
         convertSet: async (entity, key, value, meta) => {
@@ -2682,7 +2700,7 @@ export const definitions: DefinitionWithExtend[] = [
             // tz.thermostat_min_cool_setpoint_limit,
             // tz.thermostat_max_cool_setpoint_limit,
             // tz.thermostat_pi_heating_demand,
-            tz.thermostat_local_temperature_calibration,
+            tzLocal.namron_thermostat2_local_temperature_calibration,
             // tz.thermostat_occupied_cooling_setpoint,
             tz.thermostat_occupied_heating_setpoint,
             tz.thermostat_control_sequence_of_operation,
