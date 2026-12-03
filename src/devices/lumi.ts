@@ -5199,7 +5199,7 @@ export const definitions: DefinitionWithExtend[] = [
             lumi.modernExtend.addManuSpecificLumiCluster(),
             lumiZigbeeOTA(),
             lumiOnOff({deviceTemperature: false}),
-            lumiPowerOnBehavior(),
+            lumiPowerOnBehavior({lookup: {on: 0, previous: 1, off: 2}}),
             m.electricityMeter({cluster: "electrical", power: {divisor: 1, multiplier: 1}, voltage: false, current: false}),
             lumiElectricityMeter({voltage: false}),
             lumiOverloadProtection(),
