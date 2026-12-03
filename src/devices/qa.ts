@@ -9,33 +9,21 @@ import type {DefinitionWithExtend, Expose, Tuya} from "../lib/types";
 const e = exposes.presets;
 const ea = exposes.access;
 
-// The load buttons of the QA scene keypads switch their load or, in scene mode, send the action
-// switch_<n>_scene on the datapoint of their number.
-const switchMode = tuya.valueConverterBasic.lookup({switch: tuya.enum(0), scene: tuya.enum(1)});
-const switchModeExpose = () =>
-    e
-        .enum("switch_mode", ea.STATE_SET, ["switch", "scene"])
-        .withDescription("switch: the button switches its load, scene: the button sends the action switch_<n>_scene")
-        .withCategory("config");
-
-// QA Premium scene keypads (PLUS): the scene buttons report single, double and long press, and each
-// load button has its own mode, timer and power on behavior.
 function qaPremiumKeypad(model: string, manufacturerName: string, buttons: number): DefinitionWithExtend {
-    const endpoints = buttons === 1 ? [""] : Array.from({length: buttons}, (_, i) => `l${i + 1}`);
-    const firstSceneDp = buttons === 6 ? 7 : 5;
-    const key = (name: string, endpoint: string) => (endpoint ? `${name}_${endpoint}` : name);
+    const endpoints = buttons === 1 ? [undefined] : Array.from({length: buttons}, (_, i) => `l${i + 1}`);
+    const key = (name: string, endpoint: string | undefined) => (endpoint ? `${name}_${endpoint}` : name);
     const datapoints: Tuya.MetaTuyaDataPoints = [
         [38, "power_on_behavior", tuya.valueConverter.powerOnBehaviorEnum],
         [101, "backlight_brightness", tuya.valueConverter.raw],
     ];
+    const exposes: Expose[] = [];
     const actions: string[] = [];
-    const exposed: Expose[] = [];
     endpoints.forEach((endpoint, i) => {
         const n = i + 1;
         datapoints.push(
             [n, "action", tuya.valueConverter.static(`switch_${n}_scene`)],
             [
-                firstSceneDp + i,
+                (buttons === 6 ? 7 : 5) + i,
                 "action",
                 tuya.valueConverterBasic.lookup({
                     [`scene_${n}_single`]: tuya.enum(0),
@@ -43,24 +31,18 @@ function qaPremiumKeypad(model: string, manufacturerName: string, buttons: numbe
                     [`scene_${n}_hold`]: tuya.enum(2),
                 }),
             ],
-            [17 + n, key("switch_mode", endpoint), switchMode],
+            [17 + n, key("switch_mode", endpoint), tuya.valueConverter.switchMode],
             [23 + n, key("state", endpoint), tuya.valueConverter.onOff],
             [29 + n, key("countdown", endpoint), tuya.valueConverter.countdown],
         );
-        actions.push(`switch_${n}_scene`, `scene_${n}_single`, `scene_${n}_double`, `scene_${n}_hold`);
-        const perButton: Expose[] = [e.switch(), switchModeExpose(), tuya.exposes.countdown()];
-        // A one button keypad only has the power on behavior of datapoint 38, for the whole device
+        const buttonExposes = [e.switch(), tuya.exposes.switchMode(), tuya.exposes.countdown()];
         if (buttons > 1) {
             datapoints.push([38 + n, key("power_on_behavior", endpoint), tuya.valueConverter.powerOnBehaviorEnum]);
-            perButton.push(e.power_on_behavior(["off", "on", "previous"]));
+            buttonExposes.push(tuya.exposes.powerOnBehavior());
         }
-        exposed.push(...(endpoint ? perButton.map((expose) => expose.withEndpoint(endpoint)) : perButton));
+        exposes.push(...buttonExposes.map((expose) => (endpoint ? expose.withEndpoint(endpoint) : expose)));
+        actions.push(`switch_${n}_scene`, `scene_${n}_single`, `scene_${n}_double`, `scene_${n}_hold`);
     });
-    exposed.push(
-        e.power_on_behavior(["off", "on", "previous"]),
-        e.action(actions),
-        e.numeric("backlight_brightness", ea.STATE_SET).withValueMin(0).withValueMax(100).withUnit("%").withDescription("Backlight brightness"),
-    );
     return {
         fingerprint: tuya.fingerprint("TS0601", [manufacturerName]),
         model,
@@ -70,7 +52,12 @@ function qaPremiumKeypad(model: string, manufacturerName: string, buttons: numbe
             tuya.modernExtend.tuyaBase({dp: true}),
             ...(buttons > 1 ? [m.deviceEndpoints({endpoints: Object.fromEntries(endpoints.map((endpoint) => [endpoint, 1]))})] : []),
         ],
-        exposes: exposed,
+        exposes: [
+            ...exposes,
+            tuya.exposes.powerOnBehavior(),
+            e.action(actions),
+            e.numeric("backlight_brightness", ea.STATE_SET).withValueMin(0).withValueMax(100).withUnit("%").withDescription("Backlight brightness"),
+        ],
         meta: {tuyaDatapoints: datapoints},
     };
 }
@@ -316,7 +303,7 @@ export const definitions: DefinitionWithExtend[] = [
             e.switch().withEndpoint("l4"),
             e.switch().withEndpoint("l5"),
             e.switch().withEndpoint("l6"),
-            ...["l1", "l2", "l3", "l4", "l5", "l6"].map((endpoint) => switchModeExpose().withEndpoint(endpoint)),
+            ...["l1", "l2", "l3", "l4", "l5", "l6"].map((endpoint) => tuya.exposes.switchMode().withEndpoint(endpoint)),
             e.action([
                 "scene_1",
                 "scene_2",
@@ -355,12 +342,12 @@ export const definitions: DefinitionWithExtend[] = [
                 [4, "action", tuya.valueConverter.static("switch_4_scene")],
                 [5, "action", tuya.valueConverter.static("switch_5_scene")],
                 [6, "action", tuya.valueConverter.static("switch_6_scene")],
-                [18, "switch_mode_l1", switchMode],
-                [19, "switch_mode_l2", switchMode],
-                [20, "switch_mode_l3", switchMode],
-                [21, "switch_mode_l4", switchMode],
-                [22, "switch_mode_l5", switchMode],
-                [23, "switch_mode_l6", switchMode],
+                [18, "switch_mode_l1", tuya.valueConverter.switchMode],
+                [19, "switch_mode_l2", tuya.valueConverter.switchMode],
+                [20, "switch_mode_l3", tuya.valueConverter.switchMode],
+                [21, "switch_mode_l4", tuya.valueConverter.switchMode],
+                [22, "switch_mode_l5", tuya.valueConverter.switchMode],
+                [23, "switch_mode_l6", tuya.valueConverter.switchMode],
                 // Backlight brightness datapoint
                 [101, "backlight_brightness", tuya.valueConverter.raw],
             ],
@@ -473,7 +460,7 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [tuya.modernExtend.tuyaBase({dp: true})],
         exposes: [
             e.switch(),
-            switchModeExpose(),
+            tuya.exposes.switchMode(),
             e.action(["scene_1", "switch_1_scene"]),
             e.numeric("backlight_brightness", ea.ALL).withValueMin(0).withValueMax(99).withDescription("Backlight brightness (0-99)").withUnit("%"),
         ],
@@ -482,7 +469,7 @@ export const definitions: DefinitionWithExtend[] = [
                 [24, "state", tuya.valueConverter.onOff],
                 [5, "action", tuya.valueConverter.static("scene_1")],
                 [1, "action", tuya.valueConverter.static("switch_1_scene")],
-                [18, "switch_mode", switchMode],
+                [18, "switch_mode", tuya.valueConverter.switchMode],
                 [101, "backlight_brightness", tuya.valueConverter.raw],
             ],
         },
@@ -496,8 +483,8 @@ export const definitions: DefinitionWithExtend[] = [
         exposes: [
             e.switch().withEndpoint("l1"),
             e.switch().withEndpoint("l2"),
-            switchModeExpose().withEndpoint("l1"),
-            switchModeExpose().withEndpoint("l2"),
+            tuya.exposes.switchMode().withEndpoint("l1"),
+            tuya.exposes.switchMode().withEndpoint("l2"),
             e.action(["scene_1", "scene_2", "switch_1_scene", "switch_2_scene"]),
             e.numeric("backlight_brightness", ea.ALL).withValueMin(0).withValueMax(99).withDescription("Backlight brightness (0-99)").withUnit("%"),
         ],
@@ -509,8 +496,8 @@ export const definitions: DefinitionWithExtend[] = [
                 [6, "action", tuya.valueConverter.static("scene_2")],
                 [1, "action", tuya.valueConverter.static("switch_1_scene")],
                 [2, "action", tuya.valueConverter.static("switch_2_scene")],
-                [18, "switch_mode_l1", switchMode],
-                [19, "switch_mode_l2", switchMode],
+                [18, "switch_mode_l1", tuya.valueConverter.switchMode],
+                [19, "switch_mode_l2", tuya.valueConverter.switchMode],
                 [101, "backlight_brightness", tuya.valueConverter.raw],
             ],
         },
@@ -525,9 +512,9 @@ export const definitions: DefinitionWithExtend[] = [
             e.switch().withEndpoint("l1"),
             e.switch().withEndpoint("l2"),
             e.switch().withEndpoint("l3"),
-            switchModeExpose().withEndpoint("l1"),
-            switchModeExpose().withEndpoint("l2"),
-            switchModeExpose().withEndpoint("l3"),
+            tuya.exposes.switchMode().withEndpoint("l1"),
+            tuya.exposes.switchMode().withEndpoint("l2"),
+            tuya.exposes.switchMode().withEndpoint("l3"),
             e.action(["scene_1", "scene_2", "scene_3", "switch_1_scene", "switch_2_scene", "switch_3_scene"]),
             e.numeric("backlight_brightness", ea.ALL).withValueMin(0).withValueMax(99).withDescription("Backlight brightness (0-99)").withUnit("%"),
         ],
@@ -542,9 +529,9 @@ export const definitions: DefinitionWithExtend[] = [
                 [1, "action", tuya.valueConverter.static("switch_1_scene")],
                 [2, "action", tuya.valueConverter.static("switch_2_scene")],
                 [3, "action", tuya.valueConverter.static("switch_3_scene")],
-                [18, "switch_mode_l1", switchMode],
-                [19, "switch_mode_l2", switchMode],
-                [20, "switch_mode_l3", switchMode],
+                [18, "switch_mode_l1", tuya.valueConverter.switchMode],
+                [19, "switch_mode_l2", tuya.valueConverter.switchMode],
+                [20, "switch_mode_l3", tuya.valueConverter.switchMode],
                 [101, "backlight_brightness", tuya.valueConverter.raw],
             ],
         },
