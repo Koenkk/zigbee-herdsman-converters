@@ -984,6 +984,7 @@ describe("TS0201 _TZ3210_ncw88jfq humidity", () => {
         expect(await convert(6, hundredths)).toStrictEqual({humidity: 65.6});
         expect(await convert(3446, hundredths)).toStrictEqual({humidity: 100});
         expect(await convert(620, hundredths, false)).toStrictEqual({humidity: 62});
+        expect(await convert(616, hundredths, false)).toStrictEqual({humidity: 61.6});
         expect(await convert(623, hundredths)).toStrictEqual({humidity: 62.3});
         expect(await convert(606, hundredths, true, "_TZ3000_isw9u95y")).toStrictEqual({humidity: 60.6});
     });
