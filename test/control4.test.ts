@@ -171,4 +171,38 @@ describe("Control4 SR260 screen", () => {
         } as unknown as Fz.Message;
         expect(await fzRaw?.convert(definition, msg, () => {}, {}, {state: {}, device} as unknown as Fz.Meta)).toStrictEqual({awake_time: 15});
     });
+
+    it("puts the clock and rows back when it reads the identity after a rejoin", async () => {
+        const {device, definition} = await sr260();
+        device.meta.c4Coordinator = COORDINATOR;
+        vi.spyOn(device, "save").mockImplementation(() => {});
+        const zclCommand = vi.spyOn(device.getEndpoint(1), "zclCommand").mockResolvedValue(undefined);
+        vi.spyOn(device.getEndpoint(2), "readResponse").mockResolvedValue(undefined);
+        await definition.toZigbee
+            .find((c) => c.key?.includes("room_name"))
+            ?.convertSet?.(device.getEndpoint(1), "room_name", "Den", {
+                device,
+                state: {active_source: "Radio"},
+                message: {},
+                mapped: definition,
+            } as never);
+        await definition.onEvent?.({type: "start", data: {device, state: {}, options: {}, deviceExposesChanged: () => {}}});
+        zclCommand.mockClear();
+        const read = Zcl.Frame.create(
+            0,
+            0,
+            false,
+            undefined,
+            0x75,
+            "read",
+            "genPowerCfg",
+            [8, 9, 10].map((attrId) => ({attrId})),
+            {},
+        );
+        expect(device.customReadResponse?.(read, device.getEndpoint(2))).toBe(true);
+        await vi.waitFor(() => expect(zclCommand).toHaveBeenCalledTimes(2));
+        const lines = sent(zclCommand);
+        expect(lines[0]).toMatch(/^0s#### c4\.zr\.tm [0-9a-f]{2} [0-9a-f]{2} [0-9a-f]{2} 01\r\n$/);
+        expect(lines[1]).toBe('0s#### c4.ln.ri "Den" "Radio"\r\n');
+    });
 });

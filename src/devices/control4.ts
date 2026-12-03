@@ -134,6 +134,14 @@ const sr260Send = async (device: Zh.Device, kind: "s" | "i" | "g", command: stri
 const hex = (value: number) => Math.trunc(value).toString(16).padStart(2, "0");
 const quote = (value: unknown) => `"${String(value ?? "").replace(/["\r\n]/g, "")}"`;
 const sr260Rows = (state: KeyValueAny) => `c4.ln.ri ${quote(state.room_name ?? "Home")} ${quote(state.active_source)}`;
+// On wake the remote expects the clock and its rows, otherwise it shows "rejoining network". The rows are kept on the
+// device, because a rejoin is only seen through the identity read, which has no state.
+const sr260Wake = (device: Zh.Device) => {
+    const now = new Date();
+    sr260Send(device, "s", `c4.zr.tm ${hex(now.getHours())} ${hex(now.getMinutes())} ${hex(now.getSeconds())} 01`)
+        .then(() => sr260Send(device, "s", device.meta.c4Rows ?? sr260Rows({})))
+        .catch(() => {});
+};
 
 // The SR260 keeps rejoining until its controller identity (attributes 8-10 on cluster 0x0001,
 // profile 0xC25D, endpoint 2) is answered. It also expects it back on its periodic check-in.
@@ -157,11 +165,7 @@ const sr260 = (): ModernExtend => {
                 const n = Number.parseInt(arg, 16);
                 if (sr260Gestures[command] && sr260Keys[n]) return {action: `${sr260Keys[n]}_${sr260Gestures[command]}`};
                 if (command === "c4.zr.mot") {
-                    // On wake the remote expects the clock and its rows, otherwise it shows "rejoining network"
-                    const now = new Date();
-                    sr260Send(meta.device, "s", `c4.zr.tm ${hex(now.getHours())} ${hex(now.getMinutes())} ${hex(now.getSeconds())} 01`)
-                        .then(() => sr260Send(meta.device, "s", sr260Rows(meta.state)))
-                        .catch(() => {});
+                    sr260Wake(meta.device);
                     return {action: "wake"};
                 }
                 if (command === "c4.zr.bl" && n <= 100) return {battery: n};
@@ -181,8 +185,10 @@ const sr260 = (): ModernExtend => {
         {
             key: ["room_name", "active_source"],
             convertSet: async (entity, key, value, meta) => {
-                const state = {...meta.state, [key]: value};
-                await sr260Send(meta.device, "s", sr260Rows(state));
+                const rows = sr260Rows({...meta.state, [key]: value});
+                meta.device.meta.c4Rows = rows;
+                meta.device.save();
+                await sr260Send(meta.device, "s", rows);
                 return {state: {[key]: value}};
             },
         },
@@ -243,6 +249,8 @@ const sr260 = (): ModernExtend => {
                         records[attrId] = id[attrId] ?? {value: undefined, type: Zcl.DataType.NO_DATA};
                     }
                     endpoint.readResponse("genPowerCfg", frame.header.transactionSequenceNumber, records, options).catch(() => {});
+                    // It reads the identity after a rejoin, and the wake it rejoined on may never arrive
+                    if (records[9]) sr260Wake(device);
                     return true;
                 };
             },
