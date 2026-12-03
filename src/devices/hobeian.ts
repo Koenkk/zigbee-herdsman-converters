@@ -153,7 +153,8 @@ const fzLocal = {
 
 export const definitions: DefinitionWithExtend[] = [
     {
-        zigbeeModel: ["ZG-IR01"],
+        zigbeeModel: ["ZG-IR01", "HS-IR01"],
+        fingerprint: [{modelID: "HS-IR01"}, {modelID: "HS-IR01", manufacturerName: "HYSYIOT"}],
         model: "ZG-IR01",
         vendor: "HOBEIAN",
         description: "Smart IR remote switch",
@@ -247,9 +248,18 @@ export const definitions: DefinitionWithExtend[] = [
                 [131, "switch6_off", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
             ],
         },
+        whiteLabel: [
+            {
+                model: "HS-IR01",
+                vendor: "HYSYIOT",
+                description: "Smart IR remote switch",
+                fingerprint: [{modelID: "HS-IR01"}, {modelID: "HS-IR01", manufacturerName: "HYSYIOT"}],
+            },
+        ],
     },
     {
-        zigbeeModel: ["ZG-308Z"],
+        zigbeeModel: ["ZG-308Z", "HS308Z"],
+        fingerprint: [...tuya.fingerprint("TS0601", ["_TZD200_y0rvjm11"]), {modelID: "HS308Z"}, {modelID: "HS308Z", manufacturerName: "HYSYIOT"}],
         model: "ZG-308Z",
         vendor: "HOBEIAN",
         description: "Water valve",
@@ -290,6 +300,14 @@ export const definitions: DefinitionWithExtend[] = [
                 [7, "battery", tuya.valueConverter.raw],
             ],
         },
+        whiteLabel: [
+            {
+                model: "HS308Z",
+                vendor: "HYSYIOT",
+                description: "Smart water valve",
+                fingerprint: [{manufacturerName: "_TZD200_y0rvjm11"}, {modelID: "HS308Z"}, {modelID: "HS308Z", manufacturerName: "HYSYIOT"}],
+            },
+        ],
     },
     {
         zigbeeModel: ["ZG-226Z"],
@@ -479,8 +497,8 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        zigbeeModel: ["ZG-204ZX"],
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_w0ap83qu"]),
+        zigbeeModel: ["ZG-204ZX", "HS204ZX"],
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_w0ap83qu", "_TZD200_5ziwcyoe"]),
         model: "ZG-204ZX",
         vendor: "HOBEIAN",
         description: "24Ghz millimeter wave and T&H sensor",
@@ -549,6 +567,7 @@ export const definitions: DefinitionWithExtend[] = [
                 [107, "illuminance_interval", tuya.valueConverter.raw],
             ],
         },
+        whiteLabel: [tuya.whitelabel("HYSYIOT", "HS204ZX", "24GHz millimeter wave and T&H sensor", ["_TZD200_5ziwcyoe"])],
     },
     {
         zigbeeModel: ["ZG-210Z"],
@@ -646,7 +665,7 @@ export const definitions: DefinitionWithExtend[] = [
             {
                 model: "AY-204ZX",
                 vendor: "AOYAN",
-                description: "24Ghz millimeter wave and T&H sensor",
+                description: "24Ghz human presence sensor",
                 fingerprint: [{modelID: "AY-204ZX", manufacturerName: "AOYAN"}],
             },
         ],
@@ -949,7 +968,8 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
-        zigbeeModel: ["ZG-106Z"],
+        zigbeeModel: ["ZG-106Z", "HS106Z"],
+        fingerprint: [{modelID: "HS106Z"}, {modelID: "HS106Z", manufacturerName: "HYSYIOT"}],
         model: "ZG-106Z",
         vendor: "HOBEIAN",
         description: "Light intensity sensor",
@@ -958,6 +978,14 @@ export const definitions: DefinitionWithExtend[] = [
         exposes: [e.battery()],
         configure: tuya.configureMagicPacket,
         extend: [m.illuminance()],
+        whiteLabel: [
+            {
+                model: "HS106Z",
+                vendor: "HYSYIOT",
+                description: "Light intensity sensor",
+                fingerprint: [{modelID: "HS106Z"}, {modelID: "HS106Z", manufacturerName: "HYSYIOT"}],
+            },
+        ],
     },
     {
         zigbeeModel: ["ZG-301Z"],
@@ -1298,7 +1326,8 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_wqashyqo"]),
+        zigbeeModel: ["HS303Z"],
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_wqashyqo", "_TZD200_7khnomgh"]),
         model: "ZG-303Z",
         vendor: "HOBEIAN",
         description: "Soil moisture sensor",
@@ -1340,6 +1369,7 @@ export const definitions: DefinitionWithExtend[] = [
                 [110, "soil_warning", tuya.valueConverter.raw],
             ],
         },
+        whiteLabel: [tuya.whitelabel("HYSYIOT", "HS303Z", "Soil moisture sensor", ["_TZD200_7khnomgh"])],
     },
     {
         zigbeeModel: ["ZG-303Z", "AY-303Z", "AY-302Z"],
@@ -1436,8 +1466,11 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        zigbeeModel: ["ZG-204ZV", "AY204T"],
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_uli8wasj", "_TZE200_grgol3xp", "_TZE200_rhgsbacq"]),
+        zigbeeModel: ["ZG-204ZV", "AY204T", "HS204ZV"],
+        fingerprint: [
+            ...tuya.fingerprint("TS0601", ["_TZE200_uli8wasj", "_TZE200_grgol3xp", "_TZE200_rhgsbacq"]),
+            ...tuya.fingerprint("TS0202", ["_TZD200_vfh3tuo1"]),
+        ],
         model: "ZG-204ZV",
         vendor: "HOBEIAN",
         description: "Millimeter wave motion detection",
@@ -1496,11 +1529,12 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Millimeter wave motion detection",
                 fingerprint: [{modelID: "AY204T", manufacturerName: "AOYAN"}],
             },
+            tuya.whitelabel("HYSYIOT", "HS204ZV", "10G millimeter wave motion detection", ["_TZD200_vfh3tuo1"]),
         ],
     },
     {
         zigbeeModel: ["ZG-223Z", "HS118Z", "AY-223Z"],
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_jsaqgakf", "_TZE200_u6x1zyv2", "_TZE200_2pddnnrk", "_TZE200_gt1gge3x"]),
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_jsaqgakf", "_TZE200_u6x1zyv2", "_TZE200_2pddnnrk", "_TZE200_gt1gge3x", "_TZD200_gt1gge3x"]),
         model: "ZG-223Z",
         vendor: "HOBEIAN",
         description: "Rainwater detection sensor",
@@ -1631,7 +1665,7 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        zigbeeModel: ["ZG-204ZL"],
+        zigbeeModel: ["ZG-204ZL", "HS204ZL"],
         fingerprint: tuya.fingerprint("TS0601", [
             "_TZE200_3towulqd",
             "_TZE200_1ibpyhdc",
@@ -1642,6 +1676,7 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZE200_jxyhl4eq",
             "_TZE200_qxyh4r7g",
             "_TZE200_na5qlzow",
+            "_TZD200_gfng0whq",
         ]),
         model: "ZG-204ZL",
         vendor: "HOBEIAN",
@@ -1693,7 +1728,10 @@ export const definitions: DefinitionWithExtend[] = [
                 [102, "illuminance_interval", tuya.valueConverter.raw],
             ],
         },
-        whiteLabel: [tuya.whitelabel("Nedis", "ZBSM20WT", "Nedis motion sensor", ["_TZE200_s6hzw8g2"])],
+        whiteLabel: [
+            tuya.whitelabel("Nedis", "ZBSM20WT", "Nedis motion sensor", ["_TZE200_s6hzw8g2"]),
+            tuya.whitelabel("HYSYIOT", "HS204ZL", "Luminance motion sensor", ["_TZD200_gfng0whq"]),
+        ],
     },
     {
         zigbeeModel: ["ZG-225Z"],
@@ -1838,8 +1876,14 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        zigbeeModel: ["ZG-101ZD"],
-        fingerprint: tuya.fingerprint("TS004F", ["_TZ3000_abrsvsou", "_TZ3000_402vrq2i", "_TZ3000_gwkzibhs"]),
+        zigbeeModel: ["ZG-101ZD", "HS101ZD", "HS101Z_D_1"],
+        fingerprint: [
+            ...tuya.fingerprint("TS004F", ["_TZ3000_abrsvsou", "_TZ3000_402vrq2i", "_TZ3000_gwkzibhs"]),
+            {modelID: "HS101ZD"},
+            {modelID: "HS101ZD", manufacturerName: "HYSYIOT"},
+            {modelID: "HS101Z_D_1"},
+            {modelID: "HS101Z_D_1", manufacturerName: "HYSYIOT"},
+        ],
         model: "ZG-101ZD",
         vendor: "HOBEIAN",
         description: "Smart knob",
@@ -1854,7 +1898,21 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.fz.operation_mode,
             fz.battery,
         ],
-        whiteLabel: [tuya.whitelabel("HOBEIAN", "ZG-101Z_D_1", "Smart knob", ["_TZ3000_402vrq2i"])],
+        whiteLabel: [
+            tuya.whitelabel("HOBEIAN", "ZG-101Z_D_1", "Smart knob", ["_TZ3000_402vrq2i"]),
+            {
+                model: "HS101ZD",
+                vendor: "HYSYIOT",
+                description: "Smart knob",
+                fingerprint: [{modelID: "HS101ZD"}, {modelID: "HS101ZD", manufacturerName: "HYSYIOT"}],
+            },
+            {
+                model: "HS101Z_D_1",
+                vendor: "HYSYIOT",
+                description: "Smart knob",
+                fingerprint: [{modelID: "HS101Z_D_1"}, {modelID: "HS101Z_D_1", manufacturerName: "HYSYIOT"}],
+            },
+        ],
         toZigbee: [tuya.tz.operation_mode],
         exposes: [
             e.action([
@@ -1891,7 +1949,10 @@ export const definitions: DefinitionWithExtend[] = [
             await ignoreUnsupportedAttribute(async () => {
                 await endpoint.write<"genOnOff", tuya.TuyaGenOnOff>("genOnOff", {tuyaOperationMode: 1});
             }, "tuyaOperationMode write");
-            await endpoint.read<"genOnOff", tuya.TuyaGenOnOff>("genOnOff", ["tuyaOperationMode"]);
+            // _TZ3000_gwkzibhs with swBuildId 0114012026 replies UNSUPPORTED_ATTRIBUTE to the tuyaOperationMode read as well.
+            await ignoreUnsupportedAttribute(async () => {
+                await endpoint.read<"genOnOff", tuya.TuyaGenOnOff>("genOnOff", ["tuyaOperationMode"]);
+            }, "tuyaOperationMode read");
             try {
                 await endpoint.read(0xe001, [0xd011]);
             } catch {
@@ -1927,11 +1988,13 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [tuyaBase(), m.battery(), tuya.modernExtend.tuyaMagicPacket()],
     },
     {
-        zigbeeModel: ["ZG-205ZL"],
+        zigbeeModel: ["ZG-205ZL", "HS205ZL"],
         fingerprint: [
             {modelID: "TS0225", manufacturerName: "_TZE200_hl0ss9oa"},
             {modelID: "CK-BL702-MWS-01(7016)", manufacturerName: "ZGAF-205L"},
             {modelID: "TS0225", manufacturerName: "_TZE200_y4mdop0b"},
+            {modelID: "HS205ZL"},
+            {modelID: "HS205ZL", manufacturerName: "HYSYIOT"},
         ],
         model: "ZG-205ZL",
         vendor: "HOBEIAN",
@@ -2039,11 +2102,25 @@ export const definitions: DefinitionWithExtend[] = [
                 [24, "light_mode", tuya.valueConverter.onOff],
             ],
         },
+        whiteLabel: [
+            {
+                model: "HS205ZL",
+                vendor: "HYSYIOT",
+                description: "24Ghz/5.8GHz human presence sensor",
+                fingerprint: [{modelID: "HS205ZL"}, {modelID: "HS205ZL", manufacturerName: "HYSYIOT"}],
+            },
+        ],
     },
     {
+        zigbeeModel: ["ZG-205Z/A", "HS205Z/A", "HS205Z"],
         fingerprint: [
             ...tuya.fingerprint("TS0225", ["_TZE200_2aaelwxk", "_TZE200_crq3r3la"]),
             ...tuya.fingerprint("CK-BL702-MWS-01(7016)", ["HOBEIAN", "_TZE200_crq3r3la"]),
+            ...tuya.fingerprint("TS0225", ["_TZD200_sjq0qok6", "_TZD200_1a9lu9iy"]),
+            {modelID: "HS205Z/A"},
+            {modelID: "HS205Z/A", manufacturerName: "HYSYIOT"},
+            {modelID: "HS205Z"},
+            {modelID: "HS205Z", manufacturerName: "HYSYIOT"},
         ],
         model: "ZG-205Z/A",
         vendor: "HOBEIAN",
@@ -2138,6 +2215,20 @@ export const definitions: DefinitionWithExtend[] = [
                 [123, "minimum_range", tuya.valueConverter.divideBy100],
             ],
         },
+        whiteLabel: [
+            {
+                model: "HS205Z/A",
+                vendor: "HYSYIOT",
+                description: "5.8Ghz/24Ghz human presence sensor",
+                fingerprint: [
+                    ...tuya.fingerprint("TS0225", ["_TZD200_sjq0qok6", "_TZD200_1a9lu9iy"]),
+                    {modelID: "HS205Z/A"},
+                    {modelID: "HS205Z/A", manufacturerName: "HYSYIOT"},
+                    {modelID: "HS205Z"},
+                    {modelID: "HS205Z", manufacturerName: "HYSYIOT"},
+                ],
+            },
+        ],
     },
     {
         zigbeeModel: ["ZG-222Z"],
@@ -2212,6 +2303,249 @@ export const definitions: DefinitionWithExtend[] = [
                 [9, "temperature_unit", tuya.valueConverter.temperatureUnit],
                 [23, "temperature_calibration", tuya.valueConverter.divideBy10],
                 [24, "humidity_calibration", tuya.valueConverter.raw],
+            ],
+        },
+    },
+    {
+        zigbeeModel: ["ZG-307Z"],
+        model: "ZG-307Z",
+        vendor: "HOBEIAN",
+        description: "Smart circuit breaker",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [
+            e.switch().setAccess("state", ea.STATE_SET).withDescription("Circuit Breaker Switch"),
+            e.energy().withDescription("Total Forward Energy (kWh)").withAccess(ea.STATE),
+            e.power().withDescription("Active Power (W)").withAccess(ea.STATE),
+            e.voltage().withDescription("Voltage (V)").withAccess(ea.STATE),
+            e.current().withDescription("Current (A)").withAccess(ea.STATE),
+            e.ac_frequency().withDescription("AC frequency (Hz)").withAccess(ea.STATE),
+            exposes.numeric("temperature", ea.STATE).withUnit("°C").withDescription("Current Temperature"),
+            exposes.numeric("leakage_current", ea.STATE).withUnit("A").withDescription("Residual Current Display"),
+
+            exposes.binary("over_current_breaker", ea.ALL, "ON", "OFF").withDescription("Overcurrent Alarm Enabled"),
+            exposes.numeric("over_current_threshold", ea.ALL).withValueMin(1).withValueMax(63).withUnit("A").withDescription("Overcurrent Threshold"),
+            exposes.binary("over_voltage_breaker", ea.ALL, "ON", "OFF").withDescription("Overvoltage Alarm Enabled"),
+            exposes
+                .numeric("over_voltage_threshold", ea.ALL)
+                .withValueMin(1)
+                .withValueMax(265)
+                .withUnit("V")
+                .withDescription("Overvoltage Threshold"),
+            exposes.binary("under_voltage_breaker", ea.ALL, "ON", "OFF").withDescription("Undervoltage Alarm Enabled"),
+            exposes
+                .numeric("under_voltage_threshold", ea.ALL)
+                .withValueMin(1)
+                .withValueMax(265)
+                .withUnit("V")
+                .withDescription("Undervoltage Threshold"),
+
+            exposes.binary("over_load_breaker", ea.ALL, "ON", "OFF").withDescription("Overload Alarm Enabled"),
+            exposes.numeric("over_load_threshold", ea.ALL).withValueMin(1).withValueMax(15000).withUnit("W").withDescription("Overload Threshold"),
+            exposes.binary("high_temperature_breaker", ea.ALL, "ON", "OFF").withDescription("Temperature Alarm Enabled"),
+            exposes
+                .numeric("high_temperature_threshold", ea.ALL)
+                .withValueMin(1)
+                .withValueMax(150)
+                .withUnit("°C")
+                .withDescription("Temperature Threshold"),
+
+            exposes.binary("switch_prepayment", ea.STATE_SET, "ON", "OFF").withDescription("Prepaid Function Switch"),
+            exposes.binary("clear_energy", ea.SET, "ON", "OFF").withDescription("Clear Remaining Available Energy"),
+            exposes.numeric("balance_energy", ea.STATE).withUnit("kWh").withDescription("Remaining Available Energy Display (kWh)"),
+            exposes.numeric("charge_energy", ea.SET).withValueMin(0).withValueMax(999999).withUnit("kWh").withDescription("Energy Recharge"),
+
+            exposes.numeric("switch_times", ea.STATE).withDescription("Total accumulated switch on/off times"),
+            e.enum("status", ea.STATE, ["off", "on", "manual_on"]).withDescription("Switch status (off, on, manual on)"),
+            e.enum("remote_mode", ea.STATE_SET, ["remote_only", "panel_only", "all"]).withDescription("Switch control mode"),
+            e.enum("relay_power_on_state", ea.STATE_SET, ["Off", "On", "Restore"]).withDescription("Relay Power-On State Setting"),
+            exposes.binary("maintenance_lock", ea.STATE_SET, "ON", "OFF").withDescription("Maintenance lock"),
+            e.enum("data_refresh", ea.STATE_SET, ["clr_alarm", "refresh"]).withDescription("Refresh current,voltage,power.."),
+            exposes.binary("factory_reset", ea.SET, "ON", "OFF").withDescription("Factory reset"),
+            exposes
+                .enum("fault", ea.STATE, [
+                    "clear",
+                    "short_circuit_alarm",
+                    "surge_alarm",
+                    "overload_alarm",
+                    "leakagecurr_alarm",
+                    "temp_dif_fault",
+                    "fire_alarm",
+                    "high_power_alarm",
+                    "self_test_alarm",
+                    "ov_cr",
+                    "unbalance_alarm",
+                    "ov_vol",
+                    "undervoltage_alarm",
+                    "miss_phase_alarm",
+                    "outage_alarm",
+                    "magnetism_alarm",
+                    "credit_alarm",
+                    "no_balance_alarm",
+                    "overcur_early_warning",
+                    "overvol_early_warning",
+                    "overpow_early_warning",
+                    "undvol_early_warning",
+                    "higtemp_early_warning",
+                ])
+                .withDescription("Fault Alarm"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "energy", tuya.valueConverter.divideBy100],
+                [111, "voltage", tuya.valueConverter.raw],
+                [112, "power", tuya.valueConverter.raw],
+                [113, "current", tuya.valueConverter.divideBy1000],
+                [32, "ac_frequency", tuya.valueConverter.divideBy100],
+                [
+                    9,
+                    "fault",
+                    tuya.valueConverterBasic.lookup({
+                        clear: 0,
+                        short_circuit_alarm: 1 << 0,
+                        surge_alarm: 1 << 1,
+                        overload_alarm: 1 << 2,
+                        leakagecurr_alarm: 1 << 3,
+                        temp_dif_fault: 1 << 4,
+                        fire_alarm: 1 << 5,
+                        high_power_alarm: 1 << 6,
+                        self_test_alarm: 1 << 7,
+                        ov_cr: 1 << 8,
+                        unbalance_alarm: 1 << 9,
+                        ov_vol: 1 << 10,
+                        undervoltage_alarm: 1 << 11,
+                        miss_phase_alarm: 1 << 12,
+                        outage_alarm: 1 << 13,
+                        magnetism_alarm: 1 << 14,
+                        credit_alarm: 1 << 15,
+                        no_balance_alarm: 1 << 16,
+                        overcur_early_warning: 1 << 18,
+                        overvol_early_warning: 1 << 19,
+                        overpow_early_warning: 1 << 20,
+                        undvol_early_warning: 1 << 21,
+                        higtemp_early_warning: 1 << 22,
+                    }),
+                ],
+                [11, "switch_prepayment", tuya.valueConverter.onOff],
+                [12, "clear_energy", tuya.valueConverter.onOff],
+                [13, "balance_energy", tuya.valueConverter.divideBy100],
+                [14, "charge_energy", tuya.valueConverter.divideBy100],
+                [15, "leakage_current", tuya.valueConverter.divideBy10],
+                [16, "state", tuya.valueConverter.onOff],
+                [56, "switch_times", tuya.valueConverter.raw],
+                [47, "temperature", tuya.valueConverter.divideBy10],
+                [12, "clear_energy", tuya.valueConverter.onOff],
+                [106, "over_current_breaker", tuya.valueConverter.onOff],
+                [105, "over_current_threshold", tuya.valueConverter.divideBy10],
+                [102, "over_voltage_breaker", tuya.valueConverter.onOff],
+                [101, "over_voltage_threshold", tuya.valueConverter.divideBy10],
+                [104, "under_voltage_breaker", tuya.valueConverter.onOff],
+                [103, "under_voltage_threshold", tuya.valueConverter.divideBy10],
+                [110, "over_load_breaker", tuya.valueConverter.onOff],
+                [109, "over_load_threshold", tuya.valueConverter.raw],
+                [108, "high_temperature_breaker", tuya.valueConverter.onOff],
+                [107, "high_temperature_threshold", tuya.valueConverter.divideBy10],
+                [51, "status", tuya.valueConverterBasic.lookup({off: 0, on: 1, manual_on: 2})], // Valve status
+                [60, "remote_mode", tuya.valueConverterBasic.lookup({remote_only: 0, panel_only: 1, all: 2})],
+                [61, "relay_power_on_state", tuya.valueConverterBasic.lookup({Off: 0, On: 1, Restore: 2})],
+                [36, "maintenance_lock", tuya.valueConverter.onOff],
+                [114, "data_refresh", tuya.valueConverterBasic.lookup({clr_alarm: 0, refresh: 1})],
+                [34, "factory_reset", tuya.valueConverter.onOff],
+            ],
+        },
+    },
+    {
+        zigbeeModel: ["ZG-807ZP"],
+        model: "ZG-807ZP",
+        vendor: "HOBEIAN",
+        description: "USB router(AC85~250V)",
+        fromZigbee: [fz.linkquality_from_basic],
+        toZigbee: [],
+        exposes: [],
+    },
+
+    {
+        zigbeeModel: ["ZG-107Z"],
+        model: "ZG-107Z",
+        vendor: "HOBEIAN",
+        description: "TOF ranging sensor",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [
+            e.numeric("tof_distance", ea.STATE).withUnit("m").withDescription("TOF distance"),
+            e.numeric("fill_percent", ea.STATE).withUnit("%").withDescription("Fill(Liquid level) ratio"),
+            e.numeric("fill_depth", ea.STATE).withUnit("m").withDescription("Fill depth"),
+            e.enum("fill_state", ea.STATE, ["normal", "low", "high"]).withDescription("Fill(Liquid level) status"),
+            e.enum("distance_measurement", ea.SET, ["measurement"]).withDescription("Active distance measurement (online mode needs to be enabled)"),
+            e.binary("online_mode", ea.STATE_SET, "ON", "OFF").withDescription("Real-time online,POLL_RATE=4s~10s"),
+            e.battery(),
+            e
+                .numeric("installation_height", ea.STATE_SET)
+                .withValueMin(0)
+                .withValueMax(5)
+                .withValueStep(0.001)
+                .withUnit("m")
+                .withDescription("Distance from sensor to bottom of the tank"),
+            e
+                .numeric("fill_depth_max", ea.STATE_SET)
+                .withValueMin(0)
+                .withValueMax(5)
+                .withValueStep(0.001)
+                .withUnit("m")
+                .withDescription("Maximum tank depth,Fill depth= Max Fill Depth -TOF Distance +(Installation height - Max Fill Depth)"),
+            e
+                .numeric("min_set", ea.STATE_SET)
+                .withUnit("%")
+                .withDescription("Fill minimum percentage threshold")
+                .withValueMin(0)
+                .withValueMax(100)
+                .withValueStep(1)
+                .withCategory("config"),
+
+            e
+                .numeric("max_set", ea.STATE_SET)
+                .withUnit("%")
+                .withDescription("Fill maximum percentage threshold")
+                .withValueMin(0)
+                .withValueMax(100)
+                .withValueStep(1)
+                .withCategory("config"),
+            e
+                .numeric("distance_sampling", ea.STATE_SET)
+                .withValueMin(0)
+                .withValueMax(3600)
+                .withValueStep(1)
+                .withUnit("s")
+                .withDescription("Distance sampling interval"),
+            e
+                .numeric("upload_threshold", ea.STATE_SET)
+                .withValueMin(5)
+                .withValueMax(1000)
+                .withValueStep(1)
+                .withUnit("mm")
+                .withDescription("Difference threshold for distance information upload"),
+            e
+                .numeric("distance_calibration", ea.STATE_SET)
+                .withValueMin(-1.0)
+                .withValueMax(1.0)
+                .withValueStep(0.001)
+                .withUnit("m")
+                .withDescription("TOF distance calibration"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [104, "tof_distance", tuya.valueConverter.divideBy1000],
+                [22, "fill_percent", tuya.valueConverter.raw],
+                [2, "fill_depth", tuya.valueConverter.divideBy1000],
+                [1, "fill_state", tuya.valueConverterBasic.lookup({normal: 0, low: 1, high: 2})],
+                [105, "distance_measurement", tuya.valueConverterBasic.lookup({measurement: 0})],
+                [106, "online_mode", tuya.valueConverter.onOff],
+                [5, "battery", tuya.valueConverter.raw],
+                [19, "installation_height", tuya.valueConverter.divideBy1000],
+                [21, "fill_depth_max", tuya.valueConverter.divideBy1000],
+                [8, "min_set", tuya.valueConverter.raw],
+                [7, "max_set", tuya.valueConverter.raw],
+                [102, "distance_sampling", tuya.valueConverter.raw],
+                [103, "upload_threshold", tuya.valueConverter.raw],
+                [107, "distance_calibration", tuya.valueConverter.divideBy1000],
             ],
         },
     },

@@ -202,6 +202,7 @@ interface SonoffTrvzb {
         temporaryModeTime: number;
         temporaryModeTemp: number;
         smartTempControl: number;
+        screenDirection: number;
     };
     commands: never;
     commandResponses: never;
@@ -211,6 +212,7 @@ interface SonoffTrvzbt {
     attributes: {
         childLock: number;
         faultCode: number;
+        deviceWorkMode: number;
         openWindow: number;
         frostProtectionTemperature: number;
         idleSteps: number;
@@ -235,6 +237,12 @@ interface SonoffTrvzbt {
         heatPercentageHour: number;
         motorTravelCalibration: number;
         motorTravelCalibrationStatus: number;
+        screenNightModeEnable: number;
+        screenNightModePeriod: SonoffStructValue;
+        holidayEnable: number;
+        holidaySchedule: SonoffStructValue;
+        valveOpeningRatio: number;
+        valveDirectControl: number[];
     };
     commands: {
         readTemperatureControlHistory: {data: number[]};
@@ -395,6 +403,33 @@ interface SonoffSnzb02ul {
     };
 }
 
+interface SonoffSsZ2n {
+    attributes: {
+        temperatureUnits: number;
+        temperatureCalibration: number;
+        humidityCalibration: number;
+        measureInterval: number;
+        comfortTemperatureMax: number;
+        comfortTemperatureMin: number;
+        comfortHumidityMin: number;
+        comfortHumidityMax: number;
+        frostProtectionTemperature: number;
+        temperatureThresholdEnable: number;
+        humidityThresholdEnable: number;
+        frostThresholdEnable: number;
+        temperatureMaxInHour: number;
+        temperatureMinInHour: number;
+        temperatureAverInHour: number;
+        humidityMaxInHour: number;
+        humidityMinInHour: number;
+        humidityAverInHour: number;
+    };
+    commands: {
+        refreshMeasurements: Record<never, never>;
+    };
+    commandResponses: never;
+}
+
 type SonoffStructElement = {elmType: number; elmVal: unknown};
 type SonoffStructValue = SonoffStructElement[];
 
@@ -413,6 +448,7 @@ interface SonoffTpWgzba {
         radarSensitivityLevel: number;
         radarDoNotDisturbEnable: number;
         radarDoNotDisturbPeriod: SonoffStructValue;
+        defaultDisplayPage: number;
         screenWorkingBrightness: number;
         screenStandbyBrightness: number;
         screenNightStandbyBrightness: number;
@@ -424,6 +460,10 @@ interface SonoffTpWgzba {
         overheatProtectionTemperature: number;
         overheatProtectionEnable: number;
         radarEnable: number;
+        antiStuckEnable: number;
+        antiStuckSchedule: SonoffStructValue;
+        holidayEnable: number;
+        holidaySchedule: SonoffStructValue;
     };
     commands: {
         setTemporaryMode: {data: number[]};
@@ -658,16 +698,25 @@ const sonoffTpWgzbaOverheatProtectionTemperatureRange = {min: 20, max: 50, step:
 const sonoffTpWgzbaTemperatureControlHistoryValueOffset = 9;
 const sonoffTpWgzbaTemperatureControlHistoryCacheTimeoutMs = 30 * 1000;
 
-const formatSonoffTpWgzbaNtcTemperature = (value: unknown): string => {
+const sonoffTpWgzbaNtcSensorStatusValues = ["ok", ...Object.values(sonoffTpWgzbaNtcTemperatureStatusLookup)];
+
+/**
+ * Split the raw NTC attribute into a temperature and a sensor status.
+ * The device reports either a temperature (0.01 °C) or a reserved fault code on the same attribute;
+ * on a fault the temperature is `null` so Home Assistant shows it as unknown.
+ */
+const parseSonoffTpWgzbaNtcTemperature = (value: unknown): {temperature: number | null; status: string} => {
     utils.assertNumber(value, "currentNtcTemperature");
     const rawValue = value & 0xffff;
     const status = sonoffTpWgzbaNtcTemperatureStatusLookup[rawValue as keyof typeof sonoffTpWgzbaNtcTemperatureStatusLookup];
-    if (status !== undefined) return status;
+    if (status !== undefined) return {temperature: null, status};
 
     const signedValue = rawValue >= 0x8000 ? rawValue - 0x10000 : rawValue;
-    if (signedValue < sonoffTpWgzbaNtcTemperatureMinimumRaw) return sonoffTpWgzbaNtcTemperatureStatusLookup[32768];
+    if (signedValue < sonoffTpWgzbaNtcTemperatureMinimumRaw) {
+        return {temperature: null, status: sonoffTpWgzbaNtcTemperatureStatusLookup[32768]};
+    }
 
-    return `${(signedValue / sonoffTpWgzbaTemperatureScale).toFixed(2)} °C`;
+    return {temperature: signedValue / sonoffTpWgzbaTemperatureScale, status: "ok"};
 };
 
 type SonoffTrvzbtTemperatureControlHistoryType = "day" | "month" | "half_year";
@@ -1301,6 +1350,10 @@ const parseSonoffTpWgzbaTimePeriod = (value: unknown, key: string): [number, num
         throw new Error(`Invalid ${key}: expected HH:mm-HH:mm`);
     }
 
+    if (parts[0] === parts[1]) {
+        throw new Error(`Invalid ${key}: start time and end time must be different`);
+    }
+
     return [parseSonoffTpWgzbaTimeValue(parts[0], `${key} start`), parseSonoffTpWgzbaTimeValue(parts[1], `${key} end`)];
 };
 
@@ -1502,16 +1555,27 @@ const featureGates = {
     // Unknown firmware retains the legacy display controls, matching the original firmwareAtLeast fallback.
     snzb02dr2_legacy_remote_source: (device: Zh.Device): boolean => !featureGates.snzb02dr2_support_remote_source(device),
     snzb02dr2_support_remote_source: firmwareSupportFeaturesVersion("1.0.5", "higher"),
+    // Gate multiple remote temperature inputs, valve direct control, night mode, and holiday mode.
+    trvzbl_support_iteration: firmwareSupportFeaturesVersion("1.0.5", "higher", {modelID: "TRV-ZBL"}),
+    // Expose the legacy single remote temperature input below the same firmware threshold.
+    trvzbl_support_single_temperature: firmwareSupportFeaturesVersion("1.0.5", "lower", {modelID: "TRV-ZBL"}),
+    // Expose anti-stuck scheduling, holiday mode, radar occupancy and its timeout, and screen temperature selection.
+    tpwgzba_support_iteration: firmwareSupportFeaturesVersion("1.0.6", "higher", {modelID: "TP-WGZBA"}),
     zbminir2_external_switch_actions: firmwareSupportFeaturesVersion("1.1.0", "higher", {modelID: "ZBMINIR2"}),
     zbminil2_external_switch_trigger_mode: firmwareSupportFeaturesVersion("1.0.19", "higher", {modelID: "ZBMINIL2"}),
+    zbrbs_single_switch_mode: firmwareSupportFeaturesVersion("1.2.0", "higher", {modelID: "MINI-ZBRBS"}),
+    mini_zb2gs_external_switch_actions: firmwareSupportFeaturesVersion("1.1.2", "higher", {modelID: "MINI-ZB2GS"}),
+    mini_zb2gsl_external_switch_actions: firmwareSupportFeaturesVersion("1.0.5", "higher", {modelID: "MINI-ZB2GS-L"}),
     snzb09p_support_chime: firmwareSupportFeaturesVersion("1.1.9", "higher", {modelID: "SNZB-09P"}),
     snzb09p_support_alarm_status: firmwareSupportFeaturesVersion("1.1.9", "higher", {modelID: "SNZB-09P"}),
+    trvzb_support_screen_orientation: firmwareSupportFeaturesVersion("1.4.0", "higher", {modelID: "TRVZB"}),
     // Single-channel SWV-ZF* supports unified units from 1.1.0; dual-channel SWV-ZF2 supports them from 1.0.9.
     swvzne_supports_unified_imperial_gallon: (device?: Zh.Device): boolean => {
         if (!device) return false;
         const minVersion = device.modelID === "SWV-ZF2" ? "1.0.9" : "1.1.0";
         return firmwareSupportFeaturesVersion(minVersion, "higher")(device);
     },
+    zbm5_external_switch_actions: firmwareSupportFeaturesVersion("1.0.9", "higher"),
 } satisfies Record<string, FirmwareFeatureGate>;
 
 const basicZB1GSPConfigureReadAttributes = [
@@ -1731,10 +1795,12 @@ export interface SonoffEwelink {
         deviceWorkMode: number;
         detachRelayMode2: number;
         detachRelayActionEvent: number;
+        pulseFastClickEnableBitmap: number;
         motorTravelCalibrationAction: number;
         lackWaterCloseValveTimeout: number;
         motorTravelCalibrationStatus: number;
         motorRunStatus: number;
+        singleSwitchMode: number;
         acCurrentCurrentValue: number;
         acCurrentVoltageValue: number;
         acCurrentPowerValue: number;
@@ -1890,36 +1956,314 @@ const parseSonoffSnzb02dr2RemoteSourceElements = (elements: number[] | undefined
 };
 
 const sonoffExtend = {
-    zbminiR2ExternalSwitchActions: (): ModernExtend => {
+    valveControl: (): ModernExtend => {
+        const clusterName = "customSonoffTrvzbt";
+        const enableKey = "direct_control_enable";
+        const targetKey = "valve_direct_control_target";
+        const durationKey = "duration_time";
+        const defaultTarget = 50;
+        const defaultDuration = 0;
+        const controlType = 0x00;
+        const controlLength = 0x06;
+        const exposes = [
+            e
+                .binary(enableKey, ea.ALL, true, false)
+                .withLabel("Valve direct control")
+                .withCategory("config")
+                .withDescription("Enable or disable direct valve control. The default opening is 50% and duration is permanent."),
+            e
+                .numeric(durationKey, ea.ALL)
+                .withLabel("Valve direct control duration")
+                .withCategory("config")
+                .withValueMin(0)
+                .withValueMax(1439)
+                .withValueStep(1)
+                .withUnit("min")
+                .withDescription(
+                    "Direct control duration in minutes: 0 means permanent (default), or set 1 to 1440. Changes are saved while off and sent immediately while on.",
+                ),
+            e
+                .numeric(targetKey, ea.ALL)
+                .withLabel("Valve direct control opening")
+                .withCategory("config")
+                .withValueMin(0)
+                .withValueMax(100)
+                .withValueStep(1)
+                .withUnit("%")
+                .withDescription(
+                    "Target valve opening. Changes are saved while direct control is off and sent immediately while it is on. Default: 50%.",
+                ),
+        ];
+        const fromZigbee: Fz.Converter<typeof clusterName, SonoffTrvzbt, ["attributeReport", "readResponse"]>[] = [
+            {
+                cluster: clusterName,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const bytes = zclArrayValueToBytes(msg.data.valveDirectControl);
+                    if (bytes?.length !== 2 + controlLength || bytes[0] !== controlType || bytes[1] !== controlLength) {
+                        return;
+                    }
+
+                    const enabled = bytes[2];
+                    if (enabled === 0x00) {
+                        return {[enableKey]: false};
+                    }
+
+                    const targetPercent = bytes[3];
+                    const durationSeconds = Buffer.from(bytes).readUInt32LE(4);
+                    const validDuration = durationSeconds === 0 || (durationSeconds >= 60 && durationSeconds <= 86400);
+                    if (enabled !== 0x01 || targetPercent > 100 || !validDuration) {
+                        return;
+                    }
+
+                    return {[enableKey]: true, [targetKey]: targetPercent, [durationKey]: durationSeconds / 60};
+                },
+            },
+        ];
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: [enableKey, targetKey, durationKey],
+                convertGet: async (entity) => {
+                    await entity.read<typeof clusterName, SonoffTrvzbt>(clusterName, ["valveDirectControl"]);
+                },
+                convertSet: async (entity, key, value, meta) => {
+                    const currentState = meta.state ?? {};
+                    const enabled = key === enableKey ? value : currentState[enableKey];
+                    const targetPercent = (key === targetKey ? value : (currentState[targetKey] ?? defaultTarget)) as number;
+                    const durationMinutes = (key === durationKey ? value : (currentState[durationKey] ?? defaultDuration)) as number;
+                    const changingSettingsWhileDisabled = key !== enableKey && enabled !== true;
+                    if (changingSettingsWhileDisabled) {
+                        return {state: {[key]: value}};
+                    }
+
+                    const payload = Buffer.alloc(2 + controlLength);
+                    payload[0] = controlType;
+                    payload[1] = controlLength;
+                    const state: KeyValueAny = {[enableKey]: enabled};
+                    if (enabled === true) {
+                        const durationSeconds = durationMinutes * 60;
+                        payload[2] = 0x01; //enable
+                        payload[3] = targetPercent;
+                        payload.writeUInt32LE(durationSeconds, 4);
+                        state[targetKey] = targetPercent;
+                        state[durationKey] = durationSeconds / 60;
+                    }
+
+                    await entity.write(clusterName, {
+                        [0x6041]: {
+                            type: Zcl.DataType.ARRAY,
+                            value: {elementType: Zcl.DataType.UINT8, elements: payload},
+                        },
+                    });
+                    return {state};
+                },
+            },
+        ];
+        return {exposes, fromZigbee, toZigbee, isModernExtend: true};
+    },
+    holidaySchedule: ({
+        clusterName,
+        canSelectHeatingBehavior,
+    }: {
+        clusterName: "customSonoffTpWgzba" | "customSonoffTrvzbt";
+        canSelectHeatingBehavior: boolean;
+    }): ModernExtend => {
+        const property = "holiday_schedule";
+        const startKey = "holiday_start_time";
+        const endKey = "holiday_end_time";
+        const modeKey = "holiday_mode";
+        const temperatureKey = "holiday_target_temperature";
+        const scheduleKeys = [startKey, endKey];
+        const dateTimeFormat = "YYYY-MM-DDTHH:mm";
+        const targetTemperatureMode = "target_temperature";
+        const offMode = "off";
+        const holidayModes = [targetTemperatureMode, offMode];
+        const invalidTargetTemperature = 0xffff;
+        const {min, max, step} = sonoffTrvzbtTargetTemperatureRange;
+
+        // Use UTC formatting to preserve the device's local clock fields.
+        const formatScheduleTime = (localSecondsSince2000: number): string => {
+            const calendarTimeMs = (YEAR_2000_IN_UTC + localSecondsSince2000) * 1000;
+            return new Date(calendarTimeMs).toISOString().slice(0, dateTimeFormat.length);
+        };
+        const parseScheduleTime = (value: unknown): number | undefined => {
+            if (!utils.isString(value)) {
+                return;
+            }
+
+            const calendarSeconds = parseIsoWithOffsetToUtcSeconds(`${value}Z`);
+            if (calendarSeconds === undefined) {
+                return;
+            }
+
+            const deviceSeconds = calendarSeconds - YEAR_2000_IN_UTC;
+            const fitsUint32 = deviceSeconds >= 0 && deviceSeconds <= 0xffffffff;
+            if (!fitsUint32 || formatScheduleTime(deviceSeconds) !== value) {
+                return;
+            }
+            return deviceSeconds;
+        };
+
+        const exposes: Expose[] = [
+            e
+                .text(startKey, ea.ALL)
+                .withLabel("Holiday begin time")
+                .withCategory("config")
+                .withDescription(`Enter the local date and time when Holiday mode starts (${dateTimeFormat}).`),
+            e
+                .text(endKey, ea.ALL)
+                .withLabel("Holiday end time")
+                .withCategory("config")
+                .withDescription(
+                    `Enter the local date and time when Holiday mode ends (${dateTimeFormat}). The end time must be after the start time.`,
+                ),
+        ];
+        if (canSelectHeatingBehavior) {
+            holidayModes.push("open");
+            scheduleKeys.push(modeKey);
+            exposes.push(
+                e
+                    .enum(modeKey, ea.ALL, holidayModes)
+                    .withLabel("Holiday mode heating behavior")
+                    .withCategory("config")
+                    .withDescription("Heating behavior during the holiday."),
+            );
+        }
+        scheduleKeys.push(temperatureKey);
+        exposes.push(
+            e
+                .numeric(temperatureKey, ea.ALL)
+                .withLabel("Holiday mode target temperature")
+                .withCategory("config")
+                .withUnit("°C")
+                .withValueMin(min)
+                .withValueMax(max)
+                .withValueStep(step)
+                .withDescription("Set the temperature to maintain during the holiday"),
+        );
+
+        const scheduleState = (startTime: string, endTime: string, holidayMode: string, targetTemperature: number | undefined): KeyValueAny => {
+            const schedule: KeyValueAny = {start_time: startTime, end_time: endTime};
+            const state: KeyValueAny = {[property]: schedule, [startKey]: startTime, [endKey]: endTime};
+            if (canSelectHeatingBehavior) {
+                schedule.holiday_mode = holidayMode;
+                state[modeKey] = holidayMode;
+            }
+            if (targetTemperature !== undefined) {
+                if (!canSelectHeatingBehavior || holidayMode === targetTemperatureMode) {
+                    schedule.target_temp = targetTemperature;
+                }
+                state[temperatureKey] = targetTemperature;
+            }
+            return state;
+        };
+
+        const fromZigbee: Fz.Converter<typeof clusterName, SonoffTrvzbt, ["attributeReport", "readResponse"]>[] = [
+            {
+                cluster: clusterName,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const schedule = msg.data.holidaySchedule;
+                    if (schedule === undefined) {
+                        return;
+                    }
+
+                    const start = getSonoffStructNumber(schedule, 0, Zcl.DataType.UINT32);
+                    const end = getSonoffStructNumber(schedule, 1, Zcl.DataType.UINT32);
+                    if (start === 0 && end === 0) {
+                        return {[property]: null, [startKey]: "", [endKey]: ""};
+                    }
+
+                    const mode = getSonoffStructNumber(schedule, 2, Zcl.DataType.UINT8);
+                    const temperature = getSonoffStructNumber(schedule, 3, Zcl.DataType.UINT16);
+                    const holidayMode = holidayModes[mode];
+                    if (start === undefined || end === undefined || temperature === undefined || holidayMode === undefined) {
+                        return;
+                    }
+
+                    const targetTemperature = temperature === invalidTargetTemperature ? undefined : temperature / 100;
+                    return scheduleState(formatScheduleTime(start), formatScheduleTime(end), holidayMode, targetTemperature);
+                },
+            },
+        ];
+
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: scheduleKeys,
+                convertSet: async (entity, key, value, meta) => {
+                    const update = {[key]: value};
+                    const settings = {...meta.state, ...update};
+                    const startTime = settings[startKey] as string | undefined;
+                    const endTime = settings[endKey] as string | undefined;
+                    const holidayMode = canSelectHeatingBehavior ? (settings[modeKey] as string | undefined) : targetTemperatureMode;
+                    const targetTemperature = settings[temperatureKey] as number | undefined;
+                    const start = parseScheduleTime(startTime);
+                    const end = parseScheduleTime(endTime);
+                    const invalidTimeEdit = (key === startKey && start === undefined) || (key === endKey && end === undefined);
+                    if (invalidTimeEdit) {
+                        logger.error(`Invalid ${key}: expected local date and time (${dateTimeFormat})`, NS);
+                        return;
+                    }
+
+                    const usesTargetTemperature = holidayMode === targetTemperatureMode;
+                    const scheduleIsIncomplete = start === undefined || end === undefined || holidayMode === undefined;
+                    const needsTemperatureDraft = usesTargetTemperature ? targetTemperature === undefined : key === temperatureKey;
+                    if (scheduleIsIncomplete || needsTemperatureDraft) {
+                        return {state: update};
+                    }
+                    if (end <= start) {
+                        logger.error(`Invalid ${key}: holiday end time must be after the start`, NS);
+                        return;
+                    }
+
+                    const encodedTemperature = usesTargetTemperature ? Math.round(targetTemperature * 100) : invalidTargetTemperature;
+                    const holidaySchedule: SonoffStructValue = [
+                        {elmType: Zcl.DataType.UINT32, elmVal: start},
+                        {elmType: Zcl.DataType.UINT32, elmVal: end},
+                        {elmType: Zcl.DataType.UINT8, elmVal: holidayModes.indexOf(holidayMode)},
+                        {elmType: Zcl.DataType.UINT16, elmVal: encodedTemperature},
+                    ];
+                    await entity.write<typeof clusterName, SonoffTrvzbt>(clusterName, {holidaySchedule});
+
+                    const savedTargetTemperature = usesTargetTemperature ? encodedTemperature / 100 : targetTemperature;
+                    return {state: scheduleState(startTime, endTime, holidayMode, savedTargetTemperature)};
+                },
+                convertGet: async (entity) => {
+                    await entity.read<typeof clusterName, SonoffTrvzbt>(clusterName, ["holidaySchedule"]);
+                },
+            },
+        ];
+
+        return {exposes, fromZigbee, toZigbee, isModernExtend: true};
+    },
+    externalSwitchActions: (args: {endpointNames?: string[]; gate: FirmwareFeatureGate; withSwitchOnOff?: boolean}): ModernExtend => {
         const clusterName = "customClusterEwelink" as const;
+        const {endpointNames = undefined, gate, withSwitchOnOff = true} = args;
         const actionLookup: Record<number, string> = {
             2: "double_click",
             3: "long_press",
-        } as const;
-        const supportNewActions = featureGates.zbminir2_external_switch_actions;
+            ...(withSwitchOnOff ? {4: "switch_on", 5: "switch_off"} : {}),
+        };
         const getActions = (device: Zh.Device | DummyDevice): string[] => {
             const actions = ["toggle"];
-            if (utils.isDummyDevice(device) || supportNewActions(device)) {
+            if (utils.isDummyDevice(device) || gate(device)) {
                 actions.push(...Object.values(actionLookup));
             }
-            return actions;
+            return endpointNames ? actions.flatMap((action) => endpointNames.map((endpointName) => `${action}_${endpointName}`)) : actions;
         };
         const externalSwitchConverter = {
             cluster: clusterName,
             type: ["attributeReport"],
-            convert: (model, msg) => {
-                if (!supportNewActions(msg.device)) {
+            convert: (model, msg, publish, options, meta) => {
+                if (!gate(msg.device)) {
                     return;
                 }
                 const value = msg.data.detachRelayActionEvent;
-                if (value === undefined) {
-                    return;
-                }
                 const action = actionLookup[value];
                 if (action === undefined) {
                     return;
                 }
-                return {action};
+                return {action: utils.postfixWithEndpointName(action, msg, model, meta)};
             },
         } satisfies Fz.Converter<typeof clusterName, SonoffEwelink, ["attributeReport"]>;
         return {
@@ -2253,6 +2597,7 @@ const sonoffExtend = {
                 lackWaterCloseValveTimeout: {name: "lackWaterCloseValveTimeout", ID: 0x5011, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
                 motorTravelCalibrationStatus: {name: "motorTravelCalibrationStatus", ID: 0x5012, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 motorRunStatus: {name: "motorRunStatus", ID: 0x5013, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                singleSwitchMode: {name: "singleSwitchMode", ID: 0x6038, type: Zcl.DataType.BOOLEAN, write: true},
                 acCurrentCurrentValue: {name: "acCurrentCurrentValue", ID: 0x7004, type: Zcl.DataType.UINT32, write: true, max: 0xffffffff},
                 acCurrentVoltageValue: {name: "acCurrentVoltageValue", ID: 0x7005, type: Zcl.DataType.UINT32, write: true, max: 0xffffffff},
                 acCurrentPowerValue: {name: "acCurrentPowerValue", ID: 0x7006, type: Zcl.DataType.UINT32, write: true, max: 0xffffffff},
@@ -2270,6 +2615,7 @@ const sonoffExtend = {
                 levelForCalibration: {name: "levelForCalibration", ID: 0x4006, type: Zcl.DataType.UINT8},
                 programmableStepperSequence: {name: "programmableStepperSequence", ID: 0x0022, type: Zcl.DataType.ARRAY, write: true},
                 detachRelayActionEvent: {name: "detachRelayActionEvent", ID: 0x0028, type: Zcl.DataType.UINT8},
+                pulseFastClickEnableBitmap: {name: "pulseFastClickEnableBitmap", ID: 0x002b, type: Zcl.DataType.BITMAP8, write: true},
             },
             commands: {
                 protocolData: {name: "protocolData", ID: 0x01, parameters: [{name: "data", type: Zcl.BuffaloZclDataType.LIST_UINT8}]},
@@ -2950,10 +3296,12 @@ const sonoffExtend = {
         const exposes = [
             e
                 .enum(activeGroupKey, ea.ALL, Object.keys(sonoffTrvzbtScheduleGroupLookup))
+                .withLabel("Weekly schedule active group")
                 .withCategory("config")
                 .withDescription("The schedule group currently used in Auto mode."),
             e
                 .enum(selectedGroupKey, ea.ALL, Object.keys(sonoffTrvzbtScheduleGroupLookup))
+                .withLabel("Weekly schedule edit group")
                 .withCategory("config")
                 .withDescription("Select the schedule group to view or edit its weekly schedule settings."),
             ...sonoffTrvzbtScheduleDays.map((day) =>
@@ -3007,13 +3355,19 @@ const sonoffExtend = {
             } satisfies Fz.Converter<typeof clusterName, SonoffTrvzbt, ["attributeReport", "readResponse"]>,
             {
                 cluster: clusterName,
-                type: ["raw"],
+                type: ["commandScheduleGroup", "raw"],
                 convert: (model, msg, publish, options, meta) => {
-                    if (!(msg.data instanceof Buffer)) return;
-                    const parsedRawCommand = parseSWVZFRawZclCommand(msg.data);
-                    if (parsedRawCommand?.commandId !== 0x13) return;
+                    let payload: Buffer;
+                    if (msg.data instanceof Buffer) {
+                        const parsedRawCommand = parseSWVZFRawZclCommand(msg.data);
+                        if (parsedRawCommand?.commandId !== 0x13) return;
+                        payload = parsedRawCommand.payload;
+                    } else if ("data" in msg.data) {
+                        payload = Buffer.from(msg.data.data);
+                    } else {
+                        return;
+                    }
 
-                    const payload = parsedRawCommand.payload;
                     logger.info(`TRV-ZBT received scheduleGroup payload=${formatSonoffTrvzbtPayload(payload)}`, NS);
                     if (payload.length < 4 || payload[0] !== 0x01) return;
                     const readOrWrite = payload[1];
@@ -3077,7 +3431,7 @@ const sonoffExtend = {
                     }
                     return result;
                 },
-            } satisfies Fz.Converter<typeof clusterName, SonoffTrvzbt, ["raw"]>,
+            } satisfies Fz.Converter<typeof clusterName, SonoffTrvzbt, ["commandScheduleGroup", "raw"]>,
         ];
 
         const toZigbee: Tz.Converter[] = [
@@ -4086,6 +4440,158 @@ const sonoffExtend = {
 
         return {configure, isModernExtend: true};
     },
+    remoteTemperatureSources: (sourceCount: number): ModernExtend => {
+        const clusterName = "customSonoffTrvzbt";
+        const temperatureScale = 100;
+        const {min: minTemperature, max: maxTemperature, step: temperatureStep} = sonoffTpWgzbaExternalTemperatureInputRange;
+        const sensorStates = {unbound: 0x00, online: 0x01, offline: 0x02, restored: 0x03} as const;
+        const slots: {temperatureKey: string; stateKey: string; sensorId: number}[] = [];
+        for (let sensorId = 1; sensorId <= sourceCount; sensorId++) {
+            const temperatureKey = `external_temperature_input_${sensorId}`;
+            const stateKey = `${temperatureKey}_state`;
+            slots.push({temperatureKey, stateKey, sensorId});
+        }
+        const exposes = slots.flatMap(({temperatureKey, stateKey, sensorId}) => [
+            e
+                .numeric(temperatureKey, ea.ALL)
+                .withLabel(`External temperature input ${sensorId}`)
+                .withDescription(
+                    "The value of an external temperature sensor. Note: synchronisation of this value with the external temperature sensor needs to happen outside of Zigbee2MQTT.",
+                )
+                .withCategory("config")
+                .withUnit("°C")
+                .withValueMin(minTemperature)
+                .withValueMax(maxTemperature)
+                .withValueStep(temperatureStep),
+            e
+                .enum(stateKey, ea.ALL, Object.keys(sensorStates))
+                .withLabel(`External temperature input ${sensorId} state`)
+                .withDescription(
+                    "Select the temperature source state used for control. " +
+                        "unbound: The external sensor is not bound. " +
+                        "online: Uses the external temperature sensor. " +
+                        "offline: The external sensor is offline. " +
+                        "restored: The external sensor has reconnected.",
+                )
+                .withCategory("config"),
+        ]);
+
+        const fromZigbee: Fz.Converter<typeof clusterName, SonoffTrvzbt, ["attributeReport", "readResponse"]>[] = [
+            {
+                cluster: clusterName,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const elements = zclArrayValueToBytes(msg.data.remoteAttributeLinkage);
+                    if (!elements || elements.length < 3 || elements[1] !== 0x01 || elements[2] !== 0x00) {
+                        return;
+                    }
+
+                    const data = Buffer.from(elements);
+                    const updates: Record<string, number | string | null> = {};
+                    let offset = 3;
+                    for (let index = 0; index < data[0]; index++) {
+                        if (offset + 2 > data.length) {
+                            return;
+                        }
+                        const type = data[offset];
+                        const start = offset + 2;
+                        const end = start + data[offset + 1];
+                        if (end > data.length) {
+                            return;
+                        }
+                        offset = end;
+                        if (type !== 0x03) {
+                            continue;
+                        }
+                        if (start === end) {
+                            return;
+                        }
+
+                        let itemOffset = start + 1;
+                        for (let sensorIndex = 0; sensorIndex < data[start]; sensorIndex++) {
+                            const valueOffset = itemOffset + 4;
+                            if (valueOffset > end) {
+                                return;
+                            }
+                            const sensorType = data[itemOffset];
+                            const slot = slots[data[itemOffset + 1] - 1];
+                            const sensorState = data[itemOffset + 2];
+                            const valueLength = data[itemOffset + 3];
+                            itemOffset = valueOffset + valueLength;
+                            if (itemOffset > end) {
+                                return;
+                            }
+                            if (sensorType !== 0x00 || !slot) {
+                                continue;
+                            }
+                            if (sensorState > 0x03 || (valueLength !== 0 && valueLength !== 2)) {
+                                return;
+                            }
+
+                            // A report can update a subset of the slots.
+                            updates[slot.stateKey] = utils.getFromLookupByValue(sensorState, sensorStates);
+                            if (sensorState === sensorStates.unbound || sensorState === sensorStates.offline) {
+                                updates[slot.temperatureKey] = null;
+                            } else if (valueLength === 2) {
+                                updates[slot.temperatureKey] = data.readInt16LE(valueOffset) / temperatureScale;
+                            }
+                        }
+                        if (itemOffset !== end) {
+                            return;
+                        }
+                    }
+                    if (offset === data.length && Object.keys(updates).length > 0) {
+                        return updates;
+                    }
+                },
+            },
+        ];
+
+        const toZigbee: Tz.Converter[] = slots.map(({temperatureKey, stateKey, sensorId}) => ({
+            key: [temperatureKey, stateKey],
+            convertSet: async (entity, key, value, meta) => {
+                // Z2M calls this converter once per slot, using either key from the message.
+                const temperature = (key === temperatureKey ? value : meta?.message?.[temperatureKey]) as number | null | undefined;
+                const requestedState = key === stateKey ? value : meta?.message?.[stateKey];
+                const defaultState = temperature === null ? "unbound" : "online";
+                const state = requestedState === undefined ? defaultState : requestedState;
+                const sensorState = sensorStates[state as keyof typeof sensorStates];
+
+                const clearsTemperature = sensorState === sensorStates.unbound || sensorState === sensorStates.offline;
+                if (!clearsTemperature && temperature === null) {
+                    logger.error(`Invalid ${temperatureKey}: null requires an unbound or offline state`, NS);
+                    return;
+                }
+
+                // One temperature sensor item per write, with its fixed slot ID.
+                const item = [0x00, sensorId, sensorState, 0x00];
+                const updatedState: Record<string, number | string | null> = {[stateKey]: utils.getFromLookupByValue(sensorState, sensorStates)};
+                if (clearsTemperature) {
+                    updatedState[temperatureKey] = null;
+                } else if (temperature !== undefined) {
+                    const encoded = Buffer.alloc(2);
+                    const rawTemperature = Math.round(temperature * temperatureScale);
+                    encoded.writeInt16LE(rawTemperature);
+                    item[3] = encoded.length;
+                    item.push(...encoded);
+                    updatedState[temperatureKey] = rawTemperature / temperatureScale;
+                }
+                const elements = [0x01, 0x01, 0x00, 0x03, 1 + item.length, 0x01, ...item];
+                await entity.write(clusterName, {
+                    [0x601e]: {
+                        type: Zcl.DataType.ARRAY,
+                        value: {elementType: Zcl.DataType.UINT8, elements},
+                    },
+                });
+                return {state: updatedState};
+            },
+            convertGet: async (entity) => {
+                await entity.read<typeof clusterName, SonoffTrvzbt>(clusterName, ["remoteAttributeLinkage"]);
+            },
+        }));
+
+        return {exposes, fromZigbee, toZigbee, isModernExtend: true};
+    },
     remoteTemperatureSource: (clusterName: "customSonoffTpWgzba" | "customSonoffTrvzbt"): ModernExtend => {
         const temperatureSensorSelectKey = "temperature_sensor_select";
         const externalTemperatureInputKey = "external_temperature_input";
@@ -4499,14 +5005,116 @@ const sonoffExtend = {
 
         return {exposes, fromZigbee, toZigbee, isModernExtend: true};
     },
+    tpWgzbaAntiStuck: (): ModernExtend => {
+        const clusterName = "customSonoffTpWgzba";
+        const dayKey = "anti_stuck_day";
+        const timeKey = "anti_stuck_time";
+        const durationKey = "anti_stuck_duration";
+        const scheduleKeys = [dayKey, timeKey, durationKey];
+        const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+        const minDuration = 1;
+        const maxDuration = 30;
+        const antiStuckSwitch = m.binary<typeof clusterName, SonoffTpWgzba>({
+            name: "anti_stuck",
+            label: "Valve anti-sticking",
+            cluster: clusterName,
+            attribute: "antiStuckEnable",
+            entityCategory: "config",
+            description:
+                "Helps prevent the valve from sticking after long periods of inactivity. When enabled, the thermostat turns on its 3 A powered relay output once a week for the set duration. Use this feature only if a thermal actuator is connected to this output.",
+            valueOn: ["ON", 0x01],
+            valueOff: ["OFF", 0x00],
+        });
+        const scheduleExposes = [
+            e
+                .enum(dayKey, ea.ALL, days)
+                .withLabel("Valve anti-sticking day")
+                .withCategory("config")
+                .withDescription("Choose the day of the week for the cycle."),
+            e
+                .text(timeKey, ea.ALL)
+                .withLabel("Valve anti-sticking start time")
+                .withCategory("config")
+                .withDescription("Set the start time in 24-hour format (HH:mm)."),
+            e
+                .numeric(durationKey, ea.ALL)
+                .withLabel("Valve anti-sticking duration")
+                .withCategory("config")
+                .withValueMin(minDuration)
+                .withValueMax(maxDuration)
+                .withValueStep(1)
+                .withUnit("min")
+                .withDescription("Set how long the relay output stays on, in minutes."),
+        ];
+        const scheduleState = (day: string, time: string, duration: number): KeyValueAny => ({
+            [dayKey]: day,
+            [timeKey]: time,
+            [durationKey]: duration,
+        });
+        const fromZigbee: Fz.Converter<typeof clusterName, SonoffTpWgzba, ["attributeReport", "readResponse"]>[] = [
+            {
+                cluster: clusterName,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const schedule = msg.data.antiStuckSchedule;
+                    if (schedule === undefined) {
+                        return;
+                    }
+                    const dayIndex = getSonoffStructNumber(schedule, 0, Zcl.DataType.UINT8);
+                    const startMinutes = getSonoffStructNumber(schedule, 1, Zcl.DataType.UINT16);
+                    const duration = getSonoffStructNumber(schedule, 2, Zcl.DataType.UINT8);
+                    const day = days[dayIndex];
+                    if (day === undefined || startMinutes === undefined || duration === undefined) {
+                        return;
+                    }
+                    return scheduleState(day, formatSonoffTpWgzbaTimeValue(startMinutes), duration);
+                },
+            },
+        ];
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: scheduleKeys,
+                convertSet: async (entity, key, value, meta) => {
+                    const update = {[key]: value};
+                    const settings = {...meta.state, ...update};
+                    const day = settings[dayKey] as string | undefined;
+                    const time = settings[timeKey] as string | undefined;
+                    const duration = settings[durationKey] as number | undefined;
+                    const startMinutes = time === undefined ? undefined : parseSonoffTpWgzbaTimeValue(time, timeKey);
+
+                    // The device accepts a complete schedule. Cache individual edits until all fields are set.
+                    const scheduleIsIncomplete = day === undefined || startMinutes === undefined || duration === undefined;
+                    if (scheduleIsIncomplete) {
+                        return {state: update};
+                    }
+                    const dayIndex = days.indexOf(day);
+                    const antiStuckSchedule: SonoffStructValue = [
+                        {elmType: Zcl.DataType.UINT8, elmVal: dayIndex},
+                        {elmType: Zcl.DataType.UINT16, elmVal: startMinutes},
+                        {elmType: Zcl.DataType.UINT8, elmVal: duration},
+                    ];
+                    await entity.write<typeof clusterName, SonoffTpWgzba>(clusterName, {antiStuckSchedule});
+                    return {state: scheduleState(day, time, duration)};
+                },
+                convertGet: async (entity) => {
+                    await entity.read<typeof clusterName, SonoffTpWgzba>(clusterName, ["antiStuckSchedule"]);
+                },
+            },
+        ];
+        return {
+            exposes: [...antiStuckSwitch.exposes, ...scheduleExposes],
+            fromZigbee: [...antiStuckSwitch.fromZigbee, ...fromZigbee],
+            toZigbee: [...antiStuckSwitch.toZigbee, ...toZigbee],
+            isModernExtend: true,
+        };
+    },
     tpWgzbaTimePeriod: (
+        clusterName: "customSonoffTpWgzba" | "customSonoffTrvzbt",
         key: "radar_do_not_disturb_period" | "night_mode_period",
         attribute: "radarDoNotDisturbPeriod" | "screenNightModePeriod",
         description: string,
     ): ModernExtend => {
-        const clusterName = "customSonoffTpWgzba";
         const exposes = [e.text(key, ea.ALL).withCategory("config").withDescription(`${description} Format: HH:mm-HH:mm, e.g. 00:00-06:00.`)];
-
         const fromZigbee: Fz.Converter<typeof clusterName, SonoffTpWgzba, ["attributeReport", "readResponse"]>[] = [
             {
                 cluster: clusterName,
@@ -4756,24 +5364,33 @@ const sonoffExtend = {
     },
     tpWgzbaNtcTemperature: (): ModernExtend => {
         const clusterName = "customSonoffTpWgzba";
-        const key = "ntc_temperature";
-        const exposes = e
-            .text(key, ea.STATE)
-            .withLabel("NTC temperature")
-            .withCategory("diagnostic")
-            .withDescription("Current external NTC temperature or sensor status.");
+        const exposes = [
+            e
+                .numeric("ntc_temperature", ea.STATE)
+                .withLabel("NTC temperature")
+                .withUnit("°C")
+                .withDescription("Current external NTC temperature, null when the sensor reports a fault (see ntc_sensor_status).")
+                // The device reports this every few seconds and the probe signal is noisy, so keep it out of the HA database unless enabled
+                .withHomeAssistant({enabledByDefault: false}),
+            e
+                .enum("ntc_sensor_status", ea.STATE, sonoffTpWgzbaNtcSensorStatusValues)
+                .withLabel("NTC sensor status")
+                .withCategory("diagnostic")
+                .withDescription("Status of the external NTC sensor."),
+        ];
         const fromZigbee: Fz.Converter<typeof clusterName, SonoffTpWgzba, ["attributeReport", "readResponse"]>[] = [
             {
                 cluster: clusterName,
                 type: ["attributeReport", "readResponse"],
                 convert: (model, msg) => {
                     if (msg.data.currentNtcTemperature === undefined) return;
-                    return {[key]: formatSonoffTpWgzbaNtcTemperature(msg.data.currentNtcTemperature)};
+                    const {temperature, status} = parseSonoffTpWgzbaNtcTemperature(msg.data.currentNtcTemperature);
+                    return {ntc_temperature: temperature, ntc_sensor_status: status};
                 },
             },
         ];
 
-        return {exposes: [exposes], fromZigbee, isModernExtend: true};
+        return {exposes, fromZigbee, isModernExtend: true};
     },
     cyclicTimedIrrigation: (): ModernExtend => {
         const exposes = e
@@ -5044,7 +5661,10 @@ const sonoffExtend = {
                             }
                         }
                         // logger.debug(`form zigbee switchType ${switchType}`, NS);
-                        return {external_trigger_mode: switchType};
+                        const property = endpointNames
+                            ? utils.postfixWithEndpointName("external_trigger_mode", msg, model, meta)
+                            : "external_trigger_mode";
+                        return {[property]: switchType};
                     }
                 },
             } satisfies Fz.Converter<typeof clusterName, SonoffEwelink, ["attributeReport", "readResponse"]>,
@@ -5071,6 +5691,51 @@ const sonoffExtend = {
             toZigbee,
             isModernExtend: true,
         };
+    },
+    // Bitmap on endpoint 1 with one bit per channel; when set, the channel only reports single presses.
+    singlePressOnly: (args: {endpointNames?: string[]; gate: FirmwareFeatureGate}): ModernExtend => {
+        const clusterName = "customClusterEwelink";
+        const {endpointNames, gate} = args;
+        const keys = endpointNames ? endpointNames.map((name) => `single_press_only_${name}`) : ["single_press_only"];
+        const exposes = keys.map((key) =>
+            e
+                .binary(key, ea.ALL, "ON", "OFF")
+                .withCategory("config")
+                .withDescription("Respond faster to a single press, double and long press actions are disabled"),
+        );
+        const fromZigbee = [
+            {
+                cluster: clusterName,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const value = msg.data.pulseFastClickEnableBitmap;
+                    if (value === undefined) return;
+                    return Object.fromEntries(keys.map((key, i) => [key, value & (1 << i) ? "ON" : "OFF"]));
+                },
+            } satisfies Fz.Converter<typeof clusterName, SonoffEwelink, ["attributeReport", "readResponse"]>,
+        ];
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: ["single_press_only"],
+                convertSet: async (entity, key, value, meta) => {
+                    const fullKey = endpointNames ? `${key}_${meta.endpoint_name}` : key;
+                    const bitmap = keys.reduce((acc, k, i) => ((k === fullKey ? value : meta.state[k]) === "ON" ? acc | (1 << i) : acc), 0);
+                    await meta.device
+                        .getEndpoint(1)
+                        .write<typeof clusterName, SonoffEwelink>(clusterName, {pulseFastClickEnableBitmap: bitmap}, defaultResponseOptions);
+                    return {state: {[key]: value}};
+                },
+                convertGet: async (entity, key, meta) => {
+                    await meta.device.getEndpoint(1).read<typeof clusterName, SonoffEwelink>(clusterName, ["pulseFastClickEnableBitmap"]);
+                },
+            },
+        ];
+        const configure: Configure[] = [
+            async (device) => {
+                if (gate(device)) await device.getEndpoint(1).read<typeof clusterName, SonoffEwelink>(clusterName, ["pulseFastClickEnableBitmap"]);
+            },
+        ];
+        return withConditionalExpose({exposes, fromZigbee, toZigbee, configure, isModernExtend: true}, gate);
     },
     detachRelayModeControl: (relayCount: number): ModernExtend => {
         const clusterName = "customClusterEwelink";
@@ -5441,12 +6106,12 @@ const sonoffExtend = {
                                 enable_min_current: enableMinCurrentBuffer,
                                 enable_min_power: enableMinPowerBuffer,
                                 enable_min_voltage: enableMinVoltageBuffer,
-                                max_current: maxCurrent,
-                                max_power: maxActPower,
-                                max_voltage: maxVoltage,
-                                min_current: minCurrent,
-                                min_power: minActPower,
-                                min_voltage: minVoltage,
+                                ...(enableMaxCurrentBuffer === "ENABLE" ? {max_current: maxCurrent} : {}),
+                                ...(enableMaxPowerBuffer === "ENABLE" ? {max_power: maxActPower} : {}),
+                                ...(enableMaxVoltageBuffer === "ENABLE" ? {max_voltage: maxVoltage} : {}),
+                                ...(enableMinCurrentBuffer === "ENABLE" ? {min_current: minCurrent} : {}),
+                                ...(enableMinPowerBuffer === "ENABLE" ? {min_power: minActPower} : {}),
+                                ...(enableMinVoltageBuffer === "ENABLE" ? {min_voltage: minVoltage} : {}),
                             },
                         };
                     }
@@ -5480,13 +6145,13 @@ const sonoffExtend = {
     swvznGenTimeCompatResponse: (): ModernExtend => {
         const onEvent: OnEvent.Handler[] = [
             (event) => {
-                if (event.type === "start" && !event.data.device.customReadResponse) {
+                if ((event.type === "start" || event.type === "deviceJoined") && !event.data.device.customReadResponse) {
                     event.data.device.customReadResponse = (frame, endpoint) => {
                         if (!frame.isCluster("genTime")) {
                             return false;
                         }
 
-                        const {time, timeZone, localTime, dstShift} = getTimeClusterAttributes();
+                        const {time, timeZone, localTime, dstStart, dstEnd, dstShift} = getTimeClusterAttributes();
 
                         // XXX: we're replying to specific attributes, which could be incorrect (not based on the request attrIds)
                         endpoint
@@ -5494,8 +6159,8 @@ const sonoffExtend = {
                                 time,
                                 timeZone,
                                 localTime,
-                                dstStart: 0, // The device's Zigbee behavior is a bit non-standard.
-                                dstEnd: 0,
+                                dstStart,
+                                dstEnd,
                                 dstShift,
                             })
                             .catch((e) => {
@@ -8186,7 +8851,11 @@ const sonoffExtend = {
             return {dew_point: dewPoint, vpd};
         };
         const exposes: Expose[] = [
-            e.numeric("dew_point", ea.STATE).withUnit("°C").withDescription("Calculated dew point temperature"),
+            e
+                .numeric("dew_point", ea.STATE)
+                .withUnit("°C")
+                .withDescription("Calculated dew point temperature")
+                .withHomeAssistant({name: "Dew point"}),
             e.numeric("vpd", ea.STATE).withUnit("kPa").withDescription("Calculated vapor pressure deficit"),
         ];
         const fromZigbee: Fz.Converter<"msTemperatureMeasurement" | "msRelativeHumidity", undefined, ["attributeReport", "readResponse"]>[] = [
@@ -8930,6 +9599,31 @@ const sonoffExtend = {
             isModernExtend: true,
         };
     },
+    /** SS-Z2N: manual measurement refresh command. */
+    ssZ2nRefreshMeasurements: (): ModernExtend => ({
+        exposes: [
+            e
+                .enum("refresh_measurements", ea.SET, ["refresh"])
+                .withDescription(
+                    "Click Refresh to take new soil temperature and moisture measurements. The device will report the latest readings once the measurements are complete.",
+                ),
+        ],
+        toZigbee: [
+            {
+                key: ["refresh_measurements"],
+                convertSet: async (entity, key, value, meta) => {
+                    await entity.command<"customClusterEwelink", "refreshMeasurements", SonoffSsZ2n>(
+                        "customClusterEwelink",
+                        "refreshMeasurements",
+                        {},
+                        utils.getOptions(meta.mapped, entity),
+                    );
+                    return {state: {refresh_measurements: value}};
+                },
+            },
+        ],
+        isModernExtend: true,
+    }),
 };
 
 // Filter out 0 value for timer_mode_target_temp, as 0 indicates "no timer target temperature set"
@@ -8947,6 +9641,88 @@ const trvzbTimerModeTempFzConvert: Fz.Converter<"customSonoffTrvzb", SonoffTrvzb
         return {timer_mode_target_temp: value / 100};
     }
     return undefined;
+};
+
+/**
+ * SS-Z2N: classify a measurement against the configured comfort thresholds.
+ * Values equal to the minimum or the maximum are classified as `Normal`.
+ */
+const ssZ2nClassifyStatus = (value: unknown, min: unknown, max: unknown): "Low" | "Normal" | "High" | undefined => {
+    if (typeof value !== "number" || typeof min !== "number" || typeof max !== "number") {
+        return undefined;
+    }
+
+    return value < min ? "Low" : value > max ? "High" : "Normal";
+};
+
+/**
+ * SS-Z2N: comfort threshold convertSet that validates min/max ordering and keeps the derived status in sync.
+ * Designed for use with `m.numeric({ tzConvertSet: ... })`.
+ */
+const ssZ2nThresholdConvertSet = (args: {
+    attribute: keyof SonoffSsZ2n["attributes"];
+    statusKey: string;
+    pairKey: string;
+    measureKey: string;
+    isMin: boolean;
+}): Tz.Converter["convertSet"] => {
+    const {attribute, statusKey, pairKey, measureKey, isMin} = args;
+
+    return async (entity, key, value, meta) => {
+        utils.assertNumber(value, key);
+
+        const cachedPair = meta.state?.[pairKey];
+        if (typeof cachedPair === "number") {
+            const inverted = isMin ? value >= cachedPair : value <= cachedPair;
+            if (inverted) {
+                const current = meta.state?.[key];
+                if (typeof current === "number") {
+                    // z2m only logs converter errors, so the control would keep the rejected value.
+                    // The frontend merges device state with a 250 ms debounce, so the publishes have to be
+                    // spaced out, otherwise they collapse into one update equal to the current value.
+                    await meta.publish({[key]: value});
+                    await new Promise((resolve) => setTimeout(resolve, 400));
+                    await meta.publish({[key]: current});
+                }
+                // The frontend shows the content of the last parenthesis of this message as a toast, so the
+                // sentence sits inside it. Keep it free of nested parentheses.
+                throw new Error(
+                    isMin ? `invalid threshold (${key} must be lower than ${pairKey})` : `invalid threshold (${key} must be higher than ${pairKey})`,
+                );
+            }
+        }
+
+        await entity.write<"customClusterEwelink", SonoffSsZ2n>("customClusterEwelink", {[attribute]: Math.round(value * 100)} as Partial<
+            SonoffSsZ2n["attributes"]
+        >);
+
+        const status = ssZ2nClassifyStatus(meta.state?.[measureKey], isMin ? value : cachedPair, isMin ? cachedPair : value);
+
+        return {state: status === undefined ? {[key]: value} : {[key]: value, [statusKey]: status}};
+    };
+};
+
+/**
+ * SS-Z2N: frost risk classification, `Risk` below the configured frost protection threshold.
+ */
+const ssZ2nClassifyFrostRisk = (value: unknown, threshold: unknown): "Risk" | "Normal" | undefined => {
+    if (typeof value !== "number" || typeof threshold !== "number") {
+        return undefined;
+    }
+
+    return value < threshold ? "Risk" : "Normal";
+};
+
+/**
+ * SS-Z2N: frost protection threshold convertSet that keeps the derived frost risk status in sync.
+ */
+const ssZ2nFrostThresholdConvertSet: Tz.Converter["convertSet"] = async (entity, key, value, meta) => {
+    utils.assertNumber(value, key);
+    await entity.write<"customClusterEwelink", SonoffSsZ2n>("customClusterEwelink", {frostProtectionTemperature: Math.round(value * 100)});
+
+    const status = ssZ2nClassifyFrostRisk(meta.state?.temperature, value);
+
+    return {state: status === undefined ? {[key]: value} : {[key]: value, frost_risk_status: status}};
 };
 
 export const definitions: DefinitionWithExtend[] = [
@@ -9222,6 +9998,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.bindCluster({cluster: "genPollCtrl", clusterType: "input"}),
             m.numeric<"customSonoffSnzb02d", SonoffSnzb02d>({
                 name: "comfort_temperature_min",
+                homeassistant: {name: "Comfort temperature min"},
                 cluster: "customSonoffSnzb02d",
                 attribute: "comfortTemperatureMin",
                 entityCategory: "config",
@@ -9235,6 +10012,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.numeric<"customSonoffSnzb02d", SonoffSnzb02d>({
                 name: "comfort_temperature_max",
+                homeassistant: {name: "Comfort temperature max"},
                 cluster: "customSonoffSnzb02d",
                 attribute: "comfortTemperatureMax",
                 entityCategory: "config",
@@ -9490,6 +10268,7 @@ export const definitions: DefinitionWithExtend[] = [
             withConditionalExpose(sonoffExtend.snzb02dr2RemoteSource(), featureGates.snzb02dr2_support_remote_source),
             m.numeric<"customSonoffSnzb02dr2", SonoffSnzb02dr2>({
                 name: "comfort_temperature_min",
+                homeassistant: {name: "Comfort temperature min"},
                 cluster: "customSonoffSnzb02dr2",
                 attribute: "comfortTemperatureMin",
                 entityCategory: "config",
@@ -9503,6 +10282,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.numeric<"customSonoffSnzb02dr2", SonoffSnzb02dr2>({
                 name: "comfort_temperature_max",
+                homeassistant: {name: "Comfort temperature max"},
                 cluster: "customSonoffSnzb02dr2",
                 attribute: "comfortTemperatureMax",
                 entityCategory: "config",
@@ -9636,7 +10416,25 @@ export const definitions: DefinitionWithExtend[] = [
             },
         ],
         description: "Motion sensor",
-        extend: [ewelinkBattery(), m.iasZoneAlarm({zoneType: "occupancy", zoneAttributes: ["alarm_1", "battery_low"]})],
+        extend: [
+            ewelinkBattery(),
+            m.iasZoneAlarm({zoneType: "occupancy", zoneAttributes: ["alarm_1", "battery_low"]}),
+            {
+                configure: [
+                    async (device) => {
+                        // Some eWeLink SNZB-05 (water leak sensors) report modelID SNZB-03,
+                        // they can only be told apart by their IAS zoneType.
+                        const {zoneType} = await device.getEndpoint(1).read("ssIasZone", ["zoneType"]);
+
+                        if (zoneType === 0x002a) {
+                            device.modelID = "SNZB-05";
+                            device.save();
+                        }
+                    },
+                ],
+                isModernExtend: true,
+            },
+        ],
     },
     {
         zigbeeModel: ["S26R2ZB"],
@@ -9704,9 +10502,11 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZBCurtain",
         vendor: "SONOFF",
         description: "Zigbee smart curtain motor",
+        version: "0.0.1",
         fromZigbee: [fz.cover_position_tilt, fz.battery],
         toZigbee: [tz.cover_state, tz.cover_position_tilt],
         exposes: [e.cover_position(), e.battery()],
+        extend: [m.forcePowerSource({powerSource: "Battery"})],
     },
     {
         zigbeeModel: ["SA-029-1", "SA-028-1"],
@@ -10045,6 +10845,7 @@ export const definitions: DefinitionWithExtend[] = [
                         max: 0xff,
                     },
                     smartTempControl: {name: "smartTempControl", ID: 0x6017, type: Zcl.DataType.BITMAP8, write: true},
+                    screenDirection: {name: "screenDirection", ID: 0x0021, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
@@ -10256,6 +11057,18 @@ export const definitions: DefinitionWithExtend[] = [
                 valueOn: [true, 0x02],
                 valueOff: [false, 0x00],
             }),
+            withConditionalExpose(
+                m.enumLookup<"customSonoffTrvzb", SonoffTrvzb>({
+                    name: "screen_orientation",
+                    label: "Screen orientation",
+                    lookup: {standard: 2, flipped: 0},
+                    cluster: "customSonoffTrvzb",
+                    attribute: "screenDirection",
+                    entityCategory: "config",
+                    description: "Select the display orientation.",
+                }),
+                featureGates.trvzb_support_screen_orientation,
+            ),
         ],
         ota: true,
         configure: async (device, coordinatorEndpoint) => {
@@ -10623,6 +11436,7 @@ export const definitions: DefinitionWithExtend[] = [
                 attributes: {
                     childLock: {name: "childLock", ID: 0x0000, type: Zcl.DataType.BOOLEAN, write: true},
                     btPairingBroadcastReq: {name: "btPairingBroadcastReq", ID: 0x0029, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                    defaultDisplayPage: {name: "defaultDisplayPage", ID: 0x002a, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                     openWindow: {name: "openWindow", ID: 0x6000, type: Zcl.DataType.BOOLEAN, write: true},
                     frostProtectionTemperature: {name: "frostProtectionTemperature", ID: 0x6002, type: Zcl.DataType.INT16, write: true, min: -32768},
                     temporaryMode: {name: "temporaryMode", ID: 0x6014, type: Zcl.DataType.UINT8, write: true, max: 0xff},
@@ -10646,6 +11460,10 @@ export const definitions: DefinitionWithExtend[] = [
                     screenNightModeEnable: {name: "screenNightModeEnable", ID: 0x6026, type: Zcl.DataType.BOOLEAN, write: true},
                     screenNightModePeriod: {name: "screenNightModePeriod", ID: 0x6027, type: Zcl.DataType.STRUCT, write: true},
                     relayOutputType: {name: "relayOutputType", ID: 0x6028, type: Zcl.DataType.BITMAP8, write: true, max: 0xff},
+                    holidayEnable: {name: "holidayEnable", ID: 0x602b, type: Zcl.DataType.BOOLEAN, write: true},
+                    holidaySchedule: {name: "holidaySchedule", ID: 0x602c, type: Zcl.DataType.STRUCT, write: true},
+                    antiStuckEnable: {name: "antiStuckEnable", ID: 0x602d, type: Zcl.DataType.BOOLEAN, write: true},
+                    antiStuckSchedule: {name: "antiStuckSchedule", ID: 0x602e, type: Zcl.DataType.STRUCT, write: true},
                     remoteAttributeLinkage: {name: "remoteAttributeLinkage", ID: 0x601e, type: Zcl.DataType.ARRAY, write: true},
                     currentNtcTemperature: {name: "currentNtcTemperature", ID: 0x6031, type: Zcl.DataType.INT16, min: -32768},
                     overheatProtectionTemperature: {
@@ -10705,6 +11523,28 @@ export const definitions: DefinitionWithExtend[] = [
             sonoffExtend.tpWgzbaTemporaryMode(),
             sonoffExtend.remoteTemperatureSource("customSonoffTpWgzba"),
             sonoffExtend.tpWgzbaTemperatureHysteresis(),
+            withConditionalExpose(sonoffExtend.tpWgzbaAntiStuck(), featureGates.tpwgzba_support_iteration),
+            withConditionalExpose(
+                {
+                    ...m.binary<"customSonoffTpWgzba", SonoffTpWgzba>({
+                        name: "holiday_enabled",
+                        label: "Holiday mode",
+                        cluster: "customSonoffTpWgzba",
+                        attribute: "holidayEnable",
+                        entityCategory: "config",
+                        description:
+                            "When enabled, the thermostat applies your holiday heating settings at the scheduled start time and resumes normal heating control at the scheduled end time. The thermostat screen displays HO while holiday mode is active.",
+                        valueOn: [true, 0x01],
+                        valueOff: [false, 0x00],
+                    }),
+                    configure: [],
+                },
+                featureGates.tpwgzba_support_iteration,
+            ),
+            withConditionalExpose(
+                sonoffExtend.holidaySchedule({clusterName: "customSonoffTpWgzba", canSelectHeatingBehavior: false}),
+                featureGates.tpwgzba_support_iteration,
+            ),
             sonoffExtend.tpWgzbaRelayOutput(),
             sonoffExtend.tpWgzbaNtcTemperature(),
             m.binary<"customSonoffTpWgzba", SonoffTpWgzba>({
@@ -10732,6 +11572,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.binary<"customSonoffTpWgzba", SonoffTpWgzba>({
                 name: "radar_detection",
+                label: "Radar detection switch",
                 cluster: "customSonoffTpWgzba",
                 attribute: "radarEnable",
                 entityCategory: "config",
@@ -10739,6 +11580,24 @@ export const definitions: DefinitionWithExtend[] = [
                 valueOn: ["enable", 0x01],
                 valueOff: ["disable", 0x00],
             }),
+            withConditionalExpose(
+                {
+                    ...m.numeric({
+                        name: "occupancy_timeout",
+                        label: "Occupancy hold time",
+                        cluster: "msOccupancySensing",
+                        attribute: "ultrasonicOToUDelay",
+                        entityCategory: "config",
+                        description:
+                            "Set how many seconds the status stays Occupied after the radar stops detecting anyone. If you turn off radar detection while the status is Occupied, it changes to Clear once the hold time expires.",
+                        valueMin: 10,
+                        valueMax: 3600,
+                        unit: "s",
+                    }),
+                    configure: [],
+                },
+                featureGates.tpwgzba_support_iteration,
+            ),
             m.enumLookup<"customSonoffTpWgzba", SonoffTpWgzba>({
                 name: "radar_sensitivity",
                 lookup: {low: 0, medium: 1, high: 2},
@@ -10752,14 +11611,38 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "customSonoffTpWgzba",
                 attribute: "radarDoNotDisturbEnable",
                 entityCategory: "config",
-                description: "Do not wake the screen automatically when presence is detected during the configured period.",
+                description: "Prevent radar detection from waking the screen automatically during the do-not-disturb period.",
                 valueOn: ["enable", 0x01],
                 valueOff: ["disable", 0x00],
             }),
             sonoffExtend.tpWgzbaTimePeriod(
+                "customSonoffTpWgzba",
                 "radar_do_not_disturb_period",
                 "radarDoNotDisturbPeriod",
-                "During the scheduled period, presence detection will not wake the screen automatically.",
+                "Period when radar detection does not wake the screen automatically.",
+            ),
+            withConditionalExpose(
+                m.occupancy({
+                    reporting: false,
+                    description:
+                        "Shows Occupied when the thermostat’s radar detects someone within range. Presence detection is paused when radar detection is disabled or Radar Do Not Disturb is active.",
+                }),
+                featureGates.tpwgzba_support_iteration,
+            ),
+            withConditionalExpose(
+                {
+                    ...m.enumLookup<"customSonoffTpWgzba", SonoffTpWgzba>({
+                        name: "screen_temperature_display",
+                        lookup: {ambient_temperature: 0x00, target_temperature: 0x01},
+                        cluster: "customSonoffTpWgzba",
+                        attribute: "defaultDisplayPage",
+                        entityCategory: "config",
+                        description:
+                            "Choose whether the screen shows the room temperature or the set temperature. The screen shows the room temperature by default. Press the thermostat button twice to switch between the two.",
+                    }),
+                    configure: [],
+                },
+                featureGates.tpwgzba_support_iteration,
             ),
             m.numeric<"customSonoffTpWgzba", SonoffTpWgzba>({
                 name: "standby_brightness",
@@ -10790,7 +11673,12 @@ export const definitions: DefinitionWithExtend[] = [
                 valueOn: ["enable", 0x01],
                 valueOff: ["disable", 0x00],
             }),
-            sonoffExtend.tpWgzbaTimePeriod("night_mode_period", "screenNightModePeriod", "Period during which night mode brightness is used."),
+            sonoffExtend.tpWgzbaTimePeriod(
+                "customSonoffTpWgzba",
+                "night_mode_period",
+                "screenNightModePeriod",
+                "Period during which night mode brightness is used.",
+            ),
             m.numeric<"customSonoffTpWgzba", SonoffTpWgzba>({
                 name: "night_brightness",
                 cluster: "customSonoffTpWgzba",
@@ -10819,11 +11707,36 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.bind(endpoint, coordinatorEndpoint, ["hvacThermostat"]);
             // await reporting.thermostatTemperature(endpoint);
             await endpoint.read("hvacThermostat", ["localTemperatureCalibration"]);
-            const customAttributes = [
-                0x0000, 0x0029, 0x6000, 0x6002, 0x6014, 0x6015, 0x6016, 0x601d, 0x601f, 0x6020, 0x6021, 0x6022, 0x6023, 0x6024, 0x6025, 0x6026,
-                0x6027, 0x6028, 0x601e, 0x6031, 0x6032, 0x6034, 0x6035,
+            const customAttributes: (keyof SonoffTpWgzba["attributes"])[] = [
+                "childLock",
+                "btPairingBroadcastReq",
+                "openWindow",
+                "frostProtectionTemperature",
+                "temporaryMode",
+                "temporaryModeTime",
+                "temporaryModeTemp",
+                "weeklyScheduleActiveNum",
+                "temperatureControlThreshold",
+                "radarSensitivityLevel",
+                "radarDoNotDisturbEnable",
+                "radarDoNotDisturbPeriod",
+                "screenWorkingBrightness",
+                "screenStandbyBrightness",
+                "screenNightStandbyBrightness",
+                "screenNightModeEnable",
+                "screenNightModePeriod",
+                "relayOutputType",
+                "remoteAttributeLinkage",
+                "currentNtcTemperature",
+                "overheatProtectionTemperature",
+                "overheatProtectionEnable",
+                "radarEnable",
             ];
-            await readAttributesInBatches(0xfc11, customAttributes, endpoint);
+            if (featureGates.tpwgzba_support_iteration(device)) {
+                customAttributes.push("antiStuckEnable", "antiStuckSchedule", "holidayEnable", "holidaySchedule", "defaultDisplayPage");
+                await readAttributesInBatches("msOccupancySensing", ["ultrasonicOToUDelay"], endpoint);
+            }
+            await readAttributesInBatches<"customSonoffTpWgzba", SonoffTpWgzba>("customSonoffTpWgzba", customAttributes, endpoint);
         },
     },
     {
@@ -10887,11 +11800,20 @@ export const definitions: DefinitionWithExtend[] = [
                     heatPercentageHour: {name: "heatPercentageHour", ID: 0x6033, type: Zcl.DataType.UINT8, max: 0xff},
                     motorTravelCalibration: {name: "motorTravelCalibration", ID: 0x6036, type: Zcl.DataType.BOOLEAN, write: true},
                     motorTravelCalibrationStatus: {name: "motorTravelCalibrationStatus", ID: 0x6037, type: Zcl.DataType.UINT8, max: 0xff},
+                    screenNightModeEnable: {name: "screenNightModeEnable", ID: 0x6026, type: Zcl.DataType.BOOLEAN, write: true},
+                    screenNightModePeriod: {name: "screenNightModePeriod", ID: 0x6027, type: Zcl.DataType.STRUCT, write: true},
+                    holidayEnable: {name: "holidayEnable", ID: 0x602b, type: Zcl.DataType.BOOLEAN, write: true},
+                    holidaySchedule: {name: "holidaySchedule", ID: 0x602c, type: Zcl.DataType.STRUCT, write: true},
+                    valveOpeningRatio: {name: "valveOpeningRatio", ID: 0x6040, type: Zcl.DataType.UINT8},
+                    valveDirectControl: {name: "valveDirectControl", ID: 0x6041, type: Zcl.DataType.ARRAY, write: true},
+                    deviceWorkMode: {name: "deviceWorkMode", ID: 0x0018, type: Zcl.DataType.UINT8},
                 },
                 commands: {
                     scheduleGroup: {name: "scheduleGroup", ID: 0x13, parameters: [{name: "data", type: Zcl.BuffaloZclDataType.LIST_UINT8}]},
                 },
-                commandsResponse: {},
+                commandsResponse: {
+                    scheduleGroup: {name: "scheduleGroup", ID: 0x13, parameters: [{name: "data", type: Zcl.BuffaloZclDataType.BUFFER}]},
+                },
             }),
             sonoffExtend.trvzbtFaultCode(),
             m.enumLookup<"customSonoffTrvzbt", SonoffTrvzbt>({
@@ -10933,7 +11855,24 @@ export const definitions: DefinitionWithExtend[] = [
                 unit: "°C",
                 scale: 100,
             }),
-            sonoffExtend.remoteTemperatureSource("customSonoffTrvzbt"),
+            withConditionalExpose(sonoffExtend.remoteTemperatureSource("customSonoffTrvzbt"), featureGates.trvzbl_support_single_temperature),
+            withConditionalExpose(sonoffExtend.remoteTemperatureSources(5), featureGates.trvzbl_support_iteration),
+            m.enumLookup<"customSonoffTrvzbt", SonoffTrvzbt>({
+                name: "device_work_mode",
+                lookup: {
+                    frost_protection: 0x02,
+                    manual: 0x03,
+                    schedule: 0x04,
+                    temporary_manual: 0x05,
+                    holiday: 0x06,
+                    direct_control: 0x07,
+                },
+                cluster: "customSonoffTrvzbt",
+                attribute: "deviceWorkMode",
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
+                description: "Operating mode reported by the device.",
+            }),
             m.numeric<"customSonoffTrvzbt", SonoffTrvzbt>({
                 name: "idle_steps",
                 cluster: "customSonoffTrvzbt",
@@ -11058,19 +11997,109 @@ export const definitions: DefinitionWithExtend[] = [
                 lookup: {calibrate: 0x01},
                 cluster: "customSonoffTrvzbt",
                 attribute: "motorTravelCalibration",
+                access: "SET",
                 entityCategory: "config",
                 description: "Calibrates the valve travel range to ensure accurate opening and closing control.",
             }),
+            m.numeric<"customSonoffTrvzbt", SonoffTrvzbt>({
+                name: "valve_opening",
+                cluster: "customSonoffTrvzbt",
+                attribute: "valveOpeningRatio",
+                entityCategory: "diagnostic",
+                description: "Current valve opening percentage.",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                access: "STATE_GET",
+                fzConvert: (model, msg) => {
+                    const opening = msg.data.valveOpeningRatio;
+                    // Herdsman decodes the reserved UINT8 value 0xff as NaN.
+                    if (typeof opening !== "number" || Number.isNaN(opening) || opening < 0 || opening > 100) {
+                        return;
+                    }
+
+                    return {valve_opening: opening};
+                },
+            }),
+            // The device configure function reads these switches only on supported firmware.
+            withConditionalExpose(
+                {
+                    ...m.binary<"customSonoffTrvzbt", SonoffTrvzbt>({
+                        name: "night_mode",
+                        cluster: "customSonoffTrvzbt",
+                        attribute: "screenNightModeEnable",
+                        entityCategory: "config",
+                        description: "Reduce screen brightness during the scheduled period.",
+                        valueOn: ["enable", 0x01],
+                        valueOff: ["disable", 0x00],
+                    }),
+                    configure: [],
+                },
+                featureGates.trvzbl_support_iteration,
+            ),
+            withConditionalExpose(
+                sonoffExtend.tpWgzbaTimePeriod(
+                    "customSonoffTrvzbt",
+                    "night_mode_period",
+                    "screenNightModePeriod",
+                    "Period during which night mode brightness is used.",
+                ),
+                featureGates.trvzbl_support_iteration,
+            ),
+            withConditionalExpose(
+                {
+                    ...m.binary<"customSonoffTrvzbt", SonoffTrvzbt>({
+                        name: "holiday_enabled",
+                        label: "Holiday mode",
+                        cluster: "customSonoffTrvzbt",
+                        attribute: "holidayEnable",
+                        entityCategory: "config",
+                        description:
+                            "When enabled, the thermostat applies your holiday heating settings at the scheduled start time and resumes normal heating control at the scheduled end time. The thermostat screen displays HO while holiday mode is active.",
+                        valueOn: [true, 0x01],
+                        valueOff: [false, 0x00],
+                    }),
+                    configure: [],
+                },
+                featureGates.trvzbl_support_iteration,
+            ),
+            withConditionalExpose(
+                sonoffExtend.holidaySchedule({clusterName: "customSonoffTrvzbt", canSelectHeatingBehavior: true}),
+                featureGates.trvzbl_support_iteration,
+            ),
+            withConditionalExpose(sonoffExtend.valveControl(), featureGates.trvzbl_support_iteration),
             sonoffExtend.motorTravelCalibrationStatus(),
         ],
         ota: true,
         configure: async (device) => {
             const endpoint = device.getEndpoint(1);
-            const customAttributes = [
-                0x0000, 0x0010, 0x0021, 0x6000, 0x6002, 0x6003, 0x6004, 0x6005, 0x6006, 0x6007, 0x600b, 0x600c, 0x6011, 0x6013, 0x6014, 0x6016,
-                0x601c, 0x601d, 0x601e, 0x6033, 0x6037,
+            const customAttributes: (keyof SonoffTrvzbt["attributes"])[] = [
+                "childLock",
+                "faultCode",
+                "screenDirection",
+                "openWindow",
+                "frostProtectionTemperature",
+                "idleSteps",
+                "closingSteps",
+                "valveOpeningLimitVoltage",
+                "valveClosingLimitVoltage",
+                "valveMotorRunningVoltage",
+                "valveOpeningDegree",
+                "valveClosingDegree",
+                "temperatureTriggerOfValveOpening",
+                "temperatureControlMode",
+                "temporaryMode",
+                "temporaryModeTemp",
+                "lowBatteryValveState",
+                "weeklyScheduleActiveNum",
+                "remoteAttributeLinkage",
+                "heatPercentageHour",
+                "motorTravelCalibrationStatus",
             ];
-            await readAttributesInBatches(0xfc11, customAttributes, endpoint);
+            if (featureGates.trvzbl_support_iteration(device)) {
+                customAttributes.push("screenNightModePeriod", "holidayEnable", "holidaySchedule", "valveDirectControl", "screenNightModeEnable");
+            }
+            await readAttributesInBatches<"customSonoffTrvzbt", SonoffTrvzbt>("customSonoffTrvzbt", customAttributes, endpoint);
         },
     },
     {
@@ -11144,6 +12173,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_yesterday",
                 label: "Energy yesterday",
+                homeassistant: {name: "Energy yesterday"},
                 cluster: "customClusterEwelink",
                 attribute: "energyYesterday",
                 description: "Electricity consumption for the yesterday",
@@ -11154,6 +12184,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_today",
                 label: "Energy today",
+                homeassistant: {name: "Energy today"},
                 cluster: "customClusterEwelink",
                 attribute: "energyToday",
                 description: "Electricity consumption for the day",
@@ -11164,6 +12195,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_month",
                 label: "Energy this month",
+                homeassistant: {name: "Energy this month"},
                 cluster: "customClusterEwelink",
                 attribute: "energyMonth",
                 description: "Electricity consumption for the month",
@@ -11272,6 +12304,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_yesterday",
                 label: "Energy yesterday",
+                homeassistant: {name: "Energy yesterday"},
                 cluster: "customClusterEwelink",
                 attribute: "energyYesterday",
                 description: "Electricity consumption for the yesterday",
@@ -11282,6 +12315,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_today",
                 label: "Energy today",
+                homeassistant: {name: "Energy today"},
                 cluster: "customClusterEwelink",
                 attribute: "energyToday",
                 description: "Electricity consumption for the day",
@@ -11292,6 +12326,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_month",
                 label: "Energy this month",
+                homeassistant: {name: "Energy this month"},
                 cluster: "customClusterEwelink",
                 attribute: "energyMonth",
                 description: "Electricity consumption for the month",
@@ -11516,7 +12551,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             sonoffExtend.externalSwitchTriggerMode(),
             sonoffExtend.inchingControlSet(),
-            sonoffExtend.zbminiR2ExternalSwitchActions(),
+            sonoffExtend.externalSwitchActions({gate: featureGates.zbminir2_external_switch_actions}),
         ],
         ota: true,
         configure: async (device, coordinatorEndpoint) => {
@@ -11541,7 +12576,8 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Zigbee Smart one-channel wall switch (type 120)",
         ota: true,
         extend: [
-            m.commandsOnOff({commands: ["toggle"], bind: false}),
+            sonoffExtend.externalSwitchActions({gate: featureGates.zbm5_external_switch_actions, withSwitchOnOff: false}),
+            sonoffExtend.singlePressOnly({gate: featureGates.zbm5_external_switch_actions}),
             m.onOff(),
             sonoffExtend.addCustomClusterEwelink(),
             m.enumLookup<"customClusterEwelink", SonoffEwelink>({
@@ -11590,7 +12626,12 @@ export const definitions: DefinitionWithExtend[] = [
         ota: true,
         extend: [
             m.deviceEndpoints({endpoints: {l1: 1, l2: 2}}),
-            m.commandsOnOff({commands: ["toggle"], endpointNames: ["l1", "l2"], bind: false}),
+            sonoffExtend.externalSwitchActions({
+                endpointNames: ["l1", "l2"],
+                gate: featureGates.zbm5_external_switch_actions,
+                withSwitchOnOff: false,
+            }),
+            sonoffExtend.singlePressOnly({endpointNames: ["l1", "l2"], gate: featureGates.zbm5_external_switch_actions}),
             m.onOff({endpointNames: ["l1", "l2"]}),
             sonoffExtend.addCustomClusterEwelink(),
             m.enumLookup<"customClusterEwelink", SonoffEwelink>({
@@ -11644,7 +12685,12 @@ export const definitions: DefinitionWithExtend[] = [
         ota: true,
         extend: [
             m.deviceEndpoints({endpoints: {l1: 1, l2: 2, l3: 3}}),
-            m.commandsOnOff({commands: ["toggle"], endpointNames: ["l1", "l2", "l3"], bind: false}),
+            sonoffExtend.externalSwitchActions({
+                endpointNames: ["l1", "l2", "l3"],
+                gate: featureGates.zbm5_external_switch_actions,
+                withSwitchOnOff: false,
+            }),
+            sonoffExtend.singlePressOnly({endpointNames: ["l1", "l2", "l3"], gate: featureGates.zbm5_external_switch_actions}),
             m.onOff({endpointNames: ["l1", "l2", "l3"]}),
             sonoffExtend.addCustomClusterEwelink(),
             m.enumLookup<"customClusterEwelink", SonoffEwelink>({
@@ -11726,7 +12772,21 @@ export const definitions: DefinitionWithExtend[] = [
                 access: "STATE_GET",
             }),
             sonoffExtend.externalSwitchTriggerMode(),
+            withConditionalExpose(
+                m.binary<"customClusterEwelink", SonoffEwelink>({
+                    name: "single_switch_mode",
+                    cluster: "customClusterEwelink",
+                    attribute: "singleSwitchMode",
+                    description:
+                        "Single-button pulse mode: both external switch inputs toggle open/close on a short press, and move the curtain until the switch is released on a long press. Only effective while the external trigger mode is pulse.",
+                    valueOn: [true, 1],
+                    valueOff: [false, 0],
+                    entityCategory: "config",
+                }),
+                featureGates.zbrbs_single_switch_mode,
+            ),
         ],
+        version: "0.0.1",
         ota: {
             // imageType is duplicated with SWV-ZFE/ZNE, so modelId is added to prevent OTA firmware error detection
             modelId: "MINI-ZBRBS",
@@ -11757,7 +12817,7 @@ export const definitions: DefinitionWithExtend[] = [
         ota: true,
         extend: [
             m.deviceEndpoints({endpoints: {l1: 1, l2: 2}}),
-            m.commandsOnOff({commands: ["toggle"], endpointNames: ["l1", "l2"]}),
+            sonoffExtend.externalSwitchActions({endpointNames: ["l1", "l2"], gate: featureGates.mini_zb2gs_external_switch_actions}),
             m.onOff({endpointNames: ["l1", "l2"]}),
             sonoffExtend.addCustomClusterEwelink(),
             sonoffExtend.externalSwitchTriggerMode({endpointNames: ["l1", "l2"]}),
@@ -11830,7 +12890,7 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.bind(endpoint2, coordinatorEndpoint, ["genOnOff", "customClusterEwelink"]);
             await reporting.onOff(endpoint2, {min: 1, max: 1800, change: 0});
             await endpoint2.read("genOnOff", [0x0000, 0x4003], defaultResponseOptions);
-            await endpoint1.read("customClusterEwelink", [0x0014, 0x0015, 0x0016], defaultResponseOptions);
+            await endpoint2.read("customClusterEwelink", [0x0014, 0x0015, 0x0016], defaultResponseOptions);
             await endpoint2.configureReporting<"customClusterEwelink", SonoffEwelink>("customClusterEwelink", [
                 {attribute: "externalTriggerMode", minimumReportInterval: 0, maximumReportInterval: 3600, reportableChange: 1},
             ]);
@@ -11845,7 +12905,7 @@ export const definitions: DefinitionWithExtend[] = [
         ota: true,
         extend: [
             m.deviceEndpoints({endpoints: {l1: 1, l2: 2}}),
-            m.commandsOnOff({commands: ["toggle"], endpointNames: ["l1", "l2"]}),
+            sonoffExtend.externalSwitchActions({endpointNames: ["l1", "l2"], gate: featureGates.mini_zb2gsl_external_switch_actions}),
             m.onOff({endpointNames: ["l1", "l2"]}),
             sonoffExtend.addCustomClusterEwelink(),
             sonoffExtend.externalSwitchTriggerMode({endpointNames: ["l1", "l2"]}),
@@ -11897,7 +12957,7 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.bind(endpoint2, coordinatorEndpoint, ["genOnOff", "customClusterEwelink"]);
             await reporting.onOff(endpoint2, {min: 1, max: 1800, change: 0});
             await endpoint2.read("genOnOff", [0x0000, 0x4003], defaultResponseOptions);
-            await endpoint1.read("customClusterEwelink", [0x0014, 0x0015, 0x0016], defaultResponseOptions);
+            await endpoint2.read("customClusterEwelink", [0x0014, 0x0015, 0x0016], defaultResponseOptions);
             await endpoint2.configureReporting<"customClusterEwelink", SonoffEwelink>("customClusterEwelink", [
                 {attribute: "externalTriggerMode", minimumReportInterval: 0, maximumReportInterval: 3600, reportableChange: 1},
             ]);
@@ -12410,6 +13470,7 @@ export const definitions: DefinitionWithExtend[] = [
                 attributes: {
                     childLock: {name: "childLock", ID: 0x0000, type: Zcl.DataType.BOOLEAN, write: true},
                     realTimeIrrigationDuration: {name: "realTimeIrrigationDuration", ID: 0x5006, type: Zcl.DataType.UINT32},
+                    realTimeIrrigationVolume: {name: "realTimeIrrigationVolume", ID: 0x5007, type: Zcl.DataType.UINT32},
                     rainDelayEndDatetime: {name: "rainDelayEndDatetime", ID: 0x5014, type: Zcl.DataType.UINT32},
                     hourIrrigationDuration: {name: "hourIrrigationDuration", ID: 0x501c, type: Zcl.DataType.UINT32},
                     manualDefaultSettings: {name: "manualDefaultSettings", ID: 0x501d, type: Zcl.DataType.ARRAY, write: true},
@@ -12506,7 +13567,8 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        zigbeeModel: ["SNZB-02B"],
+        zigbeeModel: ["SNZB-02B", "SNZT-02B"],
+        whiteLabel: [{model: "SNZT-02B", vendor: "SONOFF", fingerprint: [{modelID: "SNZT-02B"}]}],
         model: "SNZB-02B",
         vendor: "SONOFF",
         description: "Temperature and humidity sensor",
@@ -12763,6 +13825,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_today",
                 label: "Energy today",
+                homeassistant: {name: "Energy today"},
                 cluster: "customClusterEwelink",
                 attribute: "energyToday",
                 description: "Electricity consumption for the day",
@@ -12774,6 +13837,7 @@ export const definitions: DefinitionWithExtend[] = [
                 m.numeric<"customClusterEwelink", SonoffEwelink>({
                     name: "output_energy_today",
                     label: "Export energy today",
+                    homeassistant: {name: "Export energy today"},
                     cluster: "customClusterEwelink",
                     attribute: "outputEnergyToday",
                     description: "Energy fed back today through the plug.",
@@ -12786,6 +13850,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_month",
                 label: "Energy this month",
+                homeassistant: {name: "Energy this month"},
                 cluster: "customClusterEwelink",
                 attribute: "energyMonth",
                 description: "Electricity consumption for the month",
@@ -12797,6 +13862,7 @@ export const definitions: DefinitionWithExtend[] = [
                 m.numeric<"customClusterEwelink", SonoffEwelink>({
                     name: "output_energy_month",
                     label: "Export energy this month",
+                    homeassistant: {name: "Export energy this month"},
                     cluster: "customClusterEwelink",
                     attribute: "outputEnergyMonth",
                     description: "Energy fed back this month through the plug.",
@@ -12808,6 +13874,7 @@ export const definitions: DefinitionWithExtend[] = [
             ),
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_yesterday",
+                homeassistant: {name: "Energy yesterday"},
                 cluster: "customClusterEwelink",
                 attribute: "energyYesterday",
                 description: "Electricity consumption for the yesterday",
@@ -12818,6 +13885,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffBasicZB1GSP>({
                 name: "total_energy",
                 label: "Total energy",
+                homeassistant: {name: "Total energy"},
                 cluster: "customClusterEwelink",
                 attribute: "totalEnergyConsumption",
                 description: "Total energy used since the device started.",
@@ -12829,6 +13897,7 @@ export const definitions: DefinitionWithExtend[] = [
                 m.numeric<"customClusterEwelink", SonoffEwelink>({
                     name: "total_output_energy",
                     label: "Total export energy",
+                    homeassistant: {name: "Total export energy"},
                     cluster: "customClusterEwelink",
                     attribute: "totalOutputEnergyConsumption",
                     description: "Total energy fed back through the plug.",
@@ -13193,6 +14262,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_today",
+                homeassistant: {name: "Energy today"},
                 cluster: "customClusterEwelink",
                 attribute: "energyToday",
                 description: "Energy used today by the connected load.",
@@ -13203,6 +14273,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "output_energy_today",
                 label: "Export energy today",
+                homeassistant: {name: "Export energy today"},
                 cluster: "customClusterEwelink",
                 attribute: "outputEnergyToday",
                 description: "Energy fed back today through the plug.",
@@ -13213,6 +14284,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_month",
                 label: "Energy this month",
+                homeassistant: {name: "Energy this month"},
                 cluster: "customClusterEwelink",
                 attribute: "energyMonth",
                 description: "Energy used this month by the connected load.",
@@ -13223,6 +14295,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "output_energy_month",
                 label: "Export energy this month",
+                homeassistant: {name: "Export energy this month"},
                 cluster: "customClusterEwelink",
                 attribute: "outputEnergyMonth",
                 description: "Energy fed back this month through the plug.",
@@ -13232,6 +14305,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "total_energy",
+                homeassistant: {name: "Total energy"},
                 cluster: "customClusterEwelink",
                 attribute: "totalEnergyConsumption",
                 description: "Total energy used by the connected load.",
@@ -13242,6 +14316,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "total_output_energy",
                 label: "Total export energy",
+                homeassistant: {name: "Total export energy"},
                 cluster: "customClusterEwelink",
                 attribute: "totalOutputEnergyConsumption",
                 description: "Total energy fed back through the plug.",
@@ -13341,6 +14416,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_today",
+                homeassistant: {name: "Energy today"},
                 cluster: "customClusterEwelink",
                 attribute: "energyToday",
                 description: "Energy used today by the connected load.",
@@ -13351,6 +14427,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "output_energy_today",
                 label: "Export energy today",
+                homeassistant: {name: "Export energy today"},
                 cluster: "customClusterEwelink",
                 attribute: "outputEnergyToday",
                 description: "Energy fed back today through the plug.",
@@ -13361,6 +14438,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_month",
                 label: "Energy this month",
+                homeassistant: {name: "Energy this month"},
                 cluster: "customClusterEwelink",
                 attribute: "energyMonth",
                 description: "Energy used this month by the connected load.",
@@ -13371,6 +14449,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "output_energy_month",
                 label: "Export energy this month",
+                homeassistant: {name: "Export energy this month"},
                 cluster: "customClusterEwelink",
                 attribute: "outputEnergyMonth",
                 description: "Energy fed back this month through the plug.",
@@ -13381,6 +14460,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "total_energy",
                 label: "Total energy",
+                homeassistant: {name: "Total energy"},
                 cluster: "customClusterEwelink",
                 attribute: "totalEnergyConsumption",
                 description: "Total energy used by the connected load.",
@@ -13391,6 +14471,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "total_output_energy",
                 label: "Total export energy",
+                homeassistant: {name: "Total export energy"},
                 cluster: "customClusterEwelink",
                 attribute: "totalOutputEnergyConsumption",
                 description: "Total energy fed back through the plug.",
@@ -13733,6 +14814,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.bindCluster({cluster: "genPollCtrl", clusterType: "input"}),
             m.numeric<"customClusterEwelink", SonoffSnzb02ul>({
                 name: "comfort_temperature_min",
+                homeassistant: {name: "Comfort temperature min"},
                 cluster: "customClusterEwelink",
                 attribute: "comfortTemperatureMin",
                 entityCategory: "config",
@@ -13746,6 +14828,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.numeric<"customClusterEwelink", SonoffSnzb02ul>({
                 name: "comfort_temperature_max",
+                homeassistant: {name: "Comfort temperature max"},
                 cluster: "customClusterEwelink",
                 attribute: "comfortTemperatureMax",
                 entityCategory: "config",
@@ -13933,6 +15016,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.numeric<"seMetering">({
                 name: "total_energy_consumption",
+                homeassistant: {name: "Total energy consumption"},
                 cluster: "seMetering",
                 attribute: "currentSummDelivered",
                 description: "CurrentSummationDelivered",
@@ -13956,6 +15040,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_today",
+                homeassistant: {name: "Energy today"},
                 cluster: "customClusterEwelink",
                 attribute: "energyToday",
                 description: "Electricity consumption for the day",
@@ -13965,6 +15050,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_month",
+                homeassistant: {name: "Energy month"},
                 cluster: "customClusterEwelink",
                 attribute: "energyMonth",
                 description: "Electricity consumption for the month",
@@ -13974,6 +15060,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_yesterday",
+                homeassistant: {name: "Energy yesterday"},
                 cluster: "customClusterEwelink",
                 attribute: "energyYesterday",
                 description: "Electricity consumption for the yesterday",
@@ -14201,5 +15288,327 @@ export const definitions: DefinitionWithExtend[] = [
             m.battery({percentageReportingConfig: {min: 3600, max: 7200, change: 2}}),
         ],
         ota: true,
+    },
+    {
+        zigbeeModel: ["SS-Z2N"],
+        model: "SS-Z2N",
+        vendor: "SONOFF",
+        description: "Soil temperature and humidity sensor",
+        extend: [
+            m.deviceAddCustomCluster("customClusterEwelink", {
+                name: "customClusterEwelink",
+                ID: 0xfc11,
+                attributes: {
+                    temperatureUnits: {name: "temperatureUnits", ID: 0x0007, type: Zcl.DataType.UINT16, write: true},
+                    temperatureCalibration: {name: "temperatureCalibration", ID: 0x2003, type: Zcl.DataType.INT16, write: true},
+                    humidityCalibration: {name: "humidityCalibration", ID: 0x2004, type: Zcl.DataType.INT16, write: true},
+                    measureInterval: {name: "measureInterval", ID: 0x202d, type: Zcl.DataType.UINT16, write: true},
+                    temperatureMaxInHour: {name: "temperatureMaxInHour", ID: 0x2008, type: Zcl.DataType.INT16},
+                    temperatureMinInHour: {name: "temperatureMinInHour", ID: 0x2009, type: Zcl.DataType.INT16},
+                    temperatureAverInHour: {name: "temperatureAverInHour", ID: 0x200a, type: Zcl.DataType.INT16},
+                    humidityMaxInHour: {name: "humidityMaxInHour", ID: 0x200b, type: Zcl.DataType.UINT16},
+                    humidityMinInHour: {name: "humidityMinInHour", ID: 0x200c, type: Zcl.DataType.UINT16},
+                    humidityAverInHour: {name: "humidityAverInHour", ID: 0x200d, type: Zcl.DataType.UINT16},
+                    comfortTemperatureMax: {name: "comfortTemperatureMax", ID: 0x0003, type: Zcl.DataType.INT16, write: true},
+                    comfortTemperatureMin: {name: "comfortTemperatureMin", ID: 0x0004, type: Zcl.DataType.INT16, write: true},
+                    comfortHumidityMin: {name: "comfortHumidityMin", ID: 0x0005, type: Zcl.DataType.UINT16, write: true},
+                    comfortHumidityMax: {name: "comfortHumidityMax", ID: 0x0006, type: Zcl.DataType.UINT16, write: true},
+                    frostProtectionTemperature: {name: "frostProtectionTemperature", ID: 0x6002, type: Zcl.DataType.INT16, write: true},
+                    temperatureThresholdEnable: {name: "temperatureThresholdEnable", ID: 0x202a, type: Zcl.DataType.UINT8, write: true},
+                    humidityThresholdEnable: {name: "humidityThresholdEnable", ID: 0x202b, type: Zcl.DataType.UINT8, write: true},
+                    frostThresholdEnable: {name: "frostThresholdEnable", ID: 0x202c, type: Zcl.DataType.UINT8, write: true},
+                },
+                commands: {
+                    refreshMeasurements: {name: "refreshMeasurements", ID: 0x00, parameters: []},
+                },
+                commandsResponse: {},
+            }),
+            sonoffExtend.ssZ2nRefreshMeasurements(),
+            // official clusters
+            m.battery({
+                // Battery percentage reporting interval from the firmware spec (1620s / 1740s / Δ2%).
+                percentageReportingConfig: {min: 1620, max: 1740, change: 2},
+            }),
+            m.temperature({valueMin: -20, valueMax: 60, reporting: {min: 120, max: 3600, change: 100}}),
+            m.soilMoisture({valueMin: 0, valueMax: 100, reporting: {min: 120, max: 3600, change: 300}}),
+            m.bindCluster({cluster: "genPollCtrl", clusterType: "input"}),
+
+            // attributes
+            m.numeric<"customClusterEwelink", SonoffSsZ2n>({
+                name: "temperature_calibration",
+                cluster: "customClusterEwelink",
+                attribute: "temperatureCalibration",
+                entityCategory: "config",
+                description: "Offset to add/subtract to the reported temperature.",
+                valueMin: -10,
+                valueMax: 10,
+                scale: 100,
+                valueStep: 0.1,
+                unit: "°C",
+            }),
+            m.numeric<"customClusterEwelink", SonoffSsZ2n>({
+                name: "humidity_calibration",
+                cluster: "customClusterEwelink",
+                attribute: "humidityCalibration",
+                entityCategory: "config",
+                description: "Offset added to or subtracted from the reported soil moisture value.",
+                valueMin: -100,
+                valueMax: 100,
+                scale: 100,
+                valueStep: 1,
+                unit: "%",
+            }),
+            m.enumLookup<"customClusterEwelink", SonoffSsZ2n>({
+                name: "measure_interval",
+                lookup: {"2_min": 0, "5_min": 1, "15_min": 2, "30_min": 3, "1_hour": 4, "2_hours": 5},
+                cluster: "customClusterEwelink",
+                attribute: "measureInterval",
+                entityCategory: "config",
+                description: "Set the interval for scheduled measurements and reports. Default: 5 minutes.",
+            }),
+            m.numeric<"customClusterEwelink", SonoffSsZ2n>({
+                name: "comfort_temperature_min",
+                homeassistant: {name: "Comfort temperature min"},
+                cluster: "customClusterEwelink",
+                attribute: "comfortTemperatureMin",
+                entityCategory: "config",
+                description: "Soil temperature below this value is classified as low. Default: 8 °C.",
+                valueMin: -20,
+                valueMax: 60,
+                valueStep: 1,
+                scale: 100,
+                unit: "°C",
+                tzConvertSet: ssZ2nThresholdConvertSet({
+                    attribute: "comfortTemperatureMin",
+                    statusKey: "temperature_status",
+                    pairKey: "comfort_temperature_max",
+                    measureKey: "temperature",
+                    isMin: true,
+                }),
+            }),
+            m.numeric<"customClusterEwelink", SonoffSsZ2n>({
+                name: "comfort_temperature_max",
+                homeassistant: {name: "Comfort temperature max"},
+                cluster: "customClusterEwelink",
+                attribute: "comfortTemperatureMax",
+                entityCategory: "config",
+                description: "Soil temperature above this value is classified as high. Default: 32 °C.",
+                valueMin: -20,
+                valueMax: 60,
+                valueStep: 1,
+                scale: 100,
+                unit: "°C",
+                tzConvertSet: ssZ2nThresholdConvertSet({
+                    attribute: "comfortTemperatureMax",
+                    statusKey: "temperature_status",
+                    pairKey: "comfort_temperature_min",
+                    measureKey: "temperature",
+                    isMin: false,
+                }),
+            }),
+            // SS-Z2N: derived soil temperature status, recomputed on every temperature report.
+            m.enumLookup({
+                name: "temperature_status",
+                cluster: "msTemperatureMeasurement",
+                // Derived expose with no attribute of its own: `measuredValue` is only a placeholder and `lookup` just supplies the enum keys.
+                attribute: "measuredValue",
+                lookup: {Low: 0, Normal: 1, High: 2},
+                access: "STATE",
+                label: "Soil temperature status",
+                description: "Current soil temperature status based on the configured temperature thresholds.",
+                fzConvert: (model, msg, publish, options, meta) => {
+                    const measuredValue = msg.data.measuredValue;
+                    if (typeof measuredValue !== "number") {
+                        return;
+                    }
+                    const status = ssZ2nClassifyStatus(measuredValue / 100, meta.state?.comfort_temperature_min, meta.state?.comfort_temperature_max);
+                    return status === undefined ? undefined : {temperature_status: status};
+                },
+            }),
+            m.numeric<"customClusterEwelink", SonoffSsZ2n>({
+                name: "comfort_humidity_min",
+                cluster: "customClusterEwelink",
+                attribute: "comfortHumidityMin",
+                entityCategory: "config",
+                description: "Soil moisture below this value is classified as low. Default: 15%.",
+                valueMin: 1,
+                valueMax: 99,
+                valueStep: 1,
+                scale: 100,
+                unit: "%",
+                tzConvertSet: ssZ2nThresholdConvertSet({
+                    attribute: "comfortHumidityMin",
+                    statusKey: "humidity_status",
+                    pairKey: "comfort_humidity_max",
+                    measureKey: "soil_moisture",
+                    isMin: true,
+                }),
+            }),
+            m.numeric<"customClusterEwelink", SonoffSsZ2n>({
+                name: "comfort_humidity_max",
+                cluster: "customClusterEwelink",
+                attribute: "comfortHumidityMax",
+                entityCategory: "config",
+                description: "Soil moisture above this value is classified as high. Default: 30%.",
+                valueMin: 1,
+                valueMax: 99,
+                valueStep: 1,
+                scale: 100,
+                unit: "%",
+                tzConvertSet: ssZ2nThresholdConvertSet({
+                    attribute: "comfortHumidityMax",
+                    statusKey: "humidity_status",
+                    pairKey: "comfort_humidity_min",
+                    measureKey: "soil_moisture",
+                    isMin: false,
+                }),
+            }),
+            // SS-Z2N: derived soil moisture status, recomputed on every moisture report.
+            m.enumLookup({
+                name: "humidity_status",
+                cluster: "msSoilMoisture",
+                // Derived expose with no attribute of its own: `measuredValue` is only a placeholder and `lookup` just supplies the enum keys.
+                attribute: "measuredValue",
+                lookup: {Low: 0, Normal: 1, High: 2},
+                access: "STATE",
+                label: "Soil moisture status",
+                description: "Current soil moisture status based on the configured moisture thresholds.",
+                fzConvert: (model, msg, publish, options, meta) => {
+                    const measuredValue = msg.data.measuredValue;
+                    if (typeof measuredValue !== "number") {
+                        return;
+                    }
+                    const status = ssZ2nClassifyStatus(measuredValue / 100, meta.state?.comfort_humidity_min, meta.state?.comfort_humidity_max);
+                    return status === undefined ? undefined : {humidity_status: status};
+                },
+            }),
+            // Frost alarm range -10~20℃ with default 5℃, per PRD §5.8.4.
+            m.numeric<"customClusterEwelink", SonoffSsZ2n>({
+                name: "frost_protection_temperature",
+                cluster: "customClusterEwelink",
+                attribute: "frostProtectionTemperature",
+                entityCategory: "config",
+                description: "Soil temperature below this value indicates a risk of frost. Default: 5 °C.",
+                valueMin: -10,
+                valueMax: 20,
+                valueStep: 1,
+                scale: 100,
+                unit: "°C",
+                tzConvertSet: ssZ2nFrostThresholdConvertSet,
+            }),
+            // SS-Z2N: derived frost risk status, recomputed on every temperature report.
+            m.enumLookup({
+                name: "frost_risk_status",
+                cluster: "msTemperatureMeasurement",
+                // Derived expose with no attribute of its own: `measuredValue` is only a placeholder and `lookup` just supplies the enum keys.
+                attribute: "measuredValue",
+                lookup: {Risk: 0, Normal: 1},
+                access: "STATE",
+                label: "Frost risk status",
+                description: "Current frost risk status based on the configured frost risk temperature threshold.",
+                fzConvert: (model, msg, publish, options, meta) => {
+                    const measuredValue = msg.data.measuredValue;
+                    if (typeof measuredValue !== "number") {
+                        return;
+                    }
+                    const frostRisk = ssZ2nClassifyFrostRisk(measuredValue / 100, meta.state?.frost_protection_temperature);
+                    return frostRisk === undefined ? undefined : {frost_risk_status: frostRisk};
+                },
+            }),
+            m.binary<"customClusterEwelink", SonoffSsZ2n>({
+                name: "temperature_threshold_enable",
+                cluster: "customClusterEwelink",
+                attribute: "temperatureThresholdEnable",
+                entityCategory: "config",
+                description:
+                    "Enables/disables the temperature threshold alarm. Note: wake up the device by pressing the button on the back before changing this value.",
+                valueOn: ["ON", 0x01],
+                valueOff: ["OFF", 0x00],
+            }),
+            m.binary<"customClusterEwelink", SonoffSsZ2n>({
+                name: "humidity_threshold_enable",
+                cluster: "customClusterEwelink",
+                attribute: "humidityThresholdEnable",
+                entityCategory: "config",
+                description:
+                    "Enables/disables the humidity threshold alarm. Note: wake up the device by pressing the button on the back before changing this value.",
+                valueOn: ["ON", 0x01],
+                valueOff: ["OFF", 0x00],
+            }),
+            m.binary<"customClusterEwelink", SonoffSsZ2n>({
+                name: "frost_threshold_enable",
+                cluster: "customClusterEwelink",
+                attribute: "frostThresholdEnable",
+                entityCategory: "config",
+                description:
+                    "Enables/disables the frost protection threshold alarm. Note: wake up the device by pressing the button on the back before changing this value.",
+                valueOn: ["ON", 0x01],
+                valueOff: ["OFF", 0x00],
+            }),
+            m.numeric<"customClusterEwelink", SonoffSsZ2n>({
+                name: "temperature_max_in_hour",
+                cluster: "customClusterEwelink",
+                attribute: "temperatureMaxInHour",
+                description: "Maximum temperature recorded in the last hour",
+                access: "STATE_GET",
+                scale: 100,
+                unit: "°C",
+            }),
+            m.numeric<"customClusterEwelink", SonoffSsZ2n>({
+                name: "temperature_min_in_hour",
+                cluster: "customClusterEwelink",
+                attribute: "temperatureMinInHour",
+                description: "Minimum temperature recorded in the last hour",
+                access: "STATE_GET",
+                scale: 100,
+                unit: "°C",
+            }),
+            m.numeric<"customClusterEwelink", SonoffSsZ2n>({
+                name: "temperature_aver_in_hour",
+                cluster: "customClusterEwelink",
+                attribute: "temperatureAverInHour",
+                description: "Average temperature recorded in the last hour",
+                access: "STATE_GET",
+                scale: 100,
+                unit: "°C",
+            }),
+            m.numeric<"customClusterEwelink", SonoffSsZ2n>({
+                name: "humidity_max_in_hour",
+                cluster: "customClusterEwelink",
+                attribute: "humidityMaxInHour",
+                description: "Maximum humidity recorded in the last hour",
+                access: "STATE_GET",
+                scale: 100,
+                unit: "%",
+            }),
+            m.numeric<"customClusterEwelink", SonoffSsZ2n>({
+                name: "humidity_min_in_hour",
+                cluster: "customClusterEwelink",
+                attribute: "humidityMinInHour",
+                description: "Minimum humidity recorded in the last hour",
+                access: "STATE_GET",
+                scale: 100,
+                unit: "%",
+            }),
+            m.numeric<"customClusterEwelink", SonoffSsZ2n>({
+                name: "humidity_aver_in_hour",
+                cluster: "customClusterEwelink",
+                attribute: "humidityAverInHour",
+                description: "Average humidity recorded in the last hour",
+                access: "STATE_GET",
+                scale: 100,
+                unit: "%",
+            }),
+        ],
+        ota: true,
+    },
+    {
+        zigbeeModel: ["CAM-Router"],
+        model: "CAM-Router",
+        vendor: "SONOFF",
+        description: "CAM Outdoor DUO Dual-Lens Smart Security Camera with Switchable Zigbee Hub and Router Modes",
+        fromZigbee: [fz.linkquality_from_basic],
+        toZigbee: [],
+        extend: [m.forcePowerSource({powerSource: "Mains (single phase)"})],
     },
 ];
