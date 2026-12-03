@@ -13674,6 +13674,7 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZ3000_rtcrrvia",
             "_TZ3000_ysiog9xi",
             "_TZ3000_o1jzcxou",
+            "_TZ3000_bd5rxyna", // https://github.com/Koenkk/zigbee2mqtt/issues/33861
             "_TZ3210_nhqka112", // https://github.com/Koenkk/zigbee2mqtt/issues/30889
             "_TZ3000_uyrhiafs",
         ]),
@@ -13681,7 +13682,7 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Smart plug (without power monitoring)",
         vendor: "Tuya",
         whiteLabel: [
-            tuya.whitelabel("BSEED", "_TZ3000_o1jzcxou", "Wall-mounted electrical EU/FR/UK socket", ["_TZ3000_o1jzcxou"]),
+            tuya.whitelabel("BSEED", "_TZ3000_o1jzcxou", "Wall-mounted electrical EU/FR/UK socket", ["_TZ3000_o1jzcxou", "_TZ3000_bd5rxyna"]),
             tuya.whitelabel("BSEED", "S-PC86ZEUSK1B", "Wall-mounted electrical EU socket", ["_TZ3000_uyrhiafs"]),
         ],
         extend: [
