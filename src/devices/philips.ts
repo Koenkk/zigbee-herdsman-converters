@@ -3376,15 +3376,36 @@ export const definitions: DefinitionWithExtend[] = [
         zigbeeModel: ["LOM013"],
         model: "929004296701",
         vendor: "Philips",
-        description: "Hue wired on/off switch (1 channel)",
-        extend: [m.deviceEndpoints({endpoints: {l1: 11}}), m.identify({endpointNames: ["l1"]}), philips.m.onOff({endpointNames: ["l1"]})],
+        description: "Hue wired wall switch module 1 channel",
+        fromZigbee: [philips.fz.hue_wall_switch_device_mode],
+        toZigbee: [philips.tz.hue_wall_switch_device_mode],
+        exposes: [
+            e
+                .enum("device_mode", ea.ALL, ["single_rocker", "single_push_button", "dual_rocker", "dual_push_button"])
+                .withDescription("Type of the connected wall switch (rocker or push button)"),
+        ],
+        extend: [
+            philips.m.addPhilipsGenBasicCluster(),
+            m.deviceEndpoints({endpoints: {l1: 11}}),
+            m.identify({endpointNames: ["l1"]}),
+            philips.m.onOff({endpointNames: ["l1"], powerOnBehavior: true})
+        ],
+        ota: true,
     },
     {
         zigbeeModel: ["LOM014"],
         model: "929004296801",
         vendor: "Philips",
         description: "Hue wired wall switch module 2 channel",
+        fromZigbee: [philips.fz.hue_wall_switch_device_mode],
+        toZigbee: [philips.tz.hue_wall_switch_device_mode],
+        exposes: [
+            e
+                .enum("device_mode", ea.ALL, ["single_rocker", "single_push_button", "dual_rocker", "dual_push_button"])
+                .withDescription("Type of the connected wall switch (rocker or push button)"),
+        ],
         extend: [
+            philips.m.addPhilipsGenBasicCluster(),
             m.deviceEndpoints({endpoints: {l1: 11, l2: 12}}),
             m.identify({endpointNames: ["l1", "l2"]}),
             philips.m.onOff({endpointNames: ["l1", "l2"], powerOnBehavior: true}),
