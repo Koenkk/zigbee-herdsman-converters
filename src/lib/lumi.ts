@@ -3137,6 +3137,61 @@ export const fp400 = {
     decodeAttributeSync: fp400DecodeAttributeSync,
 };
 
+// Dimmer on level and constant-speed fade-in (lumiDimmerOnLevel, e.g. KD-R01D)
+const DIMMER_ON_LEVEL = "on_level";
+const DIMMER_FADE = "fade_in_full_range";
+const DIMMER_FADE_MIN_SECONDS = 0.2;
+const DIMMER_FADE_DEBOUNCE_MS = 1500;
+const DIMMER_SETTLE_MS = 1000;
+const DIMMER_STORE_KEY = "lumiDimmerOnLevel";
+
+interface DimmerState {
+    off?: boolean;
+    executeIfOffWritten?: boolean;
+    ignoreLevelUntil?: number;
+    offTimer?: ReturnType<typeof setTimeout>;
+    turnTimer?: ReturnType<typeof setTimeout>;
+    fadeTimer?: ReturnType<typeof setTimeout>;
+    fadeWritten?: number;
+}
+
+function dimmerState(device: Zh.Device | string): DimmerState {
+    let state = globalStore.getValue(device, DIMMER_STORE_KEY) as DimmerState | undefined;
+    if (!state) {
+        state = {};
+        globalStore.putValue(device, DIMMER_STORE_KEY, state);
+    }
+    return state;
+}
+
+export const dimmerPercentToLevel = (percent: number) => Math.min(254, Math.max(1, Math.round((percent / 100) * 254)));
+
+/** Transition (s) that reaches `level` (1-254) at the speed of `fullRange` seconds for 0-100 %. */
+export const dimmerFadeSeconds = (level: number, fullRange: number) =>
+    Math.max(DIMMER_FADE_MIN_SECONDS, Math.round((Math.min(254, Math.max(1, level)) / 254) * fullRange * 10) / 10);
+
+async function dimmerStoreOnLevel(endpoint: Zh.Endpoint, percent: number, reason: string) {
+    const ieeeAddr = endpoint.deviceIeeeAddress;
+    const state = dimmerState(ieeeAddr);
+    if (!(percent > 0) || state.off === false) return;
+    const level = dimmerPercentToLevel(percent);
+    try {
+        // ExecuteIfOff lets moveToLevel change the stored level while the light stays off. The dimmer resets it
+        // after a power loss, so it is written again after every re-announce.
+        if (!state.executeIfOffWritten) {
+            await endpoint.write("genLevelCtrl", {options: 1});
+            state.executeIfOffWritten = true;
+        }
+        // switched on in the meantime (re-read after the await): a moveToLevel now would land mid-ramp
+        if (dimmerState(ieeeAddr).off === false) return;
+        state.ignoreLevelUntil = Date.now() + 2500;
+        await endpoint.command("genLevelCtrl", "moveToLevel", {level, transtime: 0}, {disableDefaultResponse: true});
+        logger.debug(`'${ieeeAddr}': on level ${percent} % (level ${level}) stored, ${reason}`, NS);
+    } catch (error) {
+        logger.warning(`'${ieeeAddr}': storing on level failed (${error})`, NS);
+    }
+}
+
 export const lumiModernExtend = {
     addManuSpecificLumiCluster: () =>
         modernExtend.deviceAddCustomCluster("manuSpecificLumi", {
@@ -4976,6 +5031,181 @@ export const lumiModernExtend = {
             zigbeeCommandOptions: {manufacturerCode},
             ...args,
         }),
+    /**
+     * For dimmers that ignore the ZCL OnLevel attribute (KD-R01D): `on_level` is the level every switch-on goes to,
+     * from the device's own knob or a plain "on". The device turns on to its last level, so the on level is stored
+     * in it while it stays off (LevelControl ExecuteIfOff): after every switch-off, after the knob is turned while
+     * off, and after the device re-announces. A plain "on" sent through Zigbee2MQTT goes to it directly.
+     *
+     * Option `fade_in_full_range`: the device uses on_transition_time as a fixed duration for any target, so low
+     * levels creep up and full brightness flashes on. When set, on_transition_time is rescaled to the stored level
+     * after every level change, so switch-ons ramp at the same speed; switch-ons with a brightness get the same
+     * transition unless they carry their own.
+     *
+     * Put it before the light extend: its toZigbee converter has to handle `state` and `brightness` first.
+     */
+    lumiDimmerOnLevel: (): ModernExtend => {
+        const fromZigbee: ModernExtend["fromZigbee"] = [
+            {
+                cluster: "genOnOff",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options, meta) => {
+                    if (msg.data.onOff === undefined) return;
+                    const state = dimmerState(msg.device);
+                    const off = Number(msg.data.onOff) === 0;
+                    state.off = off;
+                    clearTimeout(state.offTimer);
+                    state.offTimer = undefined;
+                    const percent = Number(meta.state?.[DIMMER_ON_LEVEL]);
+                    if (!off || !(percent > 0)) return;
+                    // wait for the switch-off fade, a level change during it would show
+                    const offTransition = Number((meta.state?.level_config as KeyValue | undefined)?.off_transition_time ?? 0);
+                    state.offTimer = setTimeout(
+                        () => {
+                            state.offTimer = undefined;
+                            void dimmerStoreOnLevel(msg.endpoint, percent, "after switch-off");
+                        },
+                        Math.max(DIMMER_SETTLE_MS, offTransition * 1000 + 500),
+                    );
+                },
+            } satisfies Fz.Converter<"genOnOff", undefined, ["attributeReport", "readResponse"]>,
+            {
+                cluster: "genLevelCtrl",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options, meta) => {
+                    const level = msg.data.currentLevel;
+                    if (level === undefined) return;
+                    const state = dimmerState(msg.device);
+                    // turning the knob while off changes the stored level: store the on level again
+                    const percent = Number(meta.state?.[DIMMER_ON_LEVEL]);
+                    if (state.off === true && percent > 0 && Date.now() >= (state.ignoreLevelUntil ?? 0)) {
+                        clearTimeout(state.turnTimer);
+                        state.turnTimer = setTimeout(() => {
+                            state.turnTimer = undefined;
+                            void dimmerStoreOnLevel(msg.endpoint, percent, "after a turn while off");
+                        }, DIMMER_SETTLE_MS);
+                    }
+                    const fullRange = Number(options?.[DIMMER_FADE]);
+                    if (!(fullRange > 0)) return;
+                    clearTimeout(state.fadeTimer);
+                    // the knob reports many levels while turning: write once it settles
+                    state.fadeTimer = setTimeout(async () => {
+                        state.fadeTimer = undefined;
+                        const raw = Math.round(dimmerFadeSeconds(level, fullRange) * 10);
+                        if (state.fadeWritten === raw) return;
+                        try {
+                            await msg.endpoint.write("genLevelCtrl", {onTransitionTime: raw});
+                            state.fadeWritten = raw;
+                        } catch (error) {
+                            logger.warning(`'${msg.device.ieeeAddr}': writing on_transition_time failed (${error})`, NS);
+                        }
+                    }, DIMMER_FADE_DEBOUNCE_MS);
+                },
+            } satisfies Fz.Converter<"genLevelCtrl", undefined, ["attributeReport", "readResponse"]>,
+        ];
+        const toZigbee: ModernExtend["toZigbee"] = [
+            {
+                key: [DIMMER_ON_LEVEL],
+                convertSet: async (entity, key, value, meta) => {
+                    assertNumber(value, key);
+                    const percent = Math.round(value);
+                    if (percent < 0 || percent > 100) throw new Error(`'${key}' must be between 0 and 100`);
+                    assertEndpoint(entity);
+                    const state = dimmerState(entity.deviceIeeeAddress);
+                    if (state.off === undefined) state.off = meta.state?.state === "OFF";
+                    await dimmerStoreOnLevel(entity, percent, "setting changed");
+                    return {state: {[DIMMER_ON_LEVEL]: percent}};
+                },
+            },
+            {
+                ...tz.light_onoff_brightness,
+                convertSet: async (entity, key, value, meta) => {
+                    const message = meta.message;
+                    const command = typeof message.state === "string" ? message.state.toLowerCase() : undefined;
+                    const wasOff = meta.state?.state === "OFF";
+                    const onLevel = Number(meta.state?.[DIMMER_ON_LEVEL]);
+                    if (
+                        wasOff &&
+                        (command === "on" || command === "toggle") &&
+                        message.brightness == null &&
+                        message.brightness_percent == null &&
+                        onLevel > 0
+                    ) {
+                        // plain "on": go straight to the on level, whatever the device has stored
+                        message.brightness = dimmerPercentToLevel(onLevel);
+                        if (command === "toggle") message.state = "ON";
+                    }
+                    if (wasOff && command !== "off" && message.transition == null) {
+                        const target =
+                            message.brightness != null
+                                ? Number(message.brightness)
+                                : message.brightness_percent != null
+                                  ? Number(message.brightness_percent) * 2.54
+                                  : undefined;
+                        if (target !== undefined && target > 0) {
+                            // switching on with a brightness uses the command's transition (0 by default), not
+                            // on_transition_time: give it the scaled fade, or the device's fixed one
+                            const fullRange = Number(meta.options?.[DIMMER_FADE]);
+                            const fixed = Number((meta.state?.level_config as KeyValue | undefined)?.on_transition_time ?? 0);
+                            const transition = fullRange > 0 ? dimmerFadeSeconds(target, fullRange) : fixed;
+                            if (transition > 0) message.transition = transition;
+                        }
+                    }
+                    if (!tz.light_onoff_brightness.convertSet) throw new Error("light_onoff_brightness has no convertSet");
+                    return await tz.light_onoff_brightness.convertSet(entity, key, value, meta);
+                },
+            },
+        ];
+        return {
+            exposes: [
+                e
+                    .numeric(DIMMER_ON_LEVEL, ea.STATE_SET)
+                    .withValueMin(0)
+                    .withValueMax(100)
+                    .withValueStep(1)
+                    .withUnit("%")
+                    .withCategory("config")
+                    .withDescription("Level the next switch-on goes to, from the knob or a plain on. 0 keeps the previous level."),
+            ],
+            options: [
+                e
+                    .numeric(DIMMER_FADE, ea.SET)
+                    .withValueMin(0)
+                    .withValueMax(60)
+                    .withValueStep(0.1)
+                    .withUnit("s")
+                    .withDescription(
+                        "Fade in at a constant speed: seconds for a switch-on from 0 to 100 %. Without it, the device " +
+                            "uses on_transition_time as the duration for any target. Empty or 0 disables it.",
+                    ),
+            ],
+            fromZigbee,
+            toZigbee,
+            onEvent: [
+                (event) => {
+                    if (event.type === "stop") {
+                        const state = dimmerState(event.data.ieeeAddr);
+                        clearTimeout(state.offTimer);
+                        clearTimeout(state.turnTimer);
+                        clearTimeout(state.fadeTimer);
+                        globalStore.clearValue(event.data.ieeeAddr, DIMMER_STORE_KEY);
+                        return;
+                    }
+                    if (event.type !== "deviceAnnounce" && event.type !== "start") return;
+                    const device = event.data.device;
+                    // a power loss resets ExecuteIfOff; reading on/off applies the on level if the light is off
+                    dimmerState(device).executeIfOffWritten = false;
+                    setTimeout(() => {
+                        device
+                            .getEndpoint(1)
+                            ?.read("genOnOff", ["onOff"])
+                            .catch((error) => logger.debug(`'${device.ieeeAddr}': reading on/off failed (${error})`, NS));
+                    }, 5000);
+                },
+            ],
+            isModernExtend: true,
+        };
+    },
     lumiPreventLeave: (): ModernExtend => {
         const converter: Fz.Converter<"manuSpecificLumi", ManuSpecificLumi, ["attributeReport"]> = {
             cluster: "manuSpecificLumi",
