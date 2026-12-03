@@ -5191,6 +5191,35 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
+        zigbeeModel: ["lumi.plug.aeu004"],
+        model: "SP-P05E",
+        vendor: "Aqara",
+        description: "Power plug H2 EU",
+        extend: [
+            lumi.modernExtend.addManuSpecificLumiCluster(),
+            lumiZigbeeOTA(),
+            lumiOnOff({deviceTemperature: false}),
+            lumiPowerOnBehavior({lookup: {on: 0, previous: 1, off: 2}}),
+            m.electricityMeter({cluster: "electrical", power: {divisor: 1, multiplier: 1}, voltage: false, current: false}),
+            lumiElectricityMeter({voltage: false}),
+            lumiOverloadProtection(),
+            lumiLedIndicator(),
+            lumiFlipIndicatorLight(),
+            lumiChildLock(),
+            m.binary({
+                name: "charging_protection",
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x0202, type: 0x10},
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Turn off the plug if the power is below 3W for half an hour",
+                access: "ALL",
+                zigbeeCommandOptions: {manufacturerCode},
+            }),
+            m.identify(),
+        ],
+    },
+    {
         zigbeeModel: ["lumi.plug.aeu005"],
         model: "SP-P05D",
         vendor: "Aqara",
@@ -5526,7 +5555,8 @@ export const definitions: DefinitionWithExtend[] = [
             m.electricityMeter({voltage: false, current: {divisor: 1, multiplier: 1}, configureReporting: false}),
             lumiLedIndicator(),
             lumiFlipIndicatorLight(),
-            lumiAction({endpointNames: ["left", "left_down", "right", "right_down"], actionLookup: {hold: 0, single: 1, double: 2, release: 255}}),
+            lumiAction({endpointNames: ["left", "right"], actionLookup: {single: 1}}),
+            lumiAction({endpointNames: ["left_down", "right_down"], actionLookup: {hold: 0, single: 1, double: 2, release: 255}}),
             lumiOnOff({powerOutageMemory: "enum", endpointNames: ["left", "right"]}),
             lumiOperationMode({description: "Decoupled mode for left switch", endpointName: "left"}),
             lumiOperationMode({description: "Decoupled mode for right switch", endpointName: "right"}),
@@ -5812,19 +5842,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withDescription(
                     "ON: Enables thermostat mode, buttons send encrypted payloads, and the middle line is displayed. OFF: Disables thermostat mode, buttons send actions, and the middle line is hidden.",
                 ),
-            e
-                .climate()
-                .withSystemMode(["off", "heat", "cool", "auto"])
-                .withFanMode(["auto", "low", "medium", "high"])
-                .withSetpoint("occupied_heating_setpoint", 5, 30, 0.5)
-                .withLocalTemperature()
-                .withDescription(
-                    "Climate control (HVAC Mode & Target Temperature): Use when thermostat_mode is ON. Configure min/max temperature range in device-specific Settings.",
-                ),
             e.action(["W100_PMTSD_request"]).withDescription("PMTSD request sent by the W100 via the 08000844 sequence"),
-            e
-                .text("PMTSD_from_W100_Data", ea.STATE)
-                .withDescription('Latest PMTSD values sent by the W100 when manually changed, formatted as "YYYY-MM-DD HH:mm:ss_Px_Mx_Tx_Sx_Dx"'),
             e.battery(),
         ],
         options: [
@@ -5852,33 +5870,33 @@ export const definitions: DefinitionWithExtend[] = [
             // biome-ignore lint/suspicious/noExplicitAny: ignored using `--suppress`
             if (!device.meta.state) (device.meta as any).state = {};
 
-            // Send thermostat_mode = OFF. We construct a fake meta object as convertSet needs it.
-            // biome-ignore lint/suspicious/noExplicitAny: ignored using `--suppress`
-            const meta = {device, state: (device.meta as any).state, logger} as any;
-            try {
+            // Send thermostat_mode = OFF on a new device, it also detects the protocol. Not when the user enabled it: Z2M also
+            // runs configure after an OTA update, the subscription is then restored after the reboot (0x00EE).
+            if (device.meta.w100ThermostatMode !== "ON") {
+                // We construct a fake meta object as convertSet needs it.
                 // biome-ignore lint/suspicious/noExplicitAny: ignored using `--suppress`
-                await lumi.toZigbee.w100_mode.convertSet(endpoint, "thermostat_mode", "OFF", meta as any);
-            } catch (_error) {
-                // ignore
+                const meta = {device, state: (device.meta as any).state, logger} as any;
+                try {
+                    // biome-ignore lint/suspicious/noExplicitAny: ignored using `--suppress`
+                    await lumi.toZigbee.w100_mode.convertSet(endpoint, "thermostat_mode", "OFF", meta as any);
+                } catch (_error) {
+                    // ignore
+                }
             }
 
-            await reporting.bind(endpoint, coordinatorEndpoint, ["msTemperatureMeasurement"]);
-            await endpoint.configureReporting("msTemperatureMeasurement", [
-                {
-                    attribute: "measuredValue",
-                    minimumReportInterval: 10,
-                    maximumReportInterval: 3600,
-                    reportableChange: 100,
-                },
-            ]);
+            // 0x0174 and 0x00F7 are only reported when bound.
+            await reporting.bind(endpoint, coordinatorEndpoint, ["manuSpecificLumi"]);
+            await endpoint.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x0172], {manufacturerCode});
 
             logger.info("Aqara W100: configure completed", NS);
         },
         extend: [
             lumi.modernExtend.addManuSpecificLumiCluster(),
+            lumi.modernExtend.w100Thermostat(),
             lumiZigbeeOTA(),
-            m.temperature(),
-            m.humidity(),
+            // The W100 reports based on its own settings (e.g. temp_threshold), don't filter these.
+            m.temperature({reporting: {min: 1, max: 3600, change: 1}}),
+            m.humidity({reporting: {min: 1, max: 3600, change: 1}}),
             lumiExternalSensor(),
             m.deviceEndpoints({endpoints: {plus: 1, center: 2, minus: 3}}),
             lumiAction({
@@ -6841,13 +6859,14 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [
             // Its own clusters 0xFC0A-0xFC0C and 0x0080 (see lib/lumi.ts).
             lumi.lumiModernExtend.fp400AddClusters(),
-            // 1 is the room and 2 the light sensor; 3-10 carry the sensor's own zones, whose reports are ignored here.
+            // 1 is the room and 2 the light sensor; 3-10 carry the sensor's own zones.
             m.deviceEndpoints({endpoints: {"1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9, "10": 10}}),
             m.occupancy({endpointNames: ["1"]}),
             m.illuminance({endpointNames: ["2"], reporting: false}),
             ...lumi.lumiModernExtend.fp400Settings(),
             ...lumi.lumiModernExtend.fp400Room(),
             ...lumi.lumiModernExtend.fp400Areas(),
+            ...lumi.lumiModernExtend.fp400NativeZones(),
             m.identify(),
             lumi.lumiModernExtend.lumiZigbeeOTA(),
             // Herdsman cannot parse Aqara's 0x8A/0x8B frames and answers each with a Default Response (UNSUP_COMMAND):
@@ -6855,5 +6874,27 @@ export const definitions: DefinitionWithExtend[] = [
             // Default Response on every other frame it sends (2026-11-12 logs), so it never needs one.
             m.skipDefaultResponse(),
         ],
+    },
+    {
+        zigbeeModel: ["lumi.models.4447_6207"],
+        model: "LB-L18D",
+        vendor: "Aqara",
+        description: "Floor lamp T1",
+        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), lumi.lumiModernExtend.lumiZigbeeOTA()],
+    },
+    {
+        zigbeeModel: ["lumi.models.4447_6213"],
+        model: "LS-L08D",
+        vendor: "Aqara",
+        description: "LED downlight T2 RGB CCT",
+        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), lumi.lumiModernExtend.lumiZigbeeOTA()],
+        whiteLabel: [{vendor: "Aqara", model: "LS-L08E"}],
+    },
+    {
+        zigbeeModel: ["lumi.models.4447_6212"],
+        model: "LS-L05E",
+        vendor: "Aqara",
+        description: "LED strip T2",
+        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), lumi.lumiModernExtend.lumiZigbeeOTA()],
     },
 ];

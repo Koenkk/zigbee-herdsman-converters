@@ -802,12 +802,13 @@ export const metering: Fz.Converter<"seMetering", undefined, ["attributeReport",
             payload[property] = power;
         }
 
-        if (msg.data.currentSummDelivered !== undefined) {
+        // 0xFFFFFFFFFFFF is the ZCL invalid value for uint48 (e.g. sent before the meter data is available)
+        if (msg.data.currentSummDelivered !== undefined && msg.data.currentSummDelivered !== 0xffffffffffff) {
             const value = msg.data.currentSummDelivered;
             const property = postfixWithEndpointName("energy", msg, model, meta);
             payload[property] = value * (factor ?? 1);
         }
-        if (msg.data.currentSummReceived !== undefined) {
+        if (msg.data.currentSummReceived !== undefined && msg.data.currentSummReceived !== 0xffffffffffff) {
             const value = msg.data.currentSummReceived;
             const property = postfixWithEndpointName("produced_energy", msg, model, meta);
             payload[property] = value * (factor ?? 1);
