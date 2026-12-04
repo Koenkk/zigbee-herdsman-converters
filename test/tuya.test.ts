@@ -1,12 +1,161 @@
-import {describe, expect, it, vi} from "vitest";
+import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {Zcl} from "zigbee-herdsman";
 import {findByDevice, type Tz} from "../src/index";
 import * as legacy from "../src/lib/legacy";
+import * as globalStore from "../src/lib/store";
 import * as tuya from "../src/lib/tuya";
-import type {Definition, Fz, KeyValueAny} from "../src/lib/types";
+import type {Definition, Fz, KeyValue, KeyValueAny, OnEvent} from "../src/lib/types";
 import {mockDevice} from "./utils";
 
 describe("lib/tuya", () => {
+    describe("tuyaBase data queries", () => {
+        const maxIntervalSeconds = 20 * 24 * 60 * 60;
+        const invalidIntervals = [maxIntervalSeconds + 0.001, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN];
+        beforeEach(() => vi.useFakeTimers());
+        afterEach(() => {
+            vi.clearAllTimers();
+            vi.useRealTimers();
+            globalStore.clear();
+        });
+        const setup = (args: Parameters<typeof tuya.modernExtend.tuyaBase>[0] = {dp: true, queryIntervalSeconds: 0}) => {
+            const extension = tuya.modernExtend.tuyaBase(args);
+            const device = mockDevice({modelID: "TS0601", endpoints: [{ID: 2}]});
+            const command = vi.mocked(device.endpoints[0].command);
+            const base = {device, state: {}, deviceExposesChanged: () => {}};
+            const emit = async (event: OnEvent.Event) => {
+                for (const handler of extension.onEvent) await handler(event);
+            };
+            return {
+                extension,
+                device,
+                command,
+                start: (options: KeyValue = {}) => emit({type: "start", data: {...base, options}}),
+                changeOptions: (from: KeyValue, to: KeyValue) => emit({type: "deviceOptionsChanged", data: {...base, options: to, from, to}}),
+                announce: () => emit({type: "deviceAnnounce", data: {...base, options: {}}}),
+            };
+        };
+
+        it("exposes query intervals with a disabled default for DP devices", async () => {
+            const {extension, command, start, changeOptions} = setup();
+            expect(extension.options.map((option) => option.name)).toEqual(["time_start", "data_query_interval"]);
+            const option = tuya.options.dataQueryInterval();
+            expect([option.unit, option.value_min, option.value_max]).toEqual(["s", undefined, maxIntervalSeconds]);
+            await start();
+            await vi.advanceTimersByTimeAsync(120000);
+            expect(command).not.toHaveBeenCalled();
+            await changeOptions({}, {data_query_interval: 2.5});
+            await vi.advanceTimersByTimeAsync(2500);
+            expect(command).toHaveBeenCalledExactlyOnceWith("manuSpecificTuya", "dataQuery", {});
+        });
+
+        it.each([{}, {dp: true}] as const)("keeps undeclared query polling disabled (%j)", async (args) => {
+            const {extension, device, command, start, changeOptions} = setup(args);
+            expect(extension.options.map((option) => option.name)).toEqual(["time_start"]);
+            expect(extension.fromZigbee.includes(tuya.fz.datapoints)).toBe("dp" in args);
+            expect(extension.toZigbee.includes(tuya.tz.datapoints)).toBe("dp" in args);
+            const otherTimer = {};
+            globalStore.putValue(device.ieeeAddr, "query_interval", otherTimer);
+            await start({data_query_interval: 1});
+            await changeOptions({data_query_interval: 1}, {data_query_interval: 2});
+            await vi.advanceTimersByTimeAsync(120000);
+            expect(command).not.toHaveBeenCalled();
+            expect(vi.getTimerCount()).toBe(0);
+            expect(globalStore.getValue(device.ieeeAddr, "query_interval")).toBe(otherTimer);
+        });
+
+        it("preserves explicitly configured fixed queries for non-DP devices without exposing an option", async () => {
+            const {extension, command, start} = setup({queryIntervalSeconds: 60});
+            expect(extension.options.map((option) => option.name)).toEqual(["time_start"]);
+            expect(extension.fromZigbee).not.toContain(tuya.fz.datapoints);
+            await start({data_query_interval: 0});
+            await vi.advanceTimersByTimeAsync(59999);
+            expect(command).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(command).toHaveBeenCalledExactlyOnceWith("manuSpecificTuya", "dataQuery", {});
+        });
+
+        it.each([0.1, maxIntervalSeconds])("accepts a valid interval of %s seconds", async (seconds) => {
+            const {command, start} = setup();
+            await start({data_query_interval: seconds});
+            await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
+            expect(command).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(command).toHaveBeenCalledExactlyOnceWith("manuSpecificTuya", "dataQuery", {});
+        });
+
+        it.each(invalidIntervals)("clears existing queries before rejecting interval %s", async (seconds) => {
+            const {command, start, changeOptions} = setup();
+            const enabled = {data_query_interval: 1};
+            const invalid = {data_query_interval: seconds};
+            await start(enabled);
+            await expect(changeOptions(enabled, invalid)).rejects.toThrow();
+            expect(vi.getTimerCount()).toBe(0);
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(command).not.toHaveBeenCalled();
+
+            const pending = Promise.withResolvers<Record<string, never>>();
+            command.mockReturnValueOnce(pending.promise);
+            await start(enabled);
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(command).toHaveBeenCalledTimes(1);
+            await expect(changeOptions(enabled, invalid)).rejects.toThrow();
+            pending.resolve({});
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(command).toHaveBeenCalledTimes(1);
+            expect(vi.getTimerCount()).toBe(0);
+        });
+
+        it.each([
+            {seconds: 60, disabled: 0},
+            {seconds: 15, disabled: -1},
+        ])("uses a $seconds-second default, accepts changes and disables with $disabled", async ({seconds, disabled}) => {
+            const {command, start, changeOptions} = setup({dp: true, queryIntervalSeconds: seconds});
+            await start();
+            await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
+            expect(command).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(command).toHaveBeenCalledExactlyOnceWith("manuSpecificTuya", "dataQuery", {});
+            await changeOptions({}, {data_query_interval: 2.5});
+            await vi.advanceTimersByTimeAsync(2499);
+            expect(command).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(command).toHaveBeenCalledTimes(2);
+            await changeOptions({data_query_interval: 2.5}, {data_query_interval: disabled});
+            await vi.advanceTimersByTimeAsync(120000);
+            expect(command).toHaveBeenCalledTimes(2);
+            await changeOptions({data_query_interval: disabled}, {});
+            await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
+            expect(command).toHaveBeenCalledTimes(2);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(command).toHaveBeenCalledTimes(3);
+        });
+
+        it.each([0, -1])("keeps announce/configure support and cannot restart an in-flight query after disabling with %s", async (disabled) => {
+            const {extension, command, start, changeOptions, announce} = setup({
+                dp: true,
+                queryOnConfigure: true,
+                queryOnDeviceAnnounce: true,
+                queryIntervalSeconds: 3,
+            });
+            expect(extension.configure).toContain(tuya.configureQuery);
+            expect(extension.fromZigbee).toContain(tuya.fz.datapoints);
+            expect(extension.toZigbee).toContain(tuya.tz.datapoints);
+            await announce();
+            expect(command).toHaveBeenCalledExactlyOnceWith("manuSpecificTuya", "dataQuery", {});
+            command.mockClear();
+            const pending = Promise.withResolvers<Record<string, never>>();
+            command.mockReturnValueOnce(pending.promise);
+            await start();
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(command).toHaveBeenCalledTimes(1);
+            await changeOptions({}, {data_query_interval: disabled});
+            pending.resolve({});
+            await vi.advanceTimersByTimeAsync(9000);
+            expect(command).toHaveBeenCalledTimes(1);
+            expect(vi.getTimerCount()).toBe(0);
+        });
+    });
+
     describe("tuyaWeatherForecast", () => {
         it("uses forecast fields 1 through 3 and includes their humidity in the payload", async () => {
             const {toZigbee} = tuya.modernExtend.tuyaWeatherForecast();
@@ -601,6 +750,81 @@ describe("lib/tuya", () => {
         });
     });
 
+    describe("TS0601_TZE284_gnpflcoq", () => {
+        let sequence = 0;
+        const setup = async () => {
+            const device = mockDevice({
+                modelID: "TS0601",
+                manufacturerName: "_TZE284_gnpflcoq",
+                ieeeAddr: "0x0000000000000009",
+                endpoints: [{ID: 1}],
+            });
+            const definition = await findByDevice(device);
+            return {device, definition, endpoint: device.getEndpoint(1)};
+        };
+
+        it("exposes sensitivity levels and the supported vacancy delay range", async () => {
+            const {device, definition} = await setup();
+            expect(definition.model).toBe("TS0601_TZE284_gnpflcoq");
+            const exposes = typeof definition.exposes === "function" ? definition.exposes(device, {}) : definition.exposes;
+            expect(exposes).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({property: "sensitivity", type: "enum", values: ["low", "middle", "high"]}),
+                    expect.objectContaining({property: "fading_time", type: "numeric", value_min: 10, value_max: 180, unit: "s"}),
+                ]),
+            );
+        });
+
+        it.each([
+            {key: "sensitivity", value: "low", dp: 9, datatype: 4, data: [0]},
+            {key: "sensitivity", value: "middle", dp: 9, datatype: 4, data: [1]},
+            {key: "sensitivity", value: "high", dp: 9, datatype: 4, data: [2]},
+            {key: "fading_time", value: 10, dp: 12, datatype: 2, data: [0, 0, 0, 10]},
+            {key: "fading_time", value: 180, dp: 12, datatype: 2, data: [0, 0, 0, 180]},
+        ])("writes and reads $key=$value using DP $dp", async ({key, value, dp, datatype, data}) => {
+            const {device, definition, endpoint} = await setup();
+            const meta: Tz.Meta = {
+                state: {},
+                device,
+                deviceExposesChanged: () => {},
+                message: {[key]: value},
+                mapped: definition,
+                options: {},
+                publish: null,
+                endpoint_name: null,
+            };
+            expect(definition.toZigbee).toContain(tuya.tz.datapoints);
+            await tuya.tz.datapoints.convertSet(endpoint, key, value, meta);
+            expect(endpoint.command).toHaveBeenCalledExactlyOnceWith(
+                "manuSpecificTuya",
+                "dataRequest",
+                expect.objectContaining({dpValues: [{dp, datatype, data: Buffer.from(data)}]}),
+                expect.anything(),
+            );
+            const msg = {
+                data: {dpValues: [{dp, datatype, data: Buffer.from(data)}]},
+                device,
+                endpoint,
+                meta: {zclTransactionSequenceNumber: ++sequence},
+            } as unknown as Fz.Message;
+            expect(definition.fromZigbee).toContain(tuya.fz.datapoints);
+            const result = await tuya.fz.datapoints.convert(definition, msg, null, {}, {state: {}, device, deviceExposesChanged: () => {}});
+            expect(result).toEqual({[key]: value});
+        });
+
+        it("does not interpret temperature compensation as vacancy delay", async () => {
+            const {device, definition, endpoint} = await setup();
+            const msg = {
+                data: {dpValues: [{dp: 102, datatype: 2, data: Buffer.from([0, 0, 0, 30])}]},
+                device,
+                endpoint,
+                meta: {zclTransactionSequenceNumber: ++sequence},
+            } as unknown as Fz.Message;
+            const result = await tuya.fz.datapoints.convert(definition, msg, null, {}, {state: {}, device, deviceExposesChanged: () => {}});
+            expect(result).toEqual({});
+        });
+    });
+
     describe("MTG075-ZB-RL distance_report (DP 116)", () => {
         const resolve = async (manufacturerName: string) => {
             const device = mockDevice({modelID: "TS0601", manufacturerName, endpoints: [{ID: 1}]});
@@ -793,6 +1017,157 @@ describe("lib/tuya", () => {
             );
         });
     });
+
+    describe("lightScene", () => {
+        const unit = (h: number, mode: tuya.TuyaLightSceneMode, speed: number): tuya.TuyaLightSceneUnit => ({
+            speed,
+            duration: speed,
+            mode,
+            h,
+            s: 1000,
+            v: 1000,
+            b: 0,
+            t: 0,
+        });
+
+        it("encodes a gradient scene", () => {
+            // Verified on a Skydance WZS5: red <-> blue, fading
+            const scene = {id: 6, units: [unit(0, tuya.TuyaLightSceneMode.Gradient, 30), unit(240, tuya.TuyaLightSceneMode.Gradient, 30)]};
+            expect(tuya.lightScene.encode(scene).toString("hex")).toStrictEqual("06031e1e00f0e8e800001e1ef0f0e8e80000");
+        });
+
+        it("encodes a jump scene", () => {
+            // Verified on a Skydance WZS5: red <-> blue, jumping
+            const scene = {id: 6, units: [unit(0, tuya.TuyaLightSceneMode.Jump, 70), unit(240, tuya.TuyaLightSceneMode.Jump, 70)]};
+            expect(tuya.lightScene.encode(scene).toString("hex")).toStrictEqual("0600c64600f0e8e80000c646f0f0e8e80000");
+        });
+
+        it("converts between the cloud and zigbee format", () => {
+            const cloud = "06464601000003e803e800000000464602012c03e801f400000000";
+            const scene = tuya.lightScene.fromCloudHex(cloud);
+            expect(scene.units[1]).toStrictEqual({speed: 70, duration: 70, mode: 2, h: 300, s: 1000, v: 500, b: 0, t: 0});
+            expect(tuya.lightScene.toCloudHex(tuya.lightScene.decode(tuya.lightScene.encode(scene)))).toStrictEqual(cloud);
+        });
+
+        it("round trips all effects", () => {
+            for (const units of Object.values(tuya.lightEffects.color)) {
+                const scene = {id: 1, units};
+                expect(tuya.lightScene.decode(tuya.lightScene.encode(scene))).toStrictEqual(scene);
+            }
+        });
+
+        it("rejects invalid scenes", () => {
+            expect(() => tuya.lightScene.fromCloudHex("0646")).toThrow("Scene must be Tuya cloud hex");
+            expect(() => tuya.lightScene.encode({id: 0, units: []})).toThrow("A scene needs 1-8 units");
+            expect(tuya.lightScene.decode(Buffer.from([1, 2, 3]))).toBeUndefined();
+        });
+    });
+
+    describe("Skydance WZS", () => {
+        const setup = async (modelID: string, manufacturerName: string) => {
+            const device = mockDevice({modelID, manufacturerName, endpoints: [{ID: 1}]});
+            const definition = await findByDevice(device);
+            const endpoint = device.getEndpoint(1);
+            const exposed = (definition.exposes as Definition["exposes"] & unknown[]).map((expose) => ("name" in expose ? expose.name : undefined));
+            const convertSet = async (key: string, value: unknown, state: KeyValueAny = {}) => {
+                const converter = definition.toZigbee.find((c) => c.key.includes(key));
+                return await converter.convertSet(endpoint, key, value, {
+                    device,
+                    mapped: definition,
+                    message: {[key]: value},
+                    options: {},
+                    state,
+                    endpoint_name: undefined,
+                    publish: () => {},
+                });
+            };
+            return {definition, endpoint, exposed, convertSet};
+        };
+        const wzs5 = () => setup("TS0505B", "_TZB210_3zfp8mki");
+        const wzs2 = () => setup("TS0502B", "_TZ3210_3fokyaq6");
+
+        it("exposes effects after the light for WZS5 and WZS2", async () => {
+            for (const {definition, exposed} of [await wzs5(), await wzs2()]) {
+                expect(exposed.filter((name) => name === "effect")).toHaveLength(1);
+                expect(exposed.indexOf("effect")).toBeGreaterThan(definition.exposes.findIndex((expose) => expose.type === "light"));
+                expect(exposed).toContain("scene_data");
+            }
+        });
+
+        it("plays an effect", async () => {
+            const {endpoint, convertSet} = await wzs5();
+            const result = await convertSet("effect", "police");
+            expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaSceneData", {data: expect.any(Buffer)});
+            expect(endpoint.command).toHaveBeenNthCalledWith(2, "lightingColorCtrl", "tuyaRgbMode", {enable: tuya.TuyaLightMode.Scene});
+            expect(result.state.effect).toStrictEqual("police");
+        });
+
+        it("plays custom scene data and refuses static scenes", async () => {
+            const {endpoint, convertSet} = await wzs5();
+            await convertSet("scene_data", "06 1e1e02 0000 03e8 03e8 0000 0000 1e1e02 00f0 03e8 03e8 0000 0000");
+            expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaSceneData", {
+                data: Buffer.from("06031e1e00f0e8e800001e1ef0f0e8e80000", "hex"),
+            });
+            await expect(convertSet("scene_data", "00 0e0d00 0000 0000 0000 00c8 0000")).rejects.toThrow("Static scenes are not supported");
+        });
+
+        it("stops the effect", async () => {
+            const {endpoint, convertSet} = await wzs5();
+            await convertSet("effect", "stop", {color_mode: "color_temp"});
+            expect(endpoint.command).toHaveBeenCalledWith("lightingColorCtrl", "tuyaRgbMode", {enable: tuya.TuyaLightMode.White});
+        });
+
+        it("restores the color when the effect stops", async () => {
+            const {endpoint, convertSet} = await wzs5();
+            await convertSet("effect", "stop", {effect: "rainbow", color_mode: "hs", color: {hue: 120, saturation: 100}, brightness: 200});
+            expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaRgbMode", {enable: tuya.TuyaLightMode.Color});
+            expect(endpoint.command).toHaveBeenCalledTimes(3);
+            expect(vi.mocked(endpoint.command).mock.calls[1][1]).toStrictEqual("moveToHueAndSaturation");
+            expect(vi.mocked(endpoint.command).mock.calls[2][1]).toStrictEqual("tuyaMoveToHueAndSaturationBrightness2");
+            expect(vi.mocked(endpoint.command).mock.calls[2][2]).toStrictEqual({brightness: 787, hue: 120, saturation: 1000});
+        });
+
+        it("leaves the effect when a color is set", async () => {
+            const {endpoint, convertSet} = await wzs5();
+            const result = await convertSet("color", {hue: 120, saturation: 100}, {effect: "rainbow"});
+            expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaRgbMode", {enable: tuya.TuyaLightMode.Color});
+            expect(result.state.effect).toStrictEqual("stop");
+        });
+
+        it("does not expose power on behavior and do not disturb for WZS5", async () => {
+            const {definition, exposed} = await wzs5();
+            expect(definition.model).toStrictEqual("WZS5");
+            expect(exposed).not.toContain("color_power_on_behavior");
+            expect(exposed).not.toContain("do_not_disturb");
+        });
+
+        it("exposes power on behavior and do not disturb for WZS2", async () => {
+            const {definition, exposed} = await wzs2();
+            expect(definition.model).toStrictEqual("WZS2");
+            expect(exposed).toContain("color_power_on_behavior");
+            expect(exposed).toContain("do_not_disturb");
+        });
+
+        it("stores the current color temperature as customized power on state", async () => {
+            const {endpoint, convertSet} = await wzs2();
+            await convertSet("color_power_on_behavior", "customized", {brightness: 127, color_mode: "color_temp", color_temp: 153});
+            expect(endpoint.command).toHaveBeenCalledWith("lightingColorCtrl", "tuyaOnStartUp", {
+                mode: 512,
+                data: [0, 0, 0, 0, 0, 0, 0x01, 0xf4, 0x03, 0xe8],
+            });
+        });
+
+        it("stores the current color as customized power on state", async () => {
+            const {endpoint} = await wzs2();
+            const converter = tuya.modernExtend.tuyaLight({color: true}).toZigbee.find((c) => c.key.includes("color_power_on_behavior"));
+            const state = {brightness: 254, color_mode: "hs", color: {hue: 200, saturation: 50}};
+            await converter.convertSet(endpoint, "color_power_on_behavior", "customized", {state} as unknown as Tz.Meta);
+            expect(endpoint.command).toHaveBeenCalledWith("lightingColorCtrl", "tuyaOnStartUp", {
+                mode: 512,
+                data: [0x00, 0xc8, 0x01, 0xf4, 0x03, 0xe8, 0, 0, 0, 0],
+            });
+        });
+    });
 });
 
 describe("legacy.fz.moes_thermostat", () => {
@@ -890,6 +1265,22 @@ describe("Tuya ME201WZ", () => {
         const me202wz = {liquid_depth: 1.19, liquid_level_percent: 94, installation_height: 0.17, liquid_depth_max: 1.26};
         expect(convert(reading(40, 32, 1), me202wz, {})).toStrictEqual({liquid_depth: 0.4, liquid_level_percent: 32, liquid_state: "low"});
         expect(convert(reading(-110, 0, 1), me202wz, {})).toStrictEqual({});
+    });
+
+    it("computes the percentage on the ME202WZ, which never reports DP 22", async () => {
+        const {convert} = await setup("_TZE284_mxujdmxo");
+        const me202wz = {liquid_depth: 1.19, liquid_level_percent: 94, liquid_depth_max: 1.26};
+        // The ME202WZ only reports the depth (DP 2)
+        expect(convert([tuya.dpValueFromNumberValue(2, 115)], me202wz, {})).toStrictEqual({liquid_depth: 1.15, liquid_level_percent: 91});
+        // A stale DP 22 is ignored
+        expect(convert([tuya.dpValueFromNumberValue(2, 40), tuya.dpValueFromNumberValue(22, 94)], me202wz, {})).toStrictEqual({
+            liquid_depth: 0.4,
+            liquid_level_percent: 32,
+        });
+        // Capped at 100 %
+        expect(convert([tuya.dpValueFromNumberValue(2, 127)], me202wz, {})).toStrictEqual({liquid_depth: 1.27, liquid_level_percent: 100});
+        // No percentage until liquid_depth_max is known
+        expect(convert([tuya.dpValueFromNumberValue(2, 115)], {}, {})).toStrictEqual({liquid_depth: 1.15});
     });
 
     it("accepts a sudden change once it has been read steadily for 12 hours", async () => {

@@ -65,6 +65,7 @@ import {
 } from "./utils";
 
 const NS = "zhc:modernextend";
+const MAX_POLL_INTERVAL_SECONDS = 20 * 24 * 60 * 60;
 
 const IAS_EXPOSE_LOOKUP = {
     occupancy: e.binary("occupancy", ea.STATE, true, false).withDescription("Indicates whether the device detected occupancy"),
@@ -791,12 +792,16 @@ export function poll(args: {
     const onEvent: OnEvent.Handler[] = [
         (event) => {
             if (event.type === "start" || (event.type === "deviceOptionsChanged" && event.data.from[optionKey] !== event.data.to[optionKey])) {
+                clearTimeout(globalStore.getValue(event.data.device.ieeeAddr, args.key));
+                globalStore.clearValue(event.data.device.ieeeAddr, args.key);
+
                 let seconds = args.defaultIntervalSeconds;
                 if (args.option) {
                     seconds = toNumber(event.data.options[optionKey] ?? args.defaultIntervalSeconds, optionKey);
                 }
-
-                clearTimeout(globalStore.getValue(event.data.device.ieeeAddr, args.key));
+                if (!Number.isFinite(seconds) || seconds > MAX_POLL_INTERVAL_SECONDS) {
+                    throw new Error(`${optionKey} must be finite and no greater than ${MAX_POLL_INTERVAL_SECONDS} seconds`);
+                }
 
                 if (seconds <= 0 || event.data.options.disabled) {
                     logger.debug(
@@ -1055,6 +1060,7 @@ export function windSpeed(args: Partial<NumericArgs<"msWindSpeed">> = {}) {
 }
 
 export interface OccupancyArgs {
+    description?: string;
     pirConfig?: ("otu_delay" | "uto_delay" | "uto_threshold")[];
     ultrasonicConfig?: ("otu_delay" | "uto_delay" | "uto_threshold")[];
     contactConfig?: ("otu_delay" | "uto_delay" | "uto_threshold")[];
@@ -1064,6 +1070,7 @@ export interface OccupancyArgs {
 }
 export function occupancy(args: OccupancyArgs = {}): ModernExtend {
     const {
+        description,
         reporting = true,
         reportingConfig = {min: "MIN", max: "1_HOUR", change: 0},
         pirConfig = undefined,
@@ -1072,7 +1079,11 @@ export function occupancy(args: OccupancyArgs = {}): ModernExtend {
         endpointNames = undefined,
     } = args;
 
-    const exposes: (Expose | DefinitionExposesFunction)[] = exposeEndpoints(e.occupancy().withAccess(ea.STATE_GET), endpointNames);
+    const occupancyExpose = e.occupancy().withAccess(ea.STATE_GET);
+    if (description !== undefined) {
+        occupancyExpose.withDescription(description);
+    }
+    const exposes: (Expose | DefinitionExposesFunction)[] = exposeEndpoints(occupancyExpose, endpointNames);
 
     const fromZigbee: Fz.Converter<"msOccupancySensing">[] = [
         {
