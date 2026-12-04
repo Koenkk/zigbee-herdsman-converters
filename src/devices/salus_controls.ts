@@ -12,6 +12,27 @@ import * as utils from "../lib/utils";
 const e = exposes.presets;
 const ea = exposes.access;
 
+const settingsLength = 48;
+const settingsTimeout = 30_000;
+const heatControl = ["itlc_ufh", "itlc_rad", "itlc_elect", "span_0.25", "span_0.5", "thb_actuator"];
+const displayResolutions = [0.5, 0.1];
+const zoneKeys = Array.from({length: 8}, (_, index) => `zone_${index + 1}`);
+const zoneTableRequest = [0x7e, 0xaa, 0xaa, 0xa8, 0x80, 0x00, 0x00, 0x00, 0x78];
+const zoneTableHeaderLength = 10;
+const zoneSlotLength = 3;
+
+const settings = {
+    frost_setpoint: {offset: 6, min: 5, max: 35, description: "Standby heating setpoint"},
+    temperature_offset: {offset: 3, min: -3.5, max: 3.5, description: "Room temperature calibration"},
+    min_heat_setpoint: {offset: 24, min: 5, max: 39.5, description: "Minimum heating setpoint"},
+    max_heat_setpoint: {offset: 22, min: 5.5, max: 40, description: "Maximum heating setpoint"},
+} as const;
+const displayResolutionOffset = 11;
+const heatControlOffset = 12;
+
+const settingsQueue = new WeakMap<Zh.Device, Promise<unknown>>();
+const settingsRequests = new WeakMap<Zh.Device, {payload: Buffer; acknowledge: () => void; record?: (record: Buffer) => void}>();
+
 interface Salus {
     attributes: {
         frostSetpoint: number;
@@ -39,8 +60,14 @@ interface Salus {
 
 interface SalusIt600 {
     attributes: never;
-    commands: {syncRequest: {payload: Buffer}};
-    commandResponses: {syncRequest: {payload: Buffer}; record: {payload: Buffer}; write: {payload: Buffer}; syncResponse: {payload: Buffer}};
+    commands: {syncRequest: {payload: Buffer}; echo: {payload: Buffer}};
+    commandResponses: {
+        syncRequest: {payload: Buffer};
+        record: {payload: Buffer};
+        write: {payload: Buffer};
+        echo: {payload: Buffer};
+        syncResponse: {payload: Buffer};
+    };
 }
 
 const fzLocal = {
@@ -89,10 +116,54 @@ const fzLocal = {
             return result;
         },
     } satisfies Fz.Converter<"manuSpecificSalusIt600", SalusIt600, "commandRecord">,
+    it600_settings: {
+        cluster: "manuSpecificSalusIt600",
+        type: "commandRecord",
+        convert: (model, msg) => {
+            const record = msg.data.payload;
+            if (record[0] !== 0x72 || record.length < settingsLength) return;
+            settingsRequests.get(msg.device)?.record?.(Buffer.from(record));
+            const state: KeyValueAny = {};
+            for (const [key, {offset}] of Object.entries(settings)) {
+                const value = readSettingsTemperature(record, offset, key === "temperature_offset");
+                if (Number.isFinite(value)) state[key] = value;
+            }
+            const control = heatControl[record[heatControlOffset]];
+            if (control !== undefined) state.heat_control = control;
+            const resolution = displayResolutions[record[displayResolutionOffset]];
+            if (resolution !== undefined) state.display_resolution = resolution;
+            return state;
+        },
+    } satisfies Fz.Converter<"manuSpecificSalusIt600", SalusIt600, "commandRecord">,
+    it600_settings_echo: {
+        cluster: "manuSpecificSalusIt600",
+        type: "commandEcho",
+        convert: (model, msg) => {
+            const request = settingsRequests.get(msg.device);
+            if (request?.payload.equals(msg.data.payload)) request.acknowledge();
+        },
+    } satisfies Fz.Converter<"manuSpecificSalusIt600", SalusIt600, "commandEcho">,
+    it600_zone_table: {
+        cluster: "manuSpecificSalusIt600",
+        type: "commandEcho",
+        convert: (model, msg) => {
+            const payload = msg.data.payload;
+            if (payload.length < zoneTableHeaderLength + zoneKeys.length * zoneSlotLength || payload.toString("ascii", 1, 4) !== "B70") return;
+            const deviceModel = msg.device.constructor as {byNetworkAddress?: (address: number) => Zh.Device | undefined};
+            return Object.fromEntries(
+                zoneKeys.map((key, index) => {
+                    const address = payload.readUInt16BE(zoneTableHeaderLength + index * zoneSlotLength);
+                    if (address === 0xffff) return [key, null];
+                    return [key, deviceModel.byNetworkAddress?.(address)?.ieeeAddr ?? `0x${address.toString(16).padStart(4, "0")}`];
+                }),
+            );
+        },
+    } satisfies Fz.Converter<"manuSpecificSalusIt600", SalusIt600, "commandEcho">,
 };
 
 // iT600 protocol: https://github.com/mikkelke/salus-zigbee/blob/main/PROTOCOL.md
 const it600Payload = [{name: "payload", type: Zcl.BuffaloZclDataType.BUFFER}];
+const it600Echo = {name: "echo", ID: 0x33, parameters: it600Payload};
 let it600Handle = 0;
 
 const salusExtend = {
@@ -114,11 +185,12 @@ const salusExtend = {
             manufacturerCode: Zcl.ManufacturerCode.COMPUTIME,
             attributes: {},
             // The wiring centre sends client to server, the thermostat server to client.
-            commands: {syncRequest: {name: "syncRequest", ID: 0x10, parameters: it600Payload}},
+            commands: {syncRequest: {name: "syncRequest", ID: 0x10, parameters: it600Payload}, echo: it600Echo},
             commandsResponse: {
                 syncRequest: {name: "syncRequest", ID: 0x10, parameters: it600Payload},
                 record: {name: "record", ID: 0x31, parameters: it600Payload},
                 write: {name: "write", ID: 0x32, parameters: it600Payload},
+                echo: it600Echo,
                 syncResponse: {name: "syncResponse", ID: 0x81, parameters: it600Payload},
             },
         }),
@@ -157,12 +229,144 @@ const salusExtend = {
     },
 };
 
-async function it600Write(endpoint: Zh.Endpoint, command: string, ...args: number[]) {
+function it600WritePayload(command: string, args: readonly number[]) {
     // Handles 1-127, the device uses the others for its own reports
     it600Handle = (it600Handle % 0x7f) + 1;
-    const payload = Buffer.from([it600Handle, ...Buffer.from(command), ...args]);
-    await endpoint.commandResponse<"manuSpecificSalusIt600", "write", SalusIt600>("manuSpecificSalusIt600", "write", {payload});
+    return Buffer.from([it600Handle, ...Buffer.from(command), ...args]);
 }
+
+async function it600Send(endpoint: Zh.Endpoint, payload: Buffer, immediate = false) {
+    await endpoint.commandResponse<"manuSpecificSalusIt600", "write", SalusIt600>(
+        "manuSpecificSalusIt600",
+        "write",
+        {payload},
+        immediate ? {disableDefaultResponse: true, sendPolicy: "immediate"} : undefined,
+    );
+}
+
+async function it600Write(endpoint: Zh.Endpoint, command: string, ...args: number[]) {
+    await it600Send(endpoint, it600WritePayload(command, args));
+}
+
+function requestZoneTable(endpoint: Zh.Endpoint) {
+    return it600Write(endpoint, "B70", ...zoneTableRequest);
+}
+
+function readSettingsTemperature(record: Buffer, offset: number, signed: boolean) {
+    const sign = signed && (record[offset] & 0x80) !== 0 ? -1 : 1;
+    const high = signed ? record[offset] & 0x7f : record[offset];
+    const low = record[offset + 1];
+    const validBcd = (byte: number) => byte >> 4 <= 9 && (byte & 0x0f) <= 9;
+    if (!validBcd(high) || !validBcd(low)) return Number.NaN;
+    const bcd = (byte: number) => (byte >> 4) * 10 + (byte & 0x0f);
+    return sign * (bcd(high) + bcd(low) / 100) || 0;
+}
+
+function writeSettingsTemperature(record: Buffer, offset: number, temperature: number) {
+    const hundredths = Math.round(Math.abs(temperature) * 100);
+    const bcd = (part: number) => (Math.floor(part / 10) << 4) | (part % 10);
+    record[offset] = bcd(Math.floor(hundredths / 100)) | (temperature < 0 ? 0x80 : 0);
+    record[offset + 1] = bcd(hundredths % 100);
+}
+
+function queueSettings<T>(endpoint: Zh.Endpoint, action: () => Promise<T>): Promise<T> {
+    const device = endpoint.getDevice();
+    const previous = settingsQueue.get(device) ?? Promise.resolve();
+    const next = previous.then(action, action);
+    settingsQueue.set(device, next);
+    return next;
+}
+
+async function sendSettingsCommand(endpoint: Zh.Endpoint, command: "B74" | "B11", args: readonly number[]) {
+    const device = endpoint.getDevice();
+    const payload = it600WritePayload(command, args);
+    const echo = Promise.withResolvers<void>();
+    const record = command === "B74" ? Promise.withResolvers<Buffer>() : undefined;
+    settingsRequests.set(device, {payload, acknowledge: echo.resolve, record: record?.resolve});
+    let timer: ReturnType<typeof setTimeout>;
+    try {
+        const timeout = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`No ${command} response from ${device.ieeeAddr}`)), settingsTimeout);
+        });
+        const [, , response] = await Promise.race([Promise.all([it600Send(endpoint, payload, true), echo.promise, record?.promise]), timeout]);
+        return response;
+    } finally {
+        clearTimeout(timer);
+        settingsRequests.delete(device);
+    }
+}
+
+function readIt600Settings(endpoint: Zh.Endpoint) {
+    return sendSettingsCommand(endpoint, "B74", [0, 0, 0, 0, 0]);
+}
+
+function settingsChange(key: string, value: unknown) {
+    if (key === "heat_control") {
+        utils.assertString(value, key);
+        const code = heatControl.indexOf(value);
+        if (code === -1) throw new Error(`${key} must be one of ${heatControl.join(", ")}`);
+        return {offset: heatControlOffset, bytes: Buffer.of(code)};
+    }
+    const number = utils.toNumber(value, key);
+    if (key === "display_resolution") {
+        const code = displayResolutions.indexOf(number);
+        if (code === -1) throw new Error(`${key} must be 0.1 or 0.5`);
+        return {offset: displayResolutionOffset, bytes: Buffer.of(code)};
+    }
+    const field = settings[key as keyof typeof settings];
+    const temperature = Math.round(number * 2) / 2;
+    if (temperature < field.min || temperature > field.max) {
+        throw new Error(`${key} must be between ${field.min} and ${field.max}`);
+    }
+    const bytes = Buffer.alloc(2);
+    writeSettingsTemperature(bytes, 0, temperature);
+    return {offset: field.offset, bytes, temperature};
+}
+
+const settingsConverters = [...Object.keys(settings), "heat_control", "display_resolution"].map(
+    (setting): Tz.Converter => ({
+        key: [setting],
+        convertSet: async (entity, key, value) => {
+            utils.assertEndpoint(entity);
+            const {offset, bytes, temperature} = settingsChange(key, value);
+            await queueSettings(entity, async () => {
+                const record = await readIt600Settings(entity);
+                // Bytes 40 and 41 encode the PIN using the counter at byte 1.
+                const counter = record[1];
+                const pinHigh = (record[40] - 2 * counter) & 0xff;
+                const pinLow = (record[41] + (counter >> 2)) & 0xff;
+                if (pinHigh !== 0xff || pinLow !== 0xff) throw new Error("Settings cannot be written while the thermostat has a PIN");
+                if (key === "min_heat_setpoint") {
+                    const maximum = readSettingsTemperature(record, settings.max_heat_setpoint.offset, false);
+                    if (!Number.isFinite(maximum) || temperature > maximum - 0.5) {
+                        throw new Error("Minimum heating setpoint must be at least 0.5 °C below the maximum");
+                    }
+                }
+                if (key === "max_heat_setpoint") {
+                    const minimum = readSettingsTemperature(record, settings.min_heat_setpoint.offset, false);
+                    if (!Number.isFinite(minimum) || temperature < minimum + 0.5) {
+                        throw new Error("Maximum heating setpoint must be at least 0.5 °C above the minimum");
+                    }
+                }
+                record.set(bytes, offset);
+                // Use a user-only write for frost and offset and re-encode the no-PIN value.
+                record[0] = key === "frost_setpoint" || key === "temperature_offset" ? 0x72 : 0x73;
+                record[1] = 0x01;
+                record[40] = 0x01;
+                record[41] = 0xff;
+                await sendSettingsCommand(entity, "B11", [...record.subarray(0, settingsLength)]);
+                const verified = await readIt600Settings(entity);
+                if (!verified.subarray(offset, offset + bytes.length).equals(bytes)) {
+                    throw new Error(`The thermostat did not apply ${key}`);
+                }
+            });
+        },
+        convertGet: async (entity) => {
+            utils.assertEndpoint(entity);
+            await queueSettings(entity, () => readIt600Settings(entity));
+        },
+    }),
+);
 
 const tzLocal = {
     it600_system_mode: {
@@ -194,6 +398,13 @@ const tzLocal = {
             utils.assertEndpoint(entity);
             await it600Write(entity, "B03", 0, 0, value === "LOCK" ? 0x41 : 0x42, ...Array(10).fill(0));
             return {state: {child_lock: value}};
+        },
+    } satisfies Tz.Converter,
+    it600_zone_table: {
+        key: zoneKeys,
+        convertGet: async (entity) => {
+            utils.assertEndpoint(entity);
+            await requestZoneTable(entity);
         },
     } satisfies Tz.Converter,
     it600_wiring_centre_zones: {
@@ -404,8 +615,14 @@ export const definitions: DefinitionWithExtend[] = [
             salusExtend.it600Sync(0x20, 9),
             m.forcePowerSource({powerSource: "Battery"}),
         ],
-        fromZigbee: [fzLocal.it600_status],
-        toZigbee: [tzLocal.it600_system_mode, tzLocal.it600_setpoint, tzLocal.it600_child_lock, tzLocal.it600_wiring_centre_zones],
+        fromZigbee: [fzLocal.it600_status, fzLocal.it600_settings, fzLocal.it600_settings_echo],
+        toZigbee: [
+            tzLocal.it600_system_mode,
+            tzLocal.it600_setpoint,
+            tzLocal.it600_child_lock,
+            tzLocal.it600_wiring_centre_zones,
+            ...settingsConverters,
+        ],
         exposes: [
             e
                 .climate()
@@ -416,6 +633,17 @@ export const definitions: DefinitionWithExtend[] = [
             e.humidity(),
             e.battery(),
             e.child_lock(),
+            ...Object.entries(settings).map(([key, {min, max, description}]) =>
+                e.numeric(key, ea.ALL).withUnit("°C").withValueMin(min).withValueMax(max).withValueStep(0.5).withDescription(description),
+            ),
+            e.enum("heat_control", ea.ALL, heatControl).withDescription("Heat control algorithm"),
+            e
+                .numeric("display_resolution", ea.ALL)
+                .withUnit("°C")
+                .withValueMin(0.1)
+                .withValueMax(0.5)
+                .withValueStep(0.4)
+                .withDescription("Temperature step shown on the display"),
             e
                 .list("wiring_centre_zones", ea.SET, e.numeric("zone", ea.SET).withValueMin(1).withValueMax(8))
                 .withDescription("Pairs the thermostat with these wiring centre zones, taking them over from any other thermostat"),
@@ -462,6 +690,11 @@ export const definitions: DefinitionWithExtend[] = [
             salusExtend.it600Sync(1, 8),
             m.forcePowerSource({powerSource: "Mains (single phase)"}),
         ],
+        fromZigbee: [fzLocal.it600_zone_table],
+        toZigbee: [tzLocal.it600_zone_table],
+        exposes: zoneKeys.map((key, index) =>
+            e.text(key, ea.STATE_GET).withDescription(`Thermostat address in zone ${index + 1}, or null if the zone is free`),
+        ),
         onEvent: (event) => {
             // Needed for the zone pairing of the thermostats
             if (event.type === "start") globalStore.putValue("salusIt600", "wiringCentre", event.data.device);
