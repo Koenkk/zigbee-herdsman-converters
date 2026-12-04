@@ -527,4 +527,28 @@ export const definitions: DefinitionWithExtend[] = [
         description: "ENKI LEXMAN Vizzini ENKI D40",
         extend: [m.light({colorTemp: {range: [153, 370]}, color: {modes: ["xy", "hs"], enhancedHue: true}})],
     },
+    {
+        zigbeeModel: ["Equation Smart Heater"],
+        model: "96820343",
+        vendor: "ADEO",
+        description: "Equation Fuji connected dry-inertia radiator",
+        extend: [
+            m.identify(),
+            m.thermostat({
+                localTemperature: {},
+                localTemperatureCalibration: {values: true},
+                setpoints: {values: {occupiedHeatingSetpoint: {min: 7, max: 30, step: 0.5}}},
+                systemMode: {values: ["off", "heat"]},
+                runningState: {values: ["idle", "heat"]},
+            }),
+            m.thermostatUi(),
+            m.electricityMeter({
+                power: {divisor: 1, multiplier: 1},
+                energy: {divisor: 1000, multiplier: 1},
+                voltage: false,
+                current: false,
+            }),
+        ],
+        ota: true,
+    },
 ];
