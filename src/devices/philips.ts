@@ -5308,4 +5308,11 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Hue white and color ambiance slim downlight 4 inch",
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
     },
+    {
+        zigbeeModel: ["LCD013"],
+        model: "929004291001",
+        vendor: "Philips",
+        description: "Hue Slim recessed light 90mm (White)",
+        extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
+    },
 ];
