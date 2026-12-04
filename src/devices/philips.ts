@@ -3419,7 +3419,14 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Hue wired dimmer switch",
         ota: true,
         endpoint: () => ({default: 11}),
-        extend: [m.identify(), philips.m.light({configureReporting: true})],
+        fromZigbee: [philips.fz.hue_wall_switch_device_mode],
+        toZigbee: [philips.tz.hue_wall_switch_device_mode],
+        exposes: [
+            e
+                .enum("device_mode", ea.ALL, ["single_rocker", "single_push_button", "dual_rocker", "dual_push_button"])
+                .withDescription("Type of the connected wall switch (rocker or push button)"),
+        ],
+        extend: [philips.m.addPhilipsGenBasicCluster(), m.identify(), philips.m.light({configureReporting: true})],
     },
     {
         zigbeeModel: ["LLC014"],
