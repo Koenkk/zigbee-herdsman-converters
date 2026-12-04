@@ -1166,10 +1166,13 @@ const philipsTz = {
             utils.assertString(value);
             const values = ["single_rocker", "single_push_button", "dual_rocker", "dual_push_button"];
             utils.validateValue(value, values);
-            await entity.write("genBasic", {52: {value: values.indexOf(value), type: 48}}, manufacturerOptions);
+            const endpoint = meta.device.getEndpoint(1);
+            await endpoint.write("genBasic", {52: {value: values.indexOf(value), type: 48}}, manufacturerOptions);
+            return {state: {device_mode: value}};
         },
         convertGet: async (entity, key, meta) => {
-            await entity.read<"genBasic", PhilipsGenBasic>("genBasic", ["deviceMode"], manufacturerOptions);
+            const endpoint = meta.device.getEndpoint(1);
+            await endpoint.read<"genBasic", PhilipsGenBasic>("genBasic", ["deviceMode"], manufacturerOptions);
         },
     } satisfies Tz.Converter,
 };
