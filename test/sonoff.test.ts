@@ -1,6 +1,6 @@
 import type {Mock} from "vitest";
 import {beforeEach, describe, expect, it, vi} from "vitest";
-import type {Models as ZHModels} from "zigbee-herdsman";
+import {Zcl, type Models as ZHModels} from "zigbee-herdsman";
 import {findByDevice} from "../src/index";
 import type {Definition, Fz, Tz} from "../src/lib/types";
 import {mockDevice} from "./utils";
@@ -1208,5 +1208,102 @@ describe("SONOFF overload protection reports", () => {
         });
         expect(report(1, 0)).toMatchObject({max_current: 0});
         expect(report(1, 2500)).toMatchObject({max_current: 2.5});
+    });
+});
+
+describe("SONOFF inching control", () => {
+    const manufacturerOptions = {manufacturerCode: Zcl.ManufacturerCode.SHENZHEN_COOLKIT_TECHNOLOGY_CO_LTD};
+
+    const setup = async (modelID: string, endpointIDs: number[]) => {
+        const device = await findByDevice(mockDevice({modelID, endpoints: endpointIDs.map((id) => ({ID: id}))}));
+        const commandFn = vi.fn();
+        const endpoint = {command: commandFn} as unknown as ZHModels.Endpoint;
+        const converter = device.toZigbee.find((c) => c.key.includes("inching_control_set"));
+        const set = (value: unknown, endpointName?: string) =>
+            converter.convertSet(endpoint, "inching_control_set", value, {endpoint_name: endpointName, state: {}} as unknown as Tz.Meta);
+        return {commandFn, set};
+    };
+
+    // Payload: Cmd, SubCmd, Length, SeqNum, Mode, Channel, Timeout LE (half seconds), Reserve x2, XOR checksum
+    it.each([
+        ["ENABLE", "OFF", 0.5, [0x01, 0x17, 0x07, 0x80, 0x80, 0x00, 0x01, 0x00, 0x00, 0x00, 0x10]],
+        ["ENABLE", "ON", 0.5, [0x01, 0x17, 0x07, 0x80, 0x81, 0x00, 0x01, 0x00, 0x00, 0x00, 0x11]],
+        ["DISABLE", "OFF", 0.5, [0x01, 0x17, 0x07, 0x80, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x90]],
+        ["DISABLE", "ON", 0.5, [0x01, 0x17, 0x07, 0x80, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x91]],
+        ["ENABLE", "OFF", 30, [0x01, 0x17, 0x07, 0x80, 0x80, 0x00, 0x3c, 0x00, 0x00, 0x00, 0x2d]],
+        ["ENABLE", "OFF", 3599.5, [0x01, 0x17, 0x07, 0x80, 0x80, 0x00, 0x1f, 0x1c, 0x00, 0x00, 0x12]],
+    ])("ZBMINIR2: sends %s / mode %s / %ss", async (control, mode, time, payload) => {
+        const {commandFn, set} = await setup("ZBMINIR2", [1]);
+
+        await set({inching_control: control, inching_mode: mode, inching_time: time});
+
+        expect(commandFn).toHaveBeenCalledWith("customClusterEwelink", "protocolData", {data: payload}, manufacturerOptions);
+    });
+
+    it("MINI-ZBD (white label) uses the same converter", async () => {
+        const {commandFn, set} = await setup("MINI-ZBD", [1]);
+
+        await set({inching_control: "ENABLE", inching_mode: "OFF", inching_time: 0.5});
+
+        expect(commandFn).toHaveBeenCalledWith(
+            "customClusterEwelink",
+            "protocolData",
+            {data: [0x01, 0x17, 0x07, 0x80, 0x80, 0x00, 0x01, 0x00, 0x00, 0x00, 0x10]},
+            manufacturerOptions,
+        );
+    });
+
+    it("reports only valid expose values as state", async () => {
+        const {set} = await setup("ZBMINIR2", [1]);
+
+        const result = await set({inching_control: "ENABLE", inching_mode: "OFF", inching_time: 0.5});
+
+        expect(result).toEqual({state: {inching_control_set: {inching_control: "ENABLE", inching_mode: "OFF", inching_time: 0.5}}});
+    });
+
+    it("defaults a missing inching_mode to ON and reports it", async () => {
+        const {commandFn, set} = await setup("ZBMINIR2", [1]);
+
+        const result = await set({inching_control: "ENABLE", inching_time: 0.5});
+
+        expect(commandFn).toHaveBeenCalledWith(
+            "customClusterEwelink",
+            "protocolData",
+            {data: [0x01, 0x17, 0x07, 0x80, 0x81, 0x00, 0x01, 0x00, 0x00, 0x00, 0x11]},
+            manufacturerOptions,
+        );
+        expect(result).toEqual({state: {inching_control_set: {inching_control: "ENABLE", inching_mode: "ON", inching_time: 0.5}}});
+    });
+
+    it.each([
+        ["ON", {inching_control: "ON", inching_mode: "OFF", inching_time: 0.5}],
+        ["OFF", {inching_control: "OFF", inching_mode: "OFF", inching_time: 0.5}],
+        ["missing", {inching_mode: "OFF", inching_time: 0.5}],
+    ])("rejects inching_control %s instead of silently enabling inching", async (_, value) => {
+        const {commandFn, set} = await setup("ZBMINIR2", [1]);
+
+        await expect(set(value)).rejects.toThrow("choose between: ENABLE,DISABLE");
+        expect(commandFn).not.toHaveBeenCalled();
+    });
+
+    it("rejects an invalid inching_mode", async () => {
+        const {commandFn, set} = await setup("ZBMINIR2", [1]);
+
+        await expect(set({inching_control: "ENABLE", inching_mode: "ENABLE", inching_time: 0.5})).rejects.toThrow("choose between: ON,OFF");
+        expect(commandFn).not.toHaveBeenCalled();
+    });
+
+    it("MINI-ZB2GS: uses per-endpoint keys and channel byte", async () => {
+        const {commandFn, set} = await setup("MINI-ZB2GS", [1, 2]);
+
+        const result = await set({inching_control_l2: "ENABLE", inching_mode_l2: "OFF", inching_time_l2: 0.5}, "l2");
+
+        expect(commandFn).toHaveBeenCalledWith(
+            "customClusterEwelink",
+            "protocolData",
+            {data: [0x01, 0x17, 0x07, 0x80, 0x80, 0x01, 0x01, 0x00, 0x00, 0x00, 0x11]},
+            manufacturerOptions,
+        );
+        expect(result).toEqual({state: {inching_control_set: {inching_control_l2: "ENABLE", inching_mode_l2: "OFF", inching_time_l2: 0.5}}});
     });
 });
