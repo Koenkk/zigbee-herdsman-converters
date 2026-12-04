@@ -985,6 +985,138 @@ describe("lib/tuya", () => {
         });
     });
 
+    describe("Tuya inching", () => {
+        beforeEach(() => globalStore.clear());
+
+        const records = [1, 0, 60, 3, 0, 1, 4, 1, 0, 7, 255, 255];
+        const value = {
+            inching_control_1: "ENABLE",
+            inching_time_1: 60,
+            inching_control_2: "ENABLE",
+            inching_time_2: 1,
+            inching_control_3: "DISABLE",
+            inching_time_3: 256,
+            inching_control_4: "ENABLE",
+            inching_time_4: 65535,
+        };
+
+        it("encodes and decodes channel 4 as records 6/7", () => {
+            expect(Buffer.from(tuya.valueConverter.inchingSwitch.to(value), "base64")).toStrictEqual(Buffer.from(records));
+            expect(tuya.valueConverter.inchingSwitch.from(Buffer.from(records).toString("base64"))).toStrictEqual(value);
+        });
+
+        async function switchModule(state: KeyValue = {inching_control_set: value}) {
+            const device = mockDevice({
+                modelID: "TS0004",
+                manufacturerName: "_TZ3000_uz6ibhib",
+                endpoints: [{ID: 1, inputClusterIDs: [6, 0xe000, 0xe001]}, {ID: 2}, {ID: 3}, {ID: 4}],
+            });
+            const definition = await findByDevice(device);
+            const meta: Tz.Meta = {
+                device,
+                mapped: definition,
+                state,
+                message: {},
+                options: {},
+                publish: vi.fn(),
+                deviceExposesChanged: vi.fn(),
+                endpoint_name: undefined,
+            };
+            const converter = definition.toZigbee.find((c) => c.key?.includes("inching_control_set"));
+            if (!converter?.convertSet) throw new Error("Expected an inching converter");
+            return {device, definition, meta, set: converter.convertSet};
+        }
+
+        it("resolves _TZ3000_uz6ibhib to its own definition with countdown and inching per channel", async () => {
+            const {device, definition} = await switchModule();
+            const exposes = typeof definition.exposes === "function" ? definition.exposes(device, {}) : definition.exposes;
+            const properties = exposes.map((expose) => expose.property);
+
+            expect(definition.model).toStrictEqual("TS0004_switch_module_3");
+            expect(properties).toEqual(
+                expect.arrayContaining(["countdown_l1", "countdown_l4", "power_on_behavior_l1", "power_on_behavior_l4", "inching_control_set"]),
+            );
+            expect(properties).not.toContain("backlight_mode");
+        });
+
+        it("writes all four records on endpoint 1 when changing only channel 4", async () => {
+            const {device, meta, set} = await switchModule();
+            const update = {inching_control_4: "DISABLE"};
+            await expect(set(device.getEndpoint(4), "inching_control_set", update, meta)).resolves.toEqual({
+                state: {inching_control_set: {...value, ...update}},
+            });
+            expect(device.getEndpoint(1).command).toHaveBeenCalledExactlyOnceWith(
+                "manuSpecificTuya4",
+                "setInchingSwitch",
+                {payload: Buffer.from(Buffer.from([...records.slice(0, 9), 6, 255, 255]).toString("base64"), "ascii")},
+                {disableDefaultResponse: true},
+            );
+            expect(device.getEndpoint(4).command).not.toHaveBeenCalled();
+        });
+
+        it("rejects a partial first write without guessing other channels", async () => {
+            const {device, meta, set} = await switchModule({});
+            const endpoint = device.getEndpoint(1);
+            await expect(set(endpoint, "inching_control_set", {inching_control_4: "DISABLE", inching_time_4: 2}, meta)).rejects.toThrow(
+                "provide all channels",
+            );
+            expect(endpoint.command).not.toHaveBeenCalled();
+        });
+
+        it.each([0, 0.1, 65536])("rejects an invalid inching duration (%s) before sending", async (duration) => {
+            const {device, meta, set} = await switchModule();
+            const endpoint = device.getEndpoint(1);
+            await expect(set(endpoint, "inching_control_set", {...value, inching_time_4: duration}, meta)).rejects.toThrow("1 and 65535");
+            expect(endpoint.command).not.toHaveBeenCalled();
+        });
+
+        it("queues concurrent partial updates and preserves the last successful table", async () => {
+            const {device, meta, set} = await switchModule();
+            const endpoint = device.getEndpoint(1);
+            const firstSend = Promise.withResolvers<Record<string, unknown>>();
+            vi.mocked(endpoint.command).mockReturnValueOnce(firstSend.promise);
+            const first = set(endpoint, "inching_control_set", {inching_time_4: 2}, meta);
+            const second = set(endpoint, "inching_control_set", {inching_control_1: "DISABLE"}, meta);
+            await vi.waitFor(() => expect(endpoint.command).toHaveBeenCalledTimes(1));
+            firstSend.resolve({});
+            await expect(second).resolves.toEqual({
+                state: {inching_control_set: {...value, inching_time_4: 2, inching_control_1: "DISABLE"}},
+            });
+            await first;
+
+            vi.mocked(endpoint.command).mockRejectedValueOnce(new Error("Send failed"));
+            await expect(set(endpoint, "inching_control_set", {inching_time_4: 3}, meta)).rejects.toThrow("Send failed");
+            await expect(set(endpoint, "inching_control_set", {inching_control_2: "DISABLE"}, meta)).resolves.toEqual({
+                state: {
+                    inching_control_set: {
+                        ...value,
+                        inching_time_4: 2,
+                        inching_control_1: "DISABLE",
+                        inching_control_2: "DISABLE",
+                    },
+                },
+            });
+        });
+
+        it("ignores empty inching responses while keeping valid reports", async () => {
+            const {device, definition} = await switchModule();
+            const from = tuya.fz.inchingSwitch.convert;
+            const msg = {endpoint: device.getEndpoint(1), device, data: {inching: ""}, type: "readResponse"} as Parameters<typeof from>[1];
+            const meta: Fz.Meta = {device, state: {inching_control_set: value}, deviceExposesChanged: vi.fn()};
+            expect(from(definition, msg, vi.fn(), {}, meta)).toBeUndefined();
+            msg.data.inching = Buffer.from(records).toString("base64");
+            expect(from(definition, msg, vi.fn(), {}, meta)).toEqual({inching_control_set: value});
+        });
+
+        it("disables default responses for ordinary relay commands on the target firmware", async () => {
+            const {device, definition, meta} = await switchModule();
+            const converter = definition.toZigbee.find((c) => c.key?.includes("state"));
+            const endpoint = device.getEndpoint(4);
+            await converter?.convertSet?.(endpoint, "state", "OFF", {...meta, message: {state: "OFF"}});
+            expect(endpoint.command).toHaveBeenCalledExactlyOnceWith("genOnOff", "off", {}, {disableDefaultResponse: true});
+        });
+    });
+
     describe("number data point encoding", () => {
         it("rounds values to whole numbers before encoding", () => {
             // 1.12 * 100 = 112.00000000000001
