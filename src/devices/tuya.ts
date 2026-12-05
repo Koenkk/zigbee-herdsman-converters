@@ -31885,7 +31885,7 @@ export const definitions: DefinitionWithExtend[] = [
 
                 [131, "salinity", tuya.valueConverter.divideBy10],
                 [132, "sg", tuya.valueConverter.divideBy1000],
-                [133, "mode", tuya.valueConverterBasic.lookup({freshwater: tuya.enum(0), seawater: tuya.enum(1)})],
+                [133, "mode", tuya.valueConverterBasic.lookup({freshwater: false, seawater: true})],
             ],
         },
     },
