@@ -1859,7 +1859,7 @@ export const trv = {
  * Converts RGB (0-255) to CIE xy color space
  * Used for Aqara RGB devices that require xy format
  */
-function lumiRgbToXY(r: number, g: number, b: number): {x: number; y: number} {
+export function lumiRgbToXY(r: number, g: number, b: number): {x: number; y: number} {
     let red = r / 255.0;
     let green = g / 255.0;
     let blue = b / 255.0;
