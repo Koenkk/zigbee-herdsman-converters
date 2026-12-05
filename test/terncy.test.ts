@@ -196,3 +196,142 @@ describe("Terncy DIM004 review profile", () => {
         expect(definition.toZigbee.some((converter) => converter.key?.includes("light_up_curve"))).toBe(true);
     });
 });
+
+function resolvedExposes(definition: Definition) {
+    const exposes = typeof definition.exposes === "function" ? definition.exposes({isDummyDevice: true}, {}) : (definition.exposes ?? []);
+    assertArray(exposes);
+    return exposes;
+}
+
+function endpointDevice(modelID: string, endpointIds: number[], inputClusters: string[]) {
+    return mockDevice({
+        modelID,
+        manufacturerName: "Xiaoyan",
+        endpoints: endpointIds.map((Id) => ({ID: Id, inputClusters})),
+    });
+}
+
+function convertAttribute(
+    definition: Definition,
+    cluster: string,
+    data: Record<string, unknown>,
+    device = endpointDevice(definition.model, [1], ["genBinaryInput", "genOnOff", "genPowerCfg"]),
+    endpointId = 1,
+) {
+    const converter = definition.fromZigbee.find((candidate) => candidate.cluster === cluster && candidate.type.includes("attributeReport"));
+    expect(converter).toBeDefined();
+    return converter.convert(
+        definition,
+        {
+            data,
+            type: "attributeReport",
+            cluster,
+            endpoint: device.getEndpoint(endpointId),
+            device,
+            meta: {rawData: Buffer.alloc(0)},
+            groupID: 0,
+            linkquality: 100,
+        } as Fz.Message<"genBinaryInput" | "manuSpecificClusterAduroSmart", undefined, "attributeReport">,
+        () => {},
+        {},
+        {device, state: {}, deviceExposesChanged: () => {}},
+    );
+}
+
+function convertRaw(definition: Definition, data: number[], endpointId = 1) {
+    const device = endpointDevice(definition.model, [1, 2, 3, 4], ["genOnOff"]);
+    const converter = definition.fromZigbee.find((candidate) => candidate.cluster === "manuSpecificClusterAduroSmart" && candidate.type === "raw");
+    expect(converter).toBeDefined();
+    return converter.convert(
+        definition,
+        {
+            data,
+            type: "raw",
+            cluster: "manuSpecificClusterAduroSmart",
+            endpoint: device.getEndpoint(endpointId),
+            device,
+            meta: {rawData: Buffer.from(data)},
+            groupID: 0,
+            linkquality: 100,
+        } as Fz.Message<"manuSpecificClusterAduroSmart", undefined, "raw">,
+        () => {},
+        {},
+        {device, state: {}, deviceExposesChanged: () => {}},
+    );
+}
+
+describe("Terncy review fixes", () => {
+    it.each([
+        ["TERNCY-WS01-S2", 2, "l2"],
+        ["TERNCY-WS07-D3", 2, "l2"],
+    ])("decodes %s operation_mode from 0/1 and boolean reports on %s", (model, endpointId, endpointName) => {
+        const definition = getDefinition(model);
+        const device = endpointDevice(model, [1, 2, 3], ["genOnOff"]);
+        expect(convertAttribute(definition, "manuSpecificClusterAduroSmart", {cfgSwPureInput: 0}, device, endpointId)).toEqual({
+            [`operation_mode_${endpointName}`]: "control_relay",
+        });
+        expect(convertAttribute(definition, "manuSpecificClusterAduroSmart", {cfgSwPureInput: 1}, device, endpointId)).toEqual({
+            [`operation_mode_${endpointName}`]: "wireless",
+        });
+        expect(convertAttribute(definition, "manuSpecificClusterAduroSmart", {cfgSwPureInput: false}, device, endpointId)).toEqual({
+            [`operation_mode_${endpointName}`]: "control_relay",
+        });
+        expect(convertAttribute(definition, "manuSpecificClusterAduroSmart", {cfgSwPureInput: true}, device, endpointId)).toEqual({
+            [`operation_mode_${endpointName}`]: "wireless",
+        });
+    });
+
+    it("exposes SD01 battery with percentage reporting and without a direction property", async () => {
+        const definition = getDefinition("TERNCY-SD01");
+        const properties = resolvedExposes(definition).map((expose) => expose.property);
+        expect(properties).toContain("battery");
+        expect(properties).not.toContain("direction");
+        expect(definition.meta?.battery?.dontDividePercentage).toBe(true);
+        const device = endpointDevice("TERNCY-SD01", [1], ["genPowerCfg"]);
+        const endpoint = device.getEndpoint(1);
+        await definition.configure(device, endpointDevice("coordinator", [1], ["genPowerCfg"]).getEndpoint(1), definition);
+        expect(endpoint.bind).toHaveBeenCalledWith("genPowerCfg", expect.anything());
+        expect(endpoint.configureReporting).toHaveBeenCalledWith(
+            "genPowerCfg",
+            expect.arrayContaining([expect.objectContaining({attribute: "batteryPercentageRemaining"})]),
+        );
+    });
+
+    it.each([
+        ["TERNCY-WS01-S1", ["l1"]],
+        ["TERNCY-WS01-D1", ["l1"]],
+        ["TERNCY-WS01-S2", ["l1", "l2"]],
+        ["TERNCY-WS01-D3", ["l1", "l2", "l3"]],
+        ["TERNCY-WS01-S4", ["l1", "l2", "l3", "l4"]],
+    ])("limits %s actions to %j", (model, endpoints) => {
+        const definition = getDefinition(model);
+        const action = resolvedExposes(definition).find((expose) => expose.property === "action");
+        const values = (action as {values: string[]}).values;
+        const base = ["single", "double", "triple", "quadruple", "5_click", "6_click", "7_click", "hold", "release"];
+        expect(values).toEqual(endpoints.flatMap((endpoint) => base.map((name) => `${name}_${endpoint}`)));
+    });
+
+    it("ignores short WS07 click and hold frames instead of publishing NaN", () => {
+        const definition = getDefinition("TERNCY-WS07-D3");
+        const header = [0x0d, 0x28, 0x12, 0x00];
+        expect(convertRaw(definition, [...header, 0x00, 0x00])).toBeUndefined();
+        expect(convertRaw(definition, [...header, 0x00, 0x00, 0x01], 2)).toEqual({action: "single_l2"});
+        expect(convertRaw(definition, [...header, 0x29, 0x02, 0x00])).toBeUndefined();
+        expect(convertRaw(definition, [...header, 0x29, 0x02, 0x00, 0x10, 0x01], 3)).toEqual({
+            action: "hold_l3",
+            action_duration: 0x0110,
+        });
+    });
+
+    it("configures LS01 onOff reporting after bind", async () => {
+        const definition = getDefinition("TERNCY-LS01");
+        const device = endpointDevice("TERNCY-LS01", [1], ["genOnOff"]);
+        const endpoint = device.getEndpoint(1);
+        const coordinator = endpointDevice("coordinator", [1], ["genOnOff"]).getEndpoint(1);
+        await definition.configure(device, coordinator, definition);
+        expect(endpoint.bind).toHaveBeenCalledWith("genOnOff", coordinator);
+        expect(endpoint.configureReporting).toHaveBeenCalledWith("genOnOff", [
+            {attribute: "onOff", minimumReportInterval: 0, maximumReportInterval: 3600, reportableChange: 0},
+        ]);
+    });
+});
