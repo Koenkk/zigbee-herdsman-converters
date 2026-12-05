@@ -108,6 +108,31 @@ interface ThirdMotionSensorGen2 {
     commandResponses: never;
 }
 
+interface ThirdMotionSpecialCluster {
+    attributes: {
+        coolDownTime: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
+interface ThirdGarageDoorSensor {
+    attributes: {
+        delayOpenAttrId: number;
+        zclCabrationAttrId: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
+interface ThirdButton {
+    attributes: {
+        cancelDoubleClick: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
 interface ThirdAirQualitySensor {
     attributes: {
         vocIndex: number;
@@ -199,6 +224,7 @@ interface ThirdPlugGen3 {
         resetTotalEnergy: number;
         countdownToTurnOff: number;
         countdownToTurnOn: number;
+        overloadProtection: number;
     };
     commands: never;
     commandResponses: never;
@@ -480,6 +506,7 @@ export const definitions: DefinitionWithExtend[] = [
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await endpoint.read("genPowerCfg", ["batteryPercentageRemaining"]);
+            await endpoint.read<"3rMotionSpecialCluster", ThirdMotionSpecialCluster>("3rMotionSpecialCluster", ["coolDownTime"]);
             device.powerSource = "Battery";
             device.save();
         },
@@ -493,6 +520,16 @@ export const definitions: DefinitionWithExtend[] = [
                 },
                 commands: {},
                 commandsResponse: {},
+            }),
+            m.numeric<"3rMotionSpecialCluster", ThirdMotionSpecialCluster>({
+                name: "cooldown",
+                unit: "s",
+                valueMin: 5,
+                valueMax: 3600,
+                cluster: "3rMotionSpecialCluster",
+                attribute: "coolDownTime",
+                description: "Cooldown time between motion detections (seconds, 5–3600, default: 30)",
+                access: "ALL",
             }),
         ],
     },
@@ -782,6 +819,10 @@ export const definitions: DefinitionWithExtend[] = [
         model: "3RDTS01056Z",
         vendor: "Third Reality",
         description: "Garage door tilt sensor",
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            await endpoint.read<"3rGarageDoorSpecialCluster", ThirdGarageDoorSensor>("3rGarageDoorSpecialCluster", ["delayOpenAttrId"]);
+        },
         extend: [
             m.battery({percentageReporting: false}),
             m.forcePowerSource({powerSource: "Battery"}),
@@ -792,10 +833,28 @@ export const definitions: DefinitionWithExtend[] = [
                 manufacturerCode: 0x1407,
                 attributes: {
                     delayOpenAttrId: {name: "delayOpenAttrId", ID: 0x0000, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
-                    zclCabrationAttrId: {name: "zclCabrationAttrId", ID: 0x0003, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    zclCabrationAttrId: {name: "zclCabrationAttrId", ID: 0x0003, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
+            }),
+            m.numeric<"3rGarageDoorSpecialCluster", ThirdGarageDoorSensor>({
+                name: "delay_open",
+                unit: "s",
+                valueMin: 0,
+                valueMax: 3600,
+                cluster: "3rGarageDoorSpecialCluster",
+                attribute: "delayOpenAttrId",
+                description: "Delay before reporting the garage door as open (seconds, 0 = immediate, default: 0)",
+                access: "ALL",
+            }),
+            m.enumLookup<"3rGarageDoorSpecialCluster", ThirdGarageDoorSensor>({
+                name: "calibrate",
+                lookup: {Calibrate: 1},
+                cluster: "3rGarageDoorSpecialCluster",
+                attribute: "zclCabrationAttrId",
+                description: "Calibrate the garage door tilt sensor",
+                access: "STATE_SET",
             }),
         ],
         ota: true,
@@ -946,6 +1005,10 @@ export const definitions: DefinitionWithExtend[] = [
         fromZigbee: [fzLocal.itcmdr_clicks],
         ota: true,
         exposes: [e.action(["single", "double", "hold", "release"])],
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            await endpoint.read<"3rButtonSpecialCluster", ThirdButton>("3rButtonSpecialCluster", ["cancelDoubleClick"]);
+        },
         extend: [
             m.battery(),
             m.forcePowerSource({powerSource: "Battery"}),
@@ -958,6 +1021,15 @@ export const definitions: DefinitionWithExtend[] = [
                 },
                 commands: {},
                 commandsResponse: {},
+            }),
+            m.binary<"3rButtonSpecialCluster", ThirdButton>({
+                name: "cancel_double_click",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                cluster: "3rButtonSpecialCluster",
+                attribute: "cancelDoubleClick",
+                description: "When ON, disables double click detection for faster single click response (default: OFF)",
+                access: "ALL",
             }),
         ],
     },
@@ -1270,6 +1342,11 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.rmsCurrent(endpoint, {change: 50});
             await reporting.rmsVoltage(endpoint, {change: 5});
             await reporting.readMeteringMultiplierDivisor(endpoint);
+            await endpoint.read<"3rPlugGen2SpecialCluster", ThirdPlug>("3rPlugGen2SpecialCluster", [
+                "countdownToTurnOff",
+                "countdownToTurnOn",
+                "ledBrightness",
+            ]);
             endpoint.saveClusterAttributeKeyValue("seMetering", {divisor: 3600000, multiplier: 1});
             endpoint.saveClusterAttributeKeyValue("haElectricalMeasurement", {
                 acVoltageMultiplier: 1,
@@ -1303,7 +1380,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueMax: 100,
                 cluster: "3rPlugGen2SpecialCluster",
                 attribute: "ledBrightness",
-                description: "Set the brightness of LED",
+                description: "Red indicator LED brightness (0–100%, default: 100)",
                 access: "ALL",
             }),
             m.enumLookup<"3rPlugGen2SpecialCluster", ThirdPlug>({
@@ -1321,7 +1398,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueMax: 65535,
                 cluster: "3rPlugGen2SpecialCluster",
                 attribute: "countdownToTurnOff",
-                description: "(ON-OFF)",
+                description: "Countdown timer to automatically turn the plug off (seconds, 0 = disabled, default: 0)",
                 access: "ALL",
             }),
             m.numeric<"3rPlugGen2SpecialCluster", ThirdPlug>({
@@ -1331,7 +1408,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueMax: 65535,
                 cluster: "3rPlugGen2SpecialCluster",
                 attribute: "countdownToTurnOn",
-                description: "(OFF-ON)",
+                description: "Countdown timer to automatically turn the plug on (seconds, 0 = disabled, default: 0)",
                 access: "ALL",
             }),
         ],
@@ -1362,6 +1439,7 @@ export const definitions: DefinitionWithExtend[] = [
                     powerRiseThreshold: {name: "powerRiseThreshold", ID: 0x0040, type: Zcl.DataType.UINT16, write: true, min: 0x01, max: 0xc80},
                     powerDropThreshold: {name: "powerDropThreshold", ID: 0x0041, type: Zcl.DataType.UINT16, write: true, min: 0x01, max: 0xc80},
                     meteringOnlyMode: {name: "meteringOnlyMode", ID: 0x0050, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                    overloadProtection: {name: "overloadProtection", ID: 0x0060, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
@@ -1400,6 +1478,15 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "3rPlugGen3Specialcluster",
                 attribute: "meteringOnlyMode",
                 description: "When enabled, the device enters metering-only mode and the relay is forced to stay ON.",
+                access: "ALL",
+            }),
+            m.binary<"3rPlugGen3Specialcluster", ThirdPlugGen3>({
+                name: "overload_protection",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                cluster: "3rPlugGen3Specialcluster",
+                attribute: "overloadProtection",
+                description: "When enabled, the device will automatically turn off the relay if the power consumption exceeds the threshold.",
                 access: "ALL",
             }),
             m.numeric<"3rPlugGen3Specialcluster", ThirdPlugGen3>({
@@ -1597,7 +1684,7 @@ export const definitions: DefinitionWithExtend[] = [
                 commands: {},
                 commandsResponse: {},
             }),
-            m.battery(),
+            m.battery({percentageReporting: false}),
             m.iasZoneAlarm({
                 zoneType: "vibration",
                 zoneAttributes: ["alarm_1"],

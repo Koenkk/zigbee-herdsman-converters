@@ -579,6 +579,13 @@ export async function getClusterAttributeValue<
     try {
         const value = endpoint.getClusterAttributeValue(cluster, attribute);
         if (value == null) {
+            const cl = Zcl.Utils.getCluster(cluster);
+            const attr = Zcl.Utils.getClusterAttribute(cl, attribute, undefined);
+            const cacheKey = attr?.name ?? String(attribute);
+            const attrs = endpoint.clusters[cl.name]?.attributeList;
+            if (attrs && Object.keys(attrs).length > 0 && !(cacheKey in attrs)) {
+                return fallback;
+            }
             const result = await endpoint.read<Cl, Custom>(cluster, [attribute] as ClusterOrRawAttributeKeys<Cl, Custom>, {
                 sendPolicy: "immediate",
                 disableRecovery: true,

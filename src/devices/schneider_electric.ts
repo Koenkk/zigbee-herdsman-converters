@@ -3274,7 +3274,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .climate()
                 .withSetpoint("occupied_heating_setpoint", 4, 30, 0.5)
                 .withLocalTemperature()
-                .withSystemMode(["off", "auto", "heat"])
+                .withSystemMode(["off", "heat"])
                 .withPiHeatingDemand(),
         ],
         configure: async (device, coordinatorEndpoint) => {
@@ -3822,6 +3822,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "EKO07259",
         vendor: "Schneider Electric",
         description: "Smart thermostat",
+        version: "0.0.1",
         ota: true,
         extend: [
             m.thermostat({
@@ -3885,7 +3886,12 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             schneiderElectricExtend.customTemperatureMeasurementCluster(),
             m.deviceEndpoints({
-                endpoints: {floor: 3},
+                endpoints: {ambient: 2, floor: 3},
+            }),
+            m.temperature({
+                endpointNames: ["ambient", "floor"],
+                homeassistant: [{name: "Ambient temperature"}, {name: "Floor temperature"}],
+                reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10},
             }),
             schneiderElectricExtend.sensorCorrection({
                 endpointNames: ["floor"],
