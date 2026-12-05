@@ -6334,6 +6334,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Tuya",
         description: "Water leak detector",
         fromZigbee: [fz.ias_water_leak_alarm_1, fz.battery],
+        version: "0.0.1",
         whiteLabel: [
             {vendor: "CR Smart Home", model: "TS0207"},
             {
