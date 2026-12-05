@@ -4539,10 +4539,15 @@ export const lumiModernExtend = {
 
         return {exposes, fromZigbee, isModernExtend: true};
     },
-    lumiKnobRotation: (args?: {withButtonState?: boolean; pressedEndpoint?: number}): ModernExtend => {
+    lumiKnobRotation: (args?: {withButtonState?: boolean; pressedEndpoint?: number; withPressTurnWhileOff?: boolean}): ModernExtend => {
         const withButtonState = args?.withButtonState ?? true;
         const exposes: Expose[] = [
-            e.action(["start_rotating", "rotation", "stop_rotating"]),
+            e.action([
+                "start_rotating",
+                "rotation",
+                "stop_rotating",
+                ...(args?.withPressTurnWhileOff ? ["press_turn_left", "press_turn_right"] : []),
+            ]),
             e.numeric("action_rotation_angle", ea.STATE).withUnit("*").withDescription("Rotation angle").withCategory("diagnostic"),
             e.numeric("action_rotation_angle_speed", ea.STATE).withUnit("*").withDescription("Rotation angle speed").withCategory("diagnostic"),
             e.numeric("action_rotation_percent", ea.STATE).withUnit("%").withDescription("Rotation percent").withCategory("diagnostic"),
@@ -4587,7 +4592,32 @@ export const lumiModernExtend = {
             } satisfies Fz.Converter<"manuSpecificLumi", ManuSpecificLumi, ["attributeReport", "readResponse"]>,
         ];
 
-        return {exposes, fromZigbee, isModernExtend: true};
+        if (!args?.withPressTurnWhileOff) return {exposes, fromZigbee, isModernExtend: true};
+        // Pressing and turning the knob while off (e.g. KD-R01D) doesn't switch the light on, the device only reports
+        // the press (presentValue 1) followed by a changed stored level.
+        const pressTurnFromZigbee = [
+            {
+                cluster: "genMultistateInput",
+                type: ["attributeReport"],
+                convert: (model, msg, publish, options, meta) => {
+                    if (msg.data.presentValue === 1 && meta.state.state === "OFF") globalStore.putValue(msg.device, "pressedWhileOff", Date.now());
+                },
+            } satisfies Fz.Converter<"genMultistateInput", undefined, ["attributeReport"]>,
+            {
+                cluster: "genLevelCtrl",
+                type: ["attributeReport"],
+                convert: (model, msg, publish, options, meta) => {
+                    const pressed = globalStore.getValue(msg.device, "pressedWhileOff");
+                    const previous = meta.state.brightness;
+                    const level = msg.data.currentLevel;
+                    if (meta.state.state !== "OFF" || !pressed || Date.now() - pressed > 15000) return;
+                    if (level === undefined || typeof previous !== "number" || level === previous) return;
+                    globalStore.clearValue(msg.device, "pressedWhileOff");
+                    return {action: level < previous ? "press_turn_left" : "press_turn_right"};
+                },
+            } satisfies Fz.Converter<"genLevelCtrl", undefined, ["attributeReport"]>,
+        ];
+        return {exposes, fromZigbee: [...fromZigbee, ...pressTurnFromZigbee], isModernExtend: true};
     },
     lumiCommandMode: (args?: {setEventMode: boolean}): ModernExtend => {
         args = {setEventMode: true, ...args};
