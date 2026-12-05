@@ -424,6 +424,32 @@ describe("FP400 definition", () => {
         });
     });
 
+    describe("software zones", () => {
+        const zones = [
+            {x_min: -100, x_max: 0, y_min: 100, y_max: 400},
+            {x_min: 0, x_max: 300, y_min: 0, y_max: 300},
+        ];
+
+        it("exposes a zone's occupancy and count for each zone set", async () => {
+            expect(await exposedProperties(sensor(), {software_zones: zones})).toEqual(
+                expect.arrayContaining(["software_zone_1_occupancy", "software_zone_1_count", "software_zone_2_occupancy", "software_zone_2_count"]),
+            );
+            expect(await exposedProperties(sensor())).not.toContain("software_zone_1_occupancy");
+        });
+
+        it("counts the targets in each zone, from the room only", async () => {
+            const count = async (endpoint: number) =>
+                (await receive(sensor(), endpoint, "aqaraFp400Location", "raw", POSITIONS_APP_63_THREE, {software_zones: zones})).state;
+            expect(await count(1)).toStrictEqual({
+                software_zone_1_occupancy: true,
+                software_zone_1_count: 2,
+                software_zone_2_occupancy: false,
+                software_zone_2_count: 0,
+            });
+            expect(await count(3)).toStrictEqual({});
+        });
+    });
+
     describe("movement", () => {
         it.each([
             [1, "1c5f11078b000000", "enter"],
@@ -435,319 +461,12 @@ describe("FP400 definition", () => {
             expect((await receive(sensor(), endpoint, "aqaraFp400Radar", "raw", hex(frame))).state).toStrictEqual({action});
         });
 
-        it("lists the movements of the room, of each zone endpoint and, with software_zones on, of each software zone as actions", async () => {
-            const actions = async (device: Zh.Device | undefined, options: KeyValue) => {
-                const definition = await findByDevice(device ?? sensor());
-                const target = device ?? {isDummyDevice: true as const};
-                const exposes = typeof definition.exposes === "function" ? definition.exposes(target, options) : definition.exposes;
-                return (exposes.find((expose) => expose.property === "action") as {values: string[]}).values;
-            };
-            const plain = await actions(sensor(), {});
-            expect(plain).toHaveLength(8 + 8 * 8);
-            expect(plain.slice(0, 8)).toStrictEqual(["enter", "leave", "left_in", "right_out", "right_in", "left_out", "approach", "away"]);
-            expect(plain).toEqual(expect.arrayContaining(["enter_3", "away_10"]));
-            const software = await actions(sensor(), {software_zones: true});
-            expect(software.slice(0, plain.length)).toStrictEqual(plain);
-            expect(software.slice(plain.length)).toHaveLength(8 * 2);
-            expect(software).toEqual(expect.arrayContaining(["software_zone_1_enter", "software_zone_8_leave"]));
-            expect(await actions(undefined, {})).toStrictEqual(software);
-        });
-
         it.each([
             [1, "1c5f11078b000009"],
             [1, "1c5f11078b030000"],
             [2, "1c5f11078b000006"],
         ])("ignores endpoint %s frame %s", async (endpoint, frame) => {
             expect((await receive(sensor(), endpoint, "aqaraFp400Radar", "raw", hex(frame))).state).toStrictEqual({});
-        });
-    });
-
-    describe("software zones", () => {
-        const TABLE = {name: "Table", x_min: -100, x_max: 100, y_min: 200, y_max: 300, absence_timeout: 5};
-        const ZONES = {software_zones: true};
-        // Target 0 at (x, 270), in a one-target frame from firmware 63.
-        const oneTarget = (x: number) => {
-            const frame = hex("1c5f11348b00004c010009002001293800296401290f00293b0021a00f300030fe2002");
-            frame[13] = 0;
-            frame.writeInt16LE(x, 15);
-            frame.writeInt16LE(270, 18);
-            return frame;
-        };
-        // Targets 0, 1, ... at (x, 270); `count` is the number of targets the frame says it carries.
-        const frameOf = (xs: number[], count = xs.length) => {
-            const header = hex("1c5f11348b00004c0000");
-            header.writeUInt16LE(count, 8);
-            const records = xs.map((x, id) => {
-                const record = oneTarget(x).subarray(10);
-                record[3] = id;
-                return record;
-            });
-            return Buffer.concat([header, ...records]);
-        };
-        const track = (device: Zh.Device, frame: Buffer, options: KeyValue = ZONES) =>
-            receive(device, 1, "aqaraFp400Location", "raw", frame, options);
-        async function set(device: Zh.Device, key: string, value: unknown, options: KeyValue = ZONES) {
-            const definition = await findByDevice(device);
-            const converter = definition.toZigbee.find((c) => c.key.includes(key));
-            // @ts-expect-error mock meta
-            return await converter.convertSet(device.getEndpoint(1), key, value, {device, message: {[key]: value}, options, state: {}});
-        }
-        const commands = (device: Zh.Device, name: string) =>
-            vi.mocked(device.getEndpoint(1).command).mock.calls.filter(([, command]) => command === name);
-        const nextTick = () => new Promise((resolve) => setImmediate(resolve));
-        // Zigbee2MQTT tells the definition the device's options at start.
-        const start = async (device: Zh.Device, options: KeyValue = ZONES) =>
-            await (await findByDevice(device)).onEvent({type: "start", data: {device, state: {}, options, deviceExposesChanged: vi.fn()}});
-
-        afterEach(() => {
-            vi.useRealTimers();
-        });
-
-        it("reads a zone as JSON or as an object, and clear as none", () => {
-            expect(fp400.parseSoftwareZone(JSON.stringify(TABLE))).toStrictEqual({
-                name: "Table",
-                xMin: -100,
-                xMax: 100,
-                yMin: 200,
-                yMax: 300,
-                absenceTimeout: 5,
-            });
-            expect(fp400.parseSoftwareZone({x_min: 0, x_max: 1, y_min: 0, y_max: 1, rotation: 30})).toStrictEqual({
-                name: "Zone",
-                xMin: 0,
-                xMax: 1,
-                yMin: 0,
-                yMax: 1,
-                absenceTimeout: 3,
-                rotation: 30,
-            });
-            expect(fp400.parseSoftwareZone("clear")).toBeNull();
-            for (const bad of [
-                "[]",
-                "{",
-                {...TABLE, x_min: 100},
-                {...TABLE, y_max: 2001},
-                {...TABLE, name: ""},
-                {...TABLE, absence_timeout: 1.5},
-                {...TABLE, rotation: 200},
-                {...TABLE, x_max: "100"},
-            ]) {
-                expect(() => fp400.parseSoftwareZone(bad), JSON.stringify(bad)).toThrow();
-            }
-        });
-
-        it("looks at a target from a turned zone's own frame", () => {
-            const zone = fp400.parseSoftwareZone({x_min: 100, x_max: 300, y_min: -100, y_max: 100});
-            expect(fp400.inSoftwareZone({x: 0, y: 200}, zone)).toBe(false);
-            expect(fp400.inSoftwareZone({x: 0, y: 200}, {...zone, rotation: 90})).toBe(true);
-            // Lower bounds count, upper ones do not, so neighbouring zones never share a target.
-            expect(fp400.inSoftwareZone({x: 100, y: -100}, zone)).toBe(true);
-            expect(fp400.inSoftwareZone({x: 300, y: 0}, zone)).toBe(false);
-        });
-
-        it("follows targets in and out of a zone, which stays occupied for its absence timeout", () => {
-            const tracker = new fp400.PositionTracker({1: fp400.parseSoftwareZone(TABLE)});
-            expect(tracker.state(0)).toMatchObject({
-                software_zone_1_available: false,
-                software_zone_1_occupancy: null,
-                software_zone_2_config: "clear",
-            });
-            // The first report has nothing to compare with: no event.
-            expect(tracker.accept([{id: 0, x: 0, y: 250}], 1000)).toStrictEqual([]);
-            expect(tracker.state(1000)).toMatchObject({
-                software_zone_1_config: JSON.stringify(TABLE),
-                software_zone_1_available: true,
-                software_zone_1_occupancy: true,
-                software_zone_1_count: 1,
-                software_zone_1_activity: "moving",
-            });
-            expect(tracker.accept([{id: 0, x: 0, y: 400}], 2000)).toStrictEqual([{zone: 1, type: "leave"}]);
-            expect(tracker.state(2000)).toMatchObject({software_zone_1_occupancy: true, software_zone_1_count: 0, software_zone_1_activity: null});
-            expect(tracker.nextChange(2000)).toBe(5000);
-            expect(tracker.state(6999)).toMatchObject({software_zone_1_occupancy: true});
-            expect(tracker.state(7000)).toMatchObject({software_zone_1_occupancy: false});
-            expect(
-                tracker.accept(
-                    [
-                        {id: 0, x: 0, y: 250},
-                        {id: 1, x: 50, y: 210},
-                    ],
-                    8000,
-                ),
-            ).toStrictEqual([
-                {zone: 1, type: "enter"},
-                {zone: 1, type: "enter"},
-            ]);
-            expect(tracker.state(8000)).toMatchObject({software_zone_1_occupancy: true, software_zone_1_count: 2});
-        });
-
-        it("calls a zone still once nobody in it moved more than 50 cm for 3 s", () => {
-            const tracker = new fp400.PositionTracker({1: fp400.parseSoftwareZone(TABLE)});
-            tracker.accept([{id: 0, x: 0, y: 250}], 0);
-            // Someone sitting still: the sensor's position jumps by up to 30 cm now and then.
-            tracker.accept([{id: 0, x: 28, y: 260}], 1000);
-            tracker.accept([{id: 0, x: 0, y: 250}], 1500);
-            expect(tracker.state(2999)).toMatchObject({software_zone_1_activity: "moving"});
-            expect(tracker.state(3000)).toMatchObject({software_zone_1_activity: "still"});
-            tracker.accept([{id: 0, x: 60, y: 250}], 4000);
-            expect(tracker.state(4000)).toMatchObject({software_zone_1_activity: "moving"});
-        });
-
-        it("announces the first person into a zone set up while the room is empty", () => {
-            // The room was known to be empty when the zone was set.
-            const tracker = new fp400.PositionTracker({1: fp400.parseSoftwareZone(TABLE)});
-            tracker.setPresence(false);
-            tracker.edited(1);
-            expect(tracker.state(0)).toMatchObject({software_zone_1_available: true, software_zone_1_occupancy: false});
-            tracker.setPresence(true);
-            expect(tracker.accept([{id: 0, x: 0, y: 250}], 60000)).toStrictEqual([{zone: 1, type: "enter"}]);
-            // The room's presence arrived after the zone was set (it is read then).
-            const late = new fp400.PositionTracker({1: fp400.parseSoftwareZone(TABLE)});
-            late.edited(1);
-            expect(late.state(0)).toMatchObject({software_zone_1_available: false});
-            late.setPresence(false);
-            late.setPresence(true);
-            expect(late.accept([{id: 0, x: 0, y: 250}], 60000)).toStrictEqual([{zone: 1, type: "enter"}]);
-            // In an occupied room an edited zone still waits for a report.
-            const busy = new fp400.PositionTracker({1: fp400.parseSoftwareZone(TABLE)});
-            busy.setPresence(true);
-            busy.edited(1);
-            expect(busy.accept([{id: 0, x: 0, y: 250}], 1000)).toStrictEqual([]);
-            expect(busy.state(1000)).toMatchObject({software_zone_1_occupancy: true, software_zone_1_count: 1});
-        });
-
-        it("keeps the targets a cut report lost where they were, and never empties a zone while someone is unaccounted for", () => {
-            const tracker = new fp400.PositionTracker({1: fp400.parseSoftwareZone(TABLE)});
-            tracker.accept(
-                [
-                    {id: 0, x: 0, y: 250},
-                    {id: 1, x: 0, y: 600},
-                    {id: 2, x: 0, y: 700},
-                ],
-                0,
-            );
-            // Target 0 is in the part an Ember coordinator cut off.
-            expect(
-                tracker.accept(
-                    [
-                        {id: 1, x: 0, y: 600},
-                        {id: 2, x: 0, y: 700},
-                    ],
-                    1000,
-                    3,
-                ),
-            ).toStrictEqual([]);
-            expect(tracker.state(1000)).toMatchObject({software_zone_1_count: 1});
-            // Four targets, one position, and only one other known: someone is unaccounted for.
-            const lost = new fp400.PositionTracker({1: fp400.parseSoftwareZone(TABLE)});
-            lost.accept([{id: 0, x: 0, y: 250}], 0);
-            lost.accept([{id: 0, x: 0, y: 600}], 1000);
-            lost.accept([{id: 3, x: 0, y: 700}], 2000, 4);
-            expect(lost.state(10000)).toMatchObject({software_zone_1_occupancy: true});
-        });
-
-        it("follows the room's presence while positions pause", () => {
-            const tracker = new fp400.PositionTracker({1: fp400.parseSoftwareZone(TABLE)});
-            tracker.setPresence(true);
-            tracker.accept([{id: 0, x: 0, y: 250}], 0);
-            expect(tracker.state(40000)).toMatchObject({software_zone_1_available: true, software_zone_1_occupancy: true});
-            expect(tracker.setPresence(false)).toStrictEqual([{zone: 1, type: "leave"}]);
-            expect(tracker.state(40000)).toMatchObject({software_zone_1_available: true, software_zone_1_occupancy: false, software_zone_1_count: 0});
-        });
-
-        it("exposes the zones only while the software_zones option is on", async () => {
-            const zoneKeys = ["software_zone_1_config", "software_zone_1_occupancy", "software_zone_8_activity", "software_zone_8_available"];
-            expect(await exposedProperties(sensor())).not.toEqual(expect.arrayContaining(["software_zone_1_config"]));
-            expect(await exposedProperties(sensor(), ZONES)).toEqual(expect.arrayContaining(zoneKeys));
-            expect(await exposedProperties(undefined)).toEqual(expect.arrayContaining(zoneKeys));
-        });
-
-        it("keeps a zone with the device, asks for positions and publishes the zone as unknown until a report", async () => {
-            const device = sensor({1: async () => ({})});
-            await expect(set(device, "software_zone_2_config", TABLE, {})).rejects.toThrow("software_zones option");
-            await expect(set(device, "software_zone_2_config", {...TABLE, x_min: 500})).rejects.toThrow("minimum");
-            const {state} = await set(device, "software_zone_2_config", JSON.stringify(TABLE));
-            expect(device.meta.fp400SoftwareZones).toStrictEqual({2: fp400.parseSoftwareZone(TABLE)});
-            expect(state).toMatchObject({
-                software_zone_2_config: JSON.stringify(TABLE),
-                software_zone_2_available: false,
-                software_zone_1_config: "clear",
-            });
-            expect(commands(device, "subscribeLocationData")).toHaveLength(1);
-            expect(vi.mocked(device.getEndpoint(1).read)).toHaveBeenCalledWith("msOccupancySensing", ["occupancy"]);
-            await set(device, "software_zone_2_config", "clear");
-            expect(device.meta.fp400SoftwareZones).toStrictEqual({});
-        });
-
-        it("publishes the zones from the positions only when they change, and the entries and exits as actions", async () => {
-            const device = sensor({1: async () => ({})});
-            await start(device);
-            await set(device, "software_zone_1_config", TABLE);
-            const first = await track(device, oneTarget(10));
-            expect(first.state).toMatchObject({software_zone_1_available: true, software_zone_1_occupancy: true, software_zone_1_count: 1});
-            // Nothing else: the positions themselves are published only with the tracking option.
-            expect(first.state).not.toHaveProperty("targets");
-            expect((await track(device, oneTarget(12))).state).toStrictEqual({});
-            const left = await track(device, oneTarget(150));
-            expect(left.state).toMatchObject({software_zone_1_occupancy: true, software_zone_1_count: 0});
-            await nextTick();
-            expect(left.publish).toHaveBeenCalledWith({action: "software_zone_1_leave"});
-            const both = await track(device, oneTarget(10), {...ZONES, tracking: true});
-            expect(both.state).toMatchObject({software_zone_1_count: 1, targets: [{id: 0, x: 10, y: 270, zone: 2}]});
-        });
-
-        it("publishes a zone emptying when its absence timeout runs out, without a report", async () => {
-            vi.useFakeTimers();
-            const device = sensor({1: async () => ({})});
-            await start(device);
-            await set(device, "software_zone_1_config", TABLE);
-            await track(device, oneTarget(10));
-            const left = await track(device, oneTarget(150));
-            await vi.advanceTimersByTimeAsync(4900);
-            expect(left.publish).not.toHaveBeenCalledWith(expect.objectContaining({software_zone_1_occupancy: false}));
-            await vi.advanceTimersByTimeAsync(200);
-            expect(left.publish).toHaveBeenCalledWith(expect.objectContaining({software_zone_1_occupancy: false}));
-            await (await findByDevice(device)).onEvent({type: "stop", data: {ieeeAddr: device.ieeeAddr}});
-        });
-
-        it("keeps a target a report cut short left out", async () => {
-            const device = sensor({1: async () => ({})});
-            await start(device);
-            await set(device, "software_zone_1_config", TABLE);
-            expect((await track(device, frameOf([10, 20]))).state).toMatchObject({software_zone_1_count: 2});
-            // Two targets reported, one arrived (an Ember coordinator delivers only the first 80 bytes).
-            expect((await track(device, frameOf([10], 2))).state).toStrictEqual({});
-            expect((await track(device, frameOf([10]))).state).toMatchObject({software_zone_1_count: 1});
-        });
-
-        it("asks for positions every minute while a zone is set, and stops when the option is turned off", async () => {
-            vi.useFakeTimers();
-            const device = sensor({1: async () => ({})});
-            const definition = await findByDevice(device);
-            const base = {device, state: {}, deviceExposesChanged: vi.fn()};
-            await definition.onEvent({type: "start", data: {...base, options: ZONES}});
-            await vi.advanceTimersByTimeAsync(60000);
-            expect(commands(device, "subscribeLocationData")).toHaveLength(0);
-            await set(device, "software_zone_1_config", TABLE);
-            expect(commands(device, "subscribeLocationData")).toHaveLength(1);
-            await vi.advanceTimersByTimeAsync(60000);
-            expect(commands(device, "subscribeLocationData")).toHaveLength(2);
-            await track(device, oneTarget(10));
-            const left = await track(device, oneTarget(150));
-            await definition.onEvent({type: "deviceOptionsChanged", data: {...base, options: {}, from: ZONES, to: {}}});
-            expect(base.deviceExposesChanged).toHaveBeenCalled();
-            await vi.advanceTimersByTimeAsync(120000);
-            expect(commands(device, "subscribeLocationData")).toHaveLength(2);
-            // The zone's absence timeout ran out after the option was turned off: its emptying is not published.
-            expect(left.publish).toHaveBeenCalledWith({action: "software_zone_1_leave"});
-            expect(left.publish).not.toHaveBeenCalledWith(expect.objectContaining({software_zone_1_occupancy: false}));
-            await definition.onEvent({type: "stop", data: {ieeeAddr: device.ieeeAddr}});
-        });
-
-        it("leaves the positions alone while the software_zones option is off", async () => {
-            const device = sensor({1: async () => ({})});
-            device.meta.fp400SoftwareZones = {1: fp400.parseSoftwareZone(TABLE)};
-            expect((await track(device, oneTarget(10), {})).state).toStrictEqual({});
         });
     });
 

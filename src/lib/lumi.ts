@@ -22,7 +22,6 @@ import type {
     KeyValueNumberString,
     ModernExtend,
     OnEvent,
-    Publish,
     Range,
     Tz,
     Zh,
@@ -2379,7 +2378,6 @@ function fp400RoomView(device: Zh.Device): Zh.Device {
 }
 
 const FP400_ZONE_ENDPOINTS = [3, 4, 5, 6, 7, 8, 9, 10];
-const FP400_SOFTWARE_ZONES = 8;
 // Named after the Matter enum; only 0, 1, 6 and 7 have been seen over Zigbee.
 const fp400MovementEvents = ["enter", "leave", "left_in", "right_out", "right_in", "left_out", "approach", "away"];
 
@@ -2781,22 +2779,13 @@ function fp400Room(): ModernExtend[] {
             ],
         }),
         // Movement events (0x8B event 0); zone endpoints send them for their zone, published as <movement>_<endpoint>.
-        // With the software_zones option, each software zone adds software_zone_<id>_enter and _leave.
         {
             isModernExtend: true,
             exposes: [
-                (device, options) => [
-                    e.action([
-                        ...fp400MovementEvents,
-                        ...FP400_ZONE_ENDPOINTS.flatMap((endpoint) => fp400MovementEvents.map((movement) => `${movement}_${endpoint}`)),
-                        ...(isDummyDevice(device) || options?.software_zones === true
-                            ? Array.from({length: FP400_SOFTWARE_ZONES}, (_, i) => [
-                                  `software_zone_${i + 1}_enter`,
-                                  `software_zone_${i + 1}_leave`,
-                              ]).flat()
-                            : []),
-                    ]),
-                ],
+                e.action([
+                    ...fp400MovementEvents,
+                    ...FP400_ZONE_ENDPOINTS.flatMap((endpoint) => fp400MovementEvents.map((movement) => `${movement}_${endpoint}`)),
+                ]),
             ],
             fromZigbee: [
                 {
@@ -2814,21 +2803,12 @@ function fp400Room(): ModernExtend[] {
                 } satisfies Fz.Converter<"aqaraFp400Radar", AqaraFp400Radar, ["raw"]>,
             ],
         },
-        // The sensor sends positions only while subscribed to them, for at most 3 minutes per subscription.
         modernExtend.poll({
             key: "fp400_tracking",
             optionKey: "tracking",
             defaultIntervalSeconds: 60,
             poll: async (device, options) => {
-                if (options.tracking !== true) return;
-                await device
-                    .getEndpoint(1)
-                    .command<"aqaraFp400Location", "subscribeLocationData", AqaraFp400Location>(
-                        "aqaraFp400Location",
-                        "subscribeLocationData",
-                        {timeout: 180},
-                        {manufacturerCode},
-                    );
+                if (options.tracking === true) await fp400SubscribeLocation(device);
             },
         }),
         {
@@ -2851,243 +2831,7 @@ function fp400Room(): ModernExtend[] {
     ];
 }
 
-/* ── Software zones ──────────────────────────────────────────────────────────────────────────────────────────────
- * Computed in Zigbee2MQTT from the position reports, so they work without the sensor's native zones. */
-
-export interface Fp400SoftwareZone {
-    name: string;
-    xMin: number;
-    xMax: number;
-    yMin: number;
-    yMax: number;
-    /** Seconds a zone stays occupied after the last target left it. */
-    absenceTimeout: number;
-    /** Degrees the zone is turned: its limits are in the sensor frame turned by this much, for a room not square to the sensor. */
-    rotation?: number;
-}
-
-interface Fp400ZoneEvent {
-    zone: number;
-    type: "enter" | "leave";
-}
-
-// A target staying within this many cm has not moved. Someone sitting still is reported on the same spot most of the
-// time, with jumps of up to 30 cm now and then (firmware 63, 2026-11-13).
-const FP400_STILL_RADIUS = 50;
-// A zone's activity is "moving" while someone in it left their 50 cm circle within this time.
-const FP400_MOVING_MS = 3000;
-// Positions older than this no longer count; zones then follow the room's own presence.
-const FP400_POSITIONS_FRESH_MS = 30000;
-
-/** A software zone from its MQTT value (a JSON object or its text), or null for "clear". Throws on anything else. */
-function fp400ParseSoftwareZone(value: unknown): Fp400SoftwareZone | null {
-    if (value === "clear" || value === "" || value === null || value === undefined) return null;
-    const raw: unknown = typeof value === "string" ? JSON.parse(value) : value;
-    if (!isObject(raw) || Array.isArray(raw)) throw new Error("A software zone is an object with name, x_min, x_max, y_min and y_max, or clear");
-    const zone: Fp400SoftwareZone = {
-        name: raw.name ?? "Zone",
-        xMin: raw.x_min,
-        xMax: raw.x_max,
-        yMin: raw.y_min,
-        yMax: raw.y_max,
-        absenceTimeout: raw.absence_timeout ?? 3,
-    };
-    if (typeof zone.name !== "string" || zone.name.trim() === "" || zone.name.length > 32)
-        throw new Error("A software zone's name must be 1 to 32 characters");
-    for (const bound of [zone.xMin, zone.xMax, zone.yMin, zone.yMax]) {
-        if (typeof bound !== "number" || !Number.isFinite(bound) || Math.abs(bound) > 2000)
-            throw new Error("A software zone's bounds must be numbers from -2000 to 2000 cm");
-    }
-    if (zone.xMin >= zone.xMax || zone.yMin >= zone.yMax) throw new Error("A software zone's minimum must be smaller than its maximum");
-    if (!Number.isInteger(zone.absenceTimeout) || zone.absenceTimeout < 0 || zone.absenceTimeout > 300)
-        throw new Error("A software zone's absence_timeout must be 0 to 300 seconds");
-    const rotation = raw.rotation ?? 0;
-    if (typeof rotation !== "number" || !Number.isFinite(rotation) || Math.abs(rotation) > 180)
-        throw new Error("A software zone's rotation must be -180 to 180 degrees");
-    if (rotation) zone.rotation = rotation;
-    return zone;
-}
-
-/** A software zone as published, in the MQTT format. */
-function fp400SoftwareZoneJson(zone: Fp400SoftwareZone): string {
-    const {name, xMin, xMax, yMin, yMax, absenceTimeout, rotation} = zone;
-    return JSON.stringify({
-        name,
-        x_min: xMin,
-        x_max: xMax,
-        y_min: yMin,
-        y_max: yMax,
-        absence_timeout: absenceTimeout,
-        ...(rotation ? {rotation} : {}),
-    });
-}
-
-/** Whether a target is in a zone; a turned zone looks at the target from its own frame. Lower bounds count, upper don't. */
-function fp400InSoftwareZone(target: {x: number; y: number}, zone: Fp400SoftwareZone): boolean {
-    let {x, y} = target;
-    if (zone.rotation) {
-        const a = (-zone.rotation * Math.PI) / 180;
-        [x, y] = [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
-    }
-    return x >= zone.xMin && x < zone.xMax && y >= zone.yMin && y < zone.yMax;
-}
-
-/**
- * Follows the targets of one sensor for its software zones. A report cut short (Ember, 3+ targets) says nothing about
- * the targets it lost: the most recently seen of them are assumed to stay put, and when even that cannot account for
- * everyone, no zone counts down to empty. When positions pause, the zones follow the room's own presence: an empty room
- * empties them, an occupied one keeps them as they were.
- */
-class Fp400PositionTracker {
-    zones: Record<number, Fp400SoftwareZone>;
-    lastAt: number | undefined;
-    presence: boolean | undefined;
-    private seen = new Map<number, {x: number; y: number; at: number}>();
-    private anchors = new Map<number, {x: number; y: number; since: number}>();
-    private inside: Record<number, Set<number>> = {};
-    private occupied: Record<number, boolean> = {};
-    private emptySince: Record<number, number> = {};
-    private awaiting = new Set<number>();
-
-    constructor(zones: Record<number, Fp400SoftwareZone> = {}) {
-        this.zones = zones;
-    }
-
-    /** Takes a position report; returns the zone entries and exits it shows. */
-    accept(targets: {id: number; x: number; y: number}[], now: number, reported = targets.length): Fp400ZoneEvent[] {
-        this.lastAt = now;
-        const decoded = new Set(targets.map((t) => t.id));
-        const missing = reported - targets.length;
-        const carried =
-            missing > 0
-                ? [...this.seen.entries()]
-                      .filter(([id]) => !decoded.has(id))
-                      .sort((a, b) => b[1].at - a[1].at)
-                      .slice(0, missing)
-                      .map(([id, p]) => ({id, x: p.x, y: p.y}))
-                : [];
-        const unaccounted = missing > carried.length;
-        if (missing <= 0) this.seen.clear();
-        for (const t of targets) {
-            this.seen.set(t.id, {x: t.x, y: t.y, at: now});
-            const anchor = this.anchors.get(t.id);
-            if (!anchor || Math.hypot(t.x - anchor.x, t.y - anchor.y) > FP400_STILL_RADIUS) this.anchors.set(t.id, {x: t.x, y: t.y, since: now});
-        }
-        if (missing <= 0) for (const id of [...this.anchors.keys()]) if (!decoded.has(id)) this.anchors.delete(id);
-        const everyone = [...targets, ...carried];
-        const events: Fp400ZoneEvent[] = [];
-        for (const [key, zone] of Object.entries(this.zones)) {
-            const id = Number(key);
-            const ids = new Set(everyone.filter((t) => fp400InSoftwareZone(t, zone)).map((t) => t.id));
-            if (ids.size) {
-                this.occupied[id] = true;
-                delete this.emptySince[id];
-            } else if (unaccounted) delete this.emptySince[id];
-            else if (this.emptySince[id] === undefined) this.emptySince[id] = now;
-            const before = this.inside[id];
-            if (before && !this.awaiting.has(id)) {
-                for (const t of ids) if (!before.has(t)) events.push({zone: id, type: "enter"});
-                for (const t of before) if (!ids.has(t)) events.push({zone: id, type: "leave"});
-            }
-            this.inside[id] = ids;
-        }
-        this.awaiting.clear();
-        return events;
-    }
-
-    /** Takes the room's own presence. An empty room empties every zone, also those waiting for a report. */
-    setPresence(occupied: boolean): Fp400ZoneEvent[] {
-        this.presence = occupied;
-        if (occupied) return [];
-        const events: Fp400ZoneEvent[] = [];
-        for (const [key, ids] of Object.entries(this.inside)) for (const _ of ids) events.push({zone: Number(key), type: "leave"});
-        for (const key of Object.keys(this.zones)) this.empty(Number(key));
-        this.awaiting.clear();
-        this.seen.clear();
-        this.anchors.clear();
-        return events;
-    }
-
-    /**
-     * An edited zone waits for a fresh report: positions from before the edit must not decide it. In an empty room it is
-     * empty at once, so that the first person to come in enters it.
-     */
-    edited(id: number) {
-        if (this.presence === false) {
-            this.empty(id);
-            return;
-        }
-        delete this.emptySince[id];
-        delete this.occupied[id];
-        delete this.inside[id];
-        this.awaiting.add(id);
-    }
-
-    private empty(id: number) {
-        this.occupied[id] = false;
-        this.inside[id] = new Set();
-        delete this.emptySince[id];
-    }
-
-    fresh(now: number) {
-        return this.lastAt !== undefined && now - this.lastAt < FP400_POSITIONS_FRESH_MS;
-    }
-
-    private activity(ids: Set<number>, now: number): "moving" | "still" | null {
-        if (!ids.size) return null;
-        const anchors = [...ids].map((id) => this.anchors.get(id));
-        if (anchors.some((anchor) => anchor === undefined)) return null;
-        return anchors.some((anchor) => now - anchor.since < FP400_MOVING_MS) ? "moving" : "still";
-    }
-
-    /** The published state of all eight zones; unknown (null) while a zone's state is not known. */
-    state(now: number): KeyValue {
-        const fresh = this.fresh(now);
-        const empty = !fresh && this.presence === false;
-        const held = !fresh && this.presence === true && this.lastAt !== undefined;
-        const state: KeyValue = {};
-        for (let id = 1; id <= FP400_SOFTWARE_ZONES; id++) {
-            const zone = this.zones[id];
-            const prefix = `software_zone_${id}`;
-            const known =
-                zone !== undefined &&
-                (fresh || empty || held) &&
-                (empty || (!this.awaiting.has(id) && (this.occupied[id] !== undefined || this.emptySince[id] !== undefined)));
-            if (known && this.emptySince[id] !== undefined && now - this.emptySince[id] >= zone.absenceTimeout * 1000) this.occupied[id] = false;
-            const ids = empty ? new Set<number>() : (this.inside[id] ?? new Set<number>());
-            state[`${prefix}_config`] = zone ? fp400SoftwareZoneJson(zone) : "clear";
-            state[`${prefix}_available`] = known;
-            state[`${prefix}_occupancy`] = known ? !empty && this.occupied[id] === true : null;
-            state[`${prefix}_count`] = known ? ids.size : null;
-            state[`${prefix}_activity`] = known ? this.activity(ids, now) : null;
-        }
-        return state;
-    }
-
-    /** When the state next changes without a report: an absence timeout running out, or the positions going stale. */
-    nextChange(now: number): number | undefined {
-        const times: number[] = [];
-        if (this.fresh(now)) times.push(this.lastAt + FP400_POSITIONS_FRESH_MS);
-        for (const [key, since] of Object.entries(this.emptySince)) {
-            const zone = this.zones[Number(key)];
-            if (zone && this.occupied[Number(key)]) times.push(since + zone.absenceTimeout * 1000);
-        }
-        for (const anchor of this.anchors.values()) if (now - anchor.since < FP400_MOVING_MS) times.push(anchor.since + FP400_MOVING_MS);
-        const next = times.filter((time) => time > now);
-        return next.length ? Math.min(...next) : undefined;
-    }
-}
-
-function fp400Tracker(device: Zh.Device): Fp400PositionTracker {
-    let tracker: Fp400PositionTracker = globalStore.getValue(device.ieeeAddr, "fp400_positions");
-    if (!tracker) {
-        tracker = new Fp400PositionTracker({...(device.meta?.fp400SoftwareZones ?? {})});
-        globalStore.putValue(device.ieeeAddr, "fp400_positions", tracker);
-    }
-    return tracker;
-}
-
-/** Asks the sensor for its positions (about 7 reports a second) for the next three minutes. */
+/** The sensor sends positions only while subscribed to them, for at most 3 minutes per subscription. */
 async function fp400SubscribeLocation(device: Zh.Device) {
     await device
         .getEndpoint(1)
@@ -3099,233 +2843,73 @@ async function fp400SubscribeLocation(device: Zh.Device) {
         );
 }
 
-/** Whether the software zones need positions: with the option on and a zone set. */
-function fp400NeedsPositions(device: Zh.Device, options: KeyValue): boolean {
-    return options?.software_zones === true && Object.keys(device.meta?.fp400SoftwareZones ?? {}).length > 0;
-}
-
-/** Keeps the latest publish function of a device, for state that changes without a message (timeouts). */
-function fp400KeepPublish(device: Zh.Device, publish: Publish) {
-    globalStore.putValue(device.ieeeAddr, "fp400_publish", publish);
-}
-
-function fp400Publish(device: Zh.Device, state: KeyValue) {
-    const publish: Publish | undefined = globalStore.getValue(device.ieeeAddr, "fp400_publish");
-    publish?.(state);
-}
-
-/**
- * The software zones' state when it differs from the last one published (or always, with `force`). Positions arrive
- * several times a second while zones rarely change, and each publish carries the device's whole state.
- */
-function fp400ZoneState(device: Zh.Device, tracker: Fp400PositionTracker, now: number, force = false): KeyValue | undefined {
-    const state = tracker.state(now);
-    const text = JSON.stringify(state);
-    if (!force && globalStore.getValue(device.ieeeAddr, "fp400_zone_state") === text) return undefined;
-    globalStore.putValue(device.ieeeAddr, "fp400_zone_state", text);
-    return state;
-}
-
-/** Publishes the software zones again when their state changes without a report, and plans the next such change. */
-function fp400PlanZoneUpdate(device: Zh.Device, tracker: Fp400PositionTracker) {
-    clearTimeout(globalStore.getValue(device.ieeeAddr, "fp400_zone_timer"));
-    const next = tracker.nextChange(Date.now());
-    if (next === undefined) return;
-    const timer = setTimeout(
-        () => {
-            // Turning the software_zones option off clears this timer.
-            const state = fp400ZoneState(device, tracker, Date.now());
-            if (state) fp400Publish(device, state);
-            fp400PlanZoneUpdate(device, tracker);
-        },
-        Math.max(0, next - Date.now()) + 50,
-    );
-    timer.unref?.();
-    globalStore.putValue(device.ieeeAddr, "fp400_zone_timer", timer);
-}
-
-function fp400PublishZoneEvents(device: Zh.Device, events: Fp400ZoneEvent[]) {
-    for (const event of events) fp400Publish(device, {action: `software_zone_${event.zone}_${event.type}`});
-}
-
-/** Saves a converter-side value in the device's database entry, putting the old one back if saving fails. */
-function fp400SaveMeta(device: Zh.Device, key: string, value: unknown) {
-    const previous = device.meta[key];
-    device.meta[key] = value;
-    try {
-        device.save();
-    } catch (error) {
-        device.meta[key] = previous;
-        throw error;
-    }
-}
-
-/**
- * Runs `task` after the device's earlier ones. Zigbee2MQTT handles a device's set commands concurrently, and two
- * read-modify-write changes of the same device (such as two zone edits) would otherwise overwrite each other.
- */
-async function fp400Exclusive<T>(device: Zh.Device, task: () => Promise<T>): Promise<T> {
-    const previous: Promise<unknown> = globalStore.getValue(device.ieeeAddr, "fp400_lock") ?? Promise.resolve();
-    const run = previous.then(task);
-    globalStore.putValue(
-        device.ieeeAddr,
-        "fp400_lock",
-        run.catch(() => {}),
-    );
-    return await run;
-}
-
-/** Exposes that appear only while a device option is on; the documentation (dummy device) always lists them. */
-function fp400WhenOption(option: string, items: Expose[]): DefinitionExposesFunction {
-    return (device, options) => (isDummyDevice(device) || options?.[option] === true ? items : []);
-}
-
-/** Has Zigbee2MQTT publish the exposes again when a device option that changes them is turned on or off. */
-function fp400ExposesFollow(event: OnEvent.Event, option: string) {
-    if (event.type === "deviceOptionsChanged" && (event.data.from?.[option] === true) !== (event.data.to?.[option] === true)) {
-        event.data.deviceExposesChanged();
-    }
-}
-
+/** Zones computed from the target positions, set with the software_zones option; they do not need the tracking option. */
 function fp400SoftwareZones(): ModernExtend[] {
-    const zoneExposes = Array.from({length: FP400_SOFTWARE_ZONES}, (_, i) => {
-        const key = `software_zone_${i + 1}`;
-        return [
-            e
-                .text(`${key}_config`, ea.ALL)
-                .withCategory("config")
-                .withDescription(
-                    "Software zone as JSON: name, x_min, x_max, y_min, y_max in cm in the sensor's frame, absence_timeout in seconds (default 3), optional rotation in degrees; clear removes it",
-                ),
-            e
-                .binary(`${key}_occupancy`, ea.STATE, true, false)
-                .withDescription("Someone is in this software zone; unknown while positions are stale"),
-            e.numeric(`${key}_count`, ea.STATE).withDescription("Targets in this software zone"),
-            e
-                .enum(`${key}_activity`, ea.STATE, ["moving", "still"])
-                .withDescription("moving if anyone in the zone moved more than 50 cm in the last 3 s, still if nobody did"),
-            e.binary(`${key}_available`, ea.STATE, true, false).withCategory("diagnostic").withDescription("The zone is set and its state is known"),
-        ];
-    }).flat();
+    const zonesOf = (options: KeyValue) => (options?.software_zones as Record<string, number>[] | undefined) ?? [];
     return [
         {
             isModernExtend: true,
             options: [
                 e
-                    .binary("software_zones", ea.SET, true, false)
+                    .list(
+                        "software_zones",
+                        ea.SET,
+                        e
+                            .composite("zone", "zone", ea.SET)
+                            .withFeature(e.numeric("x_min", ea.SET).withUnit("cm"))
+                            .withFeature(e.numeric("x_max", ea.SET).withUnit("cm"))
+                            .withFeature(e.numeric("y_min", ea.SET).withUnit("cm"))
+                            .withFeature(e.numeric("y_max", ea.SET).withUnit("cm")),
+                    )
                     .withDescription(
-                        "Expose eight software zones, computed in Zigbee2MQTT from the target positions (default false); the positions are requested while a zone is set",
+                        "Zones computed from the target positions, in cm in the sensor's frame (x sideways, negative to its left; y ahead), exposed as software_zone_<n>_occupancy and software_zone_<n>_count",
                     ),
             ],
-            exposes: [fp400WhenOption("software_zones", zoneExposes)],
+            exposes: [
+                (device, options) =>
+                    Array.from({length: isDummyDevice(device) ? 1 : zonesOf(options).length}, (_, i) => [
+                        e.binary(`software_zone_${i + 1}_occupancy`, ea.STATE, true, false).withDescription(`Someone is in software zone ${i + 1}`),
+                        e.numeric(`software_zone_${i + 1}_count`, ea.STATE).withDescription(`Targets in software zone ${i + 1}`),
+                    ]).flat(),
+            ],
             fromZigbee: [
-                // Positions, while the software zones need them.
                 {
                     cluster: "aqaraFp400Location",
                     type: ["raw"],
                     convert: (model, msg, publish, options, meta) => {
-                        if (msg.endpoint.ID !== 1 || options.software_zones !== true) return;
-                        const targets = fp400DecodeTargets(msg.data);
+                        const zones = zonesOf(options);
+                        const targets = msg.endpoint.ID === 1 && zones.length ? fp400DecodeTargets(msg.data) : undefined;
                         if (!targets) return;
-                        fp400KeepPublish(msg.device, publish);
-                        const now = Date.now();
-                        const tracker = fp400Tracker(msg.device);
-                        // A report an Ember coordinator cut short still says how many targets there are.
-                        const events = tracker.accept(targets, now, fp400ParseFrame(msg.data).payload.readUInt16LE(3));
-                        const state = fp400ZoneState(msg.device, tracker, now);
-                        fp400PlanZoneUpdate(msg.device, tracker);
-                        if (events.length) setImmediate(() => fp400PublishZoneEvents(msg.device, events));
-                        return state;
+                        const state: KeyValue = {};
+                        zones.forEach((zone, i) => {
+                            const count = targets.filter(
+                                (t) => t.x >= zone.x_min && t.x < zone.x_max && t.y >= zone.y_min && t.y < zone.y_max,
+                            ).length;
+                            state[`software_zone_${i + 1}_occupancy`] = count > 0;
+                            state[`software_zone_${i + 1}_count`] = count;
+                        });
+                        // About 7 reports a second arrive: publish only when a zone changed.
+                        if (Object.entries(state).some(([key, value]) => meta.state[key] !== value)) return state;
                     },
                 } satisfies Fz.Converter<"aqaraFp400Location", AqaraFp400Location, ["raw"]>,
-                // The room's own presence: zones follow it while positions pause.
-                {
-                    cluster: "msOccupancySensing",
-                    type: ["attributeReport", "readResponse"],
-                    convert: (model, msg, publish, options, meta) => {
-                        if (msg.endpoint.ID !== 1 || msg.data.occupancy === undefined || options.software_zones !== true) return;
-                        fp400KeepPublish(msg.device, publish);
-                        const tracker = fp400Tracker(msg.device);
-                        const events = tracker.setPresence((msg.data.occupancy & 1) === 1);
-                        fp400PlanZoneUpdate(msg.device, tracker);
-                        if (events.length) setImmediate(() => fp400PublishZoneEvents(msg.device, events));
-                        return fp400ZoneState(msg.device, tracker, Date.now());
-                    },
-                } satisfies Fz.Converter<"msOccupancySensing", undefined, ["attributeReport", "readResponse"]>,
-            ],
-            toZigbee: [
-                // One converter per zone: Zigbee2MQTT calls a converter once per message.
-                ...Array.from(
-                    {length: FP400_SOFTWARE_ZONES},
-                    (_, i): Tz.Converter => ({
-                        key: [`software_zone_${i + 1}_config`],
-                        convertSet: async (entity, key, value, meta) => {
-                            if (meta.options?.software_zones !== true) throw new Error("Turn on the software_zones option first");
-                            const id = Number(key.split("_")[2]);
-                            const zone = fp400ParseSoftwareZone(value);
-                            const device = meta.device;
-                            return await fp400Exclusive(device, async () => {
-                                const zones: Record<number, Fp400SoftwareZone> = {...(device.meta.fp400SoftwareZones ?? {})};
-                                if (zone) zones[id] = zone;
-                                else delete zones[id];
-                                fp400SaveMeta(device, "fp400SoftwareZones", zones);
-                                const tracker = fp400Tracker(device);
-                                tracker.zones = {...zones};
-                                tracker.edited(id);
-                                if (Object.keys(zones).length) {
-                                    try {
-                                        if (tracker.presence === undefined) await device.getEndpoint(1).read("msOccupancySensing", ["occupancy"]);
-                                        await fp400SubscribeLocation(device);
-                                    } catch (error) {
-                                        logger.debug(`FP400 '${device.ieeeAddr}': subscribing to positions failed (${error})`, NS);
-                                    }
-                                }
-                                fp400PlanZoneUpdate(device, tracker);
-                                return {state: fp400ZoneState(device, tracker, Date.now(), true)};
-                            });
-                        },
-                        convertGet: (entity, key, meta) => {
-                            meta.publish(fp400ZoneState(meta.device, fp400Tracker(meta.device), Date.now(), true));
-                            return Promise.resolve();
-                        },
-                    }),
-                ),
             ],
             onEvent: [
-                async (event) => {
-                    if (event.type === "stop") {
-                        clearTimeout(globalStore.getValue(event.data.ieeeAddr, "fp400_zone_timer"));
-                        globalStore.clearValue(event.data.ieeeAddr, "fp400_positions");
-                        globalStore.clearValue(event.data.ieeeAddr, "fp400_publish");
-                        globalStore.clearValue(event.data.ieeeAddr, "fp400_zone_state");
-                        return;
-                    }
-                    fp400ExposesFollow(event, "software_zones");
-                    if (event.type === "deviceOptionsChanged" && event.data.to?.software_zones !== true) {
-                        clearTimeout(globalStore.getValue(event.data.device.ieeeAddr, "fp400_zone_timer"));
-                    }
-                    const turnedOn =
-                        event.type === "deviceOptionsChanged" && event.data.to?.software_zones === true && event.data.from?.software_zones !== true;
-                    if ((turnedOn || event.type === "start") && fp400NeedsPositions(event.data.device, event.data.options)) {
-                        const device = event.data.device;
-                        try {
-                            // The room's presence is reported only when it changes: read it for the zones to start from.
-                            if (fp400Tracker(device).presence === undefined) await device.getEndpoint(1).read("msOccupancySensing", ["occupancy"]);
-                            await fp400SubscribeLocation(device);
-                        } catch (error) {
-                            logger.debug(`FP400 '${device.ieeeAddr}': starting the software zones failed (${error})`, NS);
-                        }
+                (event) => {
+                    if (
+                        event.type === "deviceOptionsChanged" &&
+                        JSON.stringify(event.data.from.software_zones) !== JSON.stringify(event.data.to.software_zones)
+                    ) {
+                        event.data.deviceExposesChanged();
                     }
                 },
             ],
         },
-        // Renewed every minute while a software zone needs the positions.
         modernExtend.poll({
             key: "fp400_software_zones",
             optionKey: "software_zones",
             defaultIntervalSeconds: 60,
             poll: async (device, options) => {
-                if (fp400NeedsPositions(device, options)) await fp400SubscribeLocation(device);
+                if (zonesOf(options).length) await fp400SubscribeLocation(device);
             },
         }),
     ];
@@ -3626,9 +3210,6 @@ export const fp400 = {
     parseFrame: fp400ParseFrame,
     decodeTargets: fp400DecodeTargets,
     decodeAttributeSync: fp400DecodeAttributeSync,
-    parseSoftwareZone: fp400ParseSoftwareZone,
-    inSoftwareZone: fp400InSoftwareZone,
-    PositionTracker: Fp400PositionTracker,
 };
 
 export const lumiModernExtend = {
