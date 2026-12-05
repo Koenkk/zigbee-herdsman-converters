@@ -116,8 +116,8 @@ importers:
         specifier: ^7.8.6
         version: 7.8.6
       zigbee-herdsman:
-        specifier: ^11.2.5
-        version: 11.2.5(supports-color@7.2.0)
+        specifier: ^11.4.0
+        version: 11.4.0(supports-color@7.2.0)
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.6.9
@@ -1212,12 +1212,12 @@ packages:
     engines: {node: '>=8'}
     hasBin: true
 
-  zigbee-herdsman@11.2.5:
-    resolution: {integrity: sha512-QLRONk/iJSxW1h7V0Dt5swttkIUX8nuVMU1fqiXOArNMEHL/JmlJ760m4r1rkNr3+DqDY2mRP7x5xIBBrT7TBg==}
+  zigbee-herdsman@11.4.0:
+    resolution: {integrity: sha512-SMFIXSXdyJPJkHAqXy/w8pZaIEDamarukw5DYl0q82jSg5Gtqsy1sof8WkbP/Jst1fizE1LLmgqj3/IExF0PeA==}
     engines: {node: ^22.2.0 || ^24 || <=26.2}
 
-  zigbee-on-host@0.3.2:
-    resolution: {integrity: sha512-63/Magh42EyUmJsMkCwh56oi1jXGzPj6nFJKIZcFvfDo8ZpUSaW2pmRArW5inhyhLDr4TjpJay7GeH5NpON35g==}
+  zigbee-on-host@0.3.3:
+    resolution: {integrity: sha512-13CiQQ2iBwsB3MCGsBOQiWY3EwYiiQ1EM49eay0VnPxD9QJ+XRllUNtsMYUfTX47tICRS/GrhMk054yDLf8EpQ==}
     engines: {node: '>=22.12.0'}
 
 snapshots:
@@ -2014,7 +2014,7 @@ snapshots:
       siginfo: 2.0.0
       stackback: 0.0.2
 
-  zigbee-herdsman@11.2.5(supports-color@7.2.0):
+  zigbee-herdsman@11.4.0(supports-color@7.2.0):
     dependencies:
       '@date-fns/tz': 1.5.0
       '@serialport/bindings-cpp': 13.0.1(supports-color@7.2.0)
@@ -2024,8 +2024,8 @@ snapshots:
       debounce: 4.0.0
       fast-deep-equal: 3.1.3
       slip: 1.0.2
-      zigbee-on-host: 0.3.2
+      zigbee-on-host: 0.3.3
     transitivePeerDependencies:
       - supports-color
 
-  zigbee-on-host@0.3.2: {}
+  zigbee-on-host@0.3.3: {}
