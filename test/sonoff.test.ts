@@ -1210,3 +1210,48 @@ describe("SONOFF overload protection reports", () => {
         expect(report(1, 2500)).toMatchObject({max_current: 2.5});
     });
 });
+
+describe("Sonoff TRV-ZBT remote temperature linkage", () => {
+    it("omits out-of-range uninitialized remote_setpoint_temperature when linkage reports 0", async () => {
+        const device = await findByDevice(mockDevice({modelID: "TRV-ZBT", endpoints: [{ID: 1}]}));
+        const convert = (remoteAttributeLinkage: number[]) => {
+            const message = {
+                type: "attributeReport",
+                cluster: "customSonoffTrvzbt",
+                data: {remoteAttributeLinkage},
+            } as Fz.Message;
+            for (const converter of device.fromZigbee) {
+                if (converter.cluster !== message.cluster || !converter.type.includes(message.type)) continue;
+                const result = converter.convert(device, message, vi.fn(), {}, {} as Fz.Meta);
+                if (result !== undefined) return result;
+            }
+            return undefined;
+        };
+
+        // Reproduces uninitialized TRV-ZBT firmware report ([1, 1, 0, 2, 3, 0, 0, 0]) -> 0 C
+        expect(convert([1, 1, 0, 2, 3, 0, 0, 0])).toEqual({
+            remote_temperature_linkage: "OFF",
+        });
+
+        // Out-of-range non-zero values (< 5 C or > 30 C) are also omitted
+        expect(convert([1, 1, 0, 2, 3, 0, 0xc4, 0x09])).toEqual({
+            remote_temperature_linkage: "OFF",
+            remote_setpoint_temperature: 25,
+        });
+        expect(convert([1, 1, 0, 2, 3, 1, 0x66, 0x08])).toEqual({
+            remote_temperature_linkage: "ON",
+            remote_setpoint_temperature: 21.5,
+        });
+        expect(convert([1, 1, 0, 2, 3, 1, 0xf4, 0x01])).toEqual({
+            remote_temperature_linkage: "ON",
+            remote_setpoint_temperature: 5,
+        });
+        expect(convert([1, 1, 0, 2, 3, 1, 0xb8, 0x0b])).toEqual({
+            remote_temperature_linkage: "ON",
+            remote_setpoint_temperature: 30,
+        });
+        expect(convert([1, 1, 0, 2, 3, 1, 0x20, 0x0d])).toEqual({
+            remote_temperature_linkage: "ON",
+        });
+    });
+});
