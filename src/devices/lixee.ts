@@ -32,7 +32,7 @@ const local = {
                 if (event.type === "start") {
                     event.data.device
                         .getEndpoint(1)
-                        .read<"liXeePrivate", LiXeePrivate>("liXeePrivate", ["linkyMode", "currentTarif"], {manufacturerCode: null})
+                        .read<"liXeePrivate", LiXeePrivate>("liXeePrivate", ["linkyMode", "currentTarif"])
                         .catch((e) => {
                             // https://github.com/Koenkk/zigbee2mqtt/issues/11674
                             logger.warning(`Failed to read Zigbee attributes during startup: ${e}`, NS);
@@ -45,7 +45,6 @@ const local = {
             m.deviceAddCustomCluster("liXeePrivate", {
                 name: "liXeePrivate",
                 ID: 0xff66,
-                manufacturerCode: Zcl.ManufacturerCode.NXP_SEMICONDUCTORS,
                 attributes: {
                     currentTarif: {name: "currentTarif", ID: 0x0000, type: Zcl.DataType.CHAR_STR, write: true},
                     tomorrowColor: {name: "tomorrowColor", ID: 0x0001, type: Zcl.DataType.CHAR_STR, write: true},
@@ -66,13 +65,13 @@ const local = {
                     activeEnergyOutD03: {name: "activeEnergyOutD03", ID: 0x0205, type: Zcl.DataType.UINT32, write: true, max: 0xffffffff},
                     activeEnergyOutD04: {name: "activeEnergyOutD04", ID: 0x0206, type: Zcl.DataType.UINT32, write: true, max: 0xffffffff},
                     injectedVA: {name: "injectedVA", ID: 0x0207, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
-                    injectedVAMaxN: {name: "injectedVAMaxN", ID: 0x0208, type: Zcl.DataType.INT16, write: true, min: -32768},
-                    injectedVAMaxN1: {name: "injectedVAMaxN1", ID: 0x0209, type: Zcl.DataType.INT16, write: true, min: -32768},
-                    injectedActiveLoadN: {name: "injectedActiveLoadN", ID: 0x0210, type: Zcl.DataType.INT16, write: true, min: -32768},
-                    injectedActiveLoadN1: {name: "injectedActiveLoadN1", ID: 0x0211, type: Zcl.DataType.INT16, write: true, min: -32768},
-                    drawnVAMaxN1: {name: "drawnVAMaxN1", ID: 0x0212, type: Zcl.DataType.INT16, write: true, min: -32768},
-                    drawnVAMaxN1P2: {name: "drawnVAMaxN1P2", ID: 0x0213, type: Zcl.DataType.INT16, write: true, min: -32768},
-                    drawnVAMaxN1P3: {name: "drawnVAMaxN1P3", ID: 0x0214, type: Zcl.DataType.INT16, write: true, min: -32768},
+                    injectedVAMaxN: {name: "injectedVAMaxN", ID: 0x0208, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    injectedVAMaxN1: {name: "injectedVAMaxN1", ID: 0x0209, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    injectedActiveLoadN: {name: "injectedActiveLoadN", ID: 0x0210, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    injectedActiveLoadN1: {name: "injectedActiveLoadN1", ID: 0x0211, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    drawnVAMaxN1: {name: "drawnVAMaxN1", ID: 0x0212, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    drawnVAMaxN1P2: {name: "drawnVAMaxN1P2", ID: 0x0213, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    drawnVAMaxN1P3: {name: "drawnVAMaxN1P3", ID: 0x0214, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
                     message1: {name: "message1", ID: 0x0215, type: Zcl.DataType.CHAR_STR, write: true},
                     message2: {name: "message2", ID: 0x0216, type: Zcl.DataType.CHAR_STR, write: true},
                     statusRegister: {name: "statusRegister", ID: 0x0217, type: Zcl.DataType.OCTET_STR, write: true},
@@ -85,8 +84,8 @@ const local = {
                     relais: {name: "relais", ID: 0x0224, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
                     daysNumberCurrentCalendar: {name: "daysNumberCurrentCalendar", ID: 0x0225, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                     daysNumberNextCalendar: {name: "daysNumberNextCalendar", ID: 0x0226, type: Zcl.DataType.UINT8, write: true, max: 0xff},
-                    daysProfileCurrentCalendar: {name: "daysProfileCurrentCalendar", ID: 0x0227, type: Zcl.DataType.LONG_OCTET_STR, write: true},
-                    daysProfileNextCalendar: {name: "daysProfileNextCalendar", ID: 0x0228, type: Zcl.DataType.LONG_OCTET_STR, write: true},
+                    daysProfileCurrentCalendar: {name: "daysProfileCurrentCalendar", ID: 0x0227, type: Zcl.DataType.CHAR_STR, write: true},
+                    daysProfileNextCalendar: {name: "daysProfileNextCalendar", ID: 0x0228, type: Zcl.DataType.CHAR_STR, write: true},
                     linkyMode: {name: "linkyMode", ID: 0x0300, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
@@ -253,7 +252,7 @@ const fzLocal = {
                 /* 0x0227 */ "daysProfileCurrentCalendar",
                 /* 0x0228 */ "daysProfileNextCalendar",
             ] as const;
-            const kWhP = options?.kWh_precision ? options.kWh_precision : 2;
+            const kWhP = options?.kWh_precision ?? 2;
             utils.assertNumber(kWhP);
             for (const at of elements) {
                 const at_snake = at
@@ -476,7 +475,8 @@ const fzLocal = {
                 /* 0x0307 */ "siteId",
                 /* 0x0308 */ "meterSerialNumber",
             ] as const;
-            const kWhP = options?.kWh_precision ? options.kWh_precision : 2;
+            const kWhP = options?.kWh_precision ?? 2;
+            utils.assertNumber(kWhP);
             for (const at of elements) {
                 const at_snake = at
                     .split(/(?=[A-Z])/)
@@ -511,14 +511,18 @@ const fzLocal = {
                     }
                 }
             }
-            // TODO: Check if all tarifs which doesn't publish "currentSummDelivered" use just Tier1 & Tier2
-            if (
-                result.current_summ_delivered === 0 &&
-                // @ts-expect-error ignore
-                (result.current_tier1_summ_delivered > 0 || result.current_tier2_summ_delivered > 0)
-            ) {
-                // @ts-expect-error ignore
-                result.current_summ_delivered = result.current_tier1_summ_delivered + result.current_tier2_summ_delivered;
+            // Some tarifs don't publish "currentSummDelivered" (always 0): use the sum of the tier indexes instead.
+            // Tiers are usually reported separately, so also use the ones from the state.
+            if (result.current_summ_delivered === 0) {
+                const state = {...meta.state, ...result};
+                let total = 0;
+                for (let i = 1; i <= 10; i++) {
+                    const tier = state[`current_tier${i}_summ_delivered`];
+                    if (typeof tier === "number") total += tier;
+                }
+                if (total > 0) {
+                    result.current_summ_delivered = utils.precisionRound(total, kWhP);
+                }
             }
             return result;
         },
@@ -1136,7 +1140,7 @@ const allPhaseData = [
             .numeric("CCAIN", ea.STATE)
             .withUnit("W")
             .withProperty("injected_active_load_n")
-            .withDescription("Point n of the withdrawn active load curve"),
+            .withDescription("Point n of the injected active load curve"),
     },
     {
         cluster: clustersDef._0xFF66,
@@ -1147,7 +1151,7 @@ const allPhaseData = [
             .numeric("CCAIN-1", ea.STATE)
             .withUnit("W")
             .withProperty("injected_active_load_n1")
-            .withDescription("Point n-1 of the withdrawn active load curve"),
+            .withDescription("Point n-1 of the injected active load curve"),
     },
     {
         cluster: clustersDef._0xFF66,
@@ -1585,7 +1589,7 @@ const legacyData = [
         att: "motDEtat",
         reportable: false,
         onlyProducer: false,
-        exposes: e.text("MOTDETAT", ea.STATE).withProperty("MOTDETAT").withDescription("Meter Status Word"),
+        exposes: e.text("MOTDETAT", ea.STATE).withProperty("mot_d_etat").withDescription("Meter Status Word"),
     },
     {
         linkyPhase: linkyPhaseDef.all,
@@ -1729,6 +1733,49 @@ const legacyData = [
 
 const exposedData = [allPhaseData, singlePhaseData, threePhasesData, legacyData].flat();
 
+/**
+ * Data types used by firmwares older than the cluster definitions.
+ * The ZLinky silently drops (no response, timeout) a configureReporting whose data type
+ * doesn't match its own attribute definition, so it must match the firmware exactly.
+ */
+const legacyReportingDataTypes = [
+    // SINSTI, SMAXIN and CCAIN are INT16 up to v16, UINT16 since v17
+    {maxVersion: 16, cluster: clustersDef._0xFF66, att: "injectedVA", ID: 0x0207, type: Zcl.DataType.INT16},
+    {maxVersion: 16, cluster: clustersDef._0xFF66, att: "injectedVAMaxN", ID: 0x0208, type: Zcl.DataType.INT16},
+    {maxVersion: 16, cluster: clustersDef._0xFF66, att: "injectedActiveLoadN", ID: 0x0210, type: Zcl.DataType.INT16},
+    // ERQ1 and three-phase SINSTS are 16-bit up to v15, 32-bit since v16
+    {maxVersion: 15, cluster: clustersDef._0x0B04, att: "totalReactivePower", ID: 0x0305, type: Zcl.DataType.INT16},
+    {maxVersion: 15, cluster: clustersDef._0x0B04, att: "totalApparentPower", ID: 0x0306, type: Zcl.DataType.UINT16},
+];
+
+/**
+ * ZLinky firmware version parsed from its softwareBuildID (e.g. "4000-0017" is v17).
+ * The applicationVersion can't be used: it is 0x10 for both v16 and v17.
+ */
+function getFirmwareVersion(device: Zh.Device): number | undefined {
+    const match = /^\d{4}-(\d{4})/.exec(device.softwareBuildID ?? "");
+    return match ? Number(match[1]) : undefined;
+}
+
+/**
+ * Attribute to use in configureReporting: an explicit ID and data type when the firmware differs
+ * from the cluster definitions, the attribute name otherwise (unknown firmware is assumed up to date).
+ */
+function getReportingAttribute(firmwareVersion: number | undefined, cluster: string, att: string) {
+    if (firmwareVersion === undefined) return att;
+    const legacy = legacyReportingDataTypes.find((l) => firmwareVersion <= l.maxVersion && l.cluster === cluster && l.att === att);
+    return legacy ? {ID: legacy.ID, type: legacy.type} : att;
+}
+
+/** Names of the attributes whose reporting configuration failed (reasons are logged at debug level). */
+function getReportingFailures(names: string[], results: PromiseSettledResult<unknown>[]): string[] {
+    return results.flatMap((result, i) => {
+        if (result.status === "fulfilled") return [];
+        logger.debug(`Reporting of ${names[i]} failed: ${result.reason}`, NS);
+        return [names[i]];
+    });
+}
+
 function getCurrentConfig(device: Zh.Device, options: KeyValue) {
     let endpoint: Zh.Endpoint;
     try {
@@ -1799,7 +1846,7 @@ function getCurrentConfig(device: Zh.Device, options: KeyValue) {
     let currentTarf = "";
 
     if (options?.tarif != null && options.tarif !== "auto") {
-        currentTarf = Object.entries(tarifsDef).find(([k, v]) => v.fname === options.tarif)[1].currentTarf;
+        currentTarf = Object.values(tarifsDef).find((v) => v.fname === options.tarif)?.currentTarf ?? "";
     } else {
         try {
             const lixAtts = endpoint.clusters[clustersDef._0xFF66].attributes;
@@ -1813,46 +1860,14 @@ function getCurrentConfig(device: Zh.Device, options: KeyValue) {
 
     logger.debug(`zlinky config: mode=${linkyMode}, phases=${linkyPhase}, production=${linkyProduction}, tariff=${currentTarf}`, NS);
 
-    switch (currentTarf) {
-        case linkyMode === linkyModeDef.legacy && tarifsDef.histo_BASE.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.histo_BASE.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.legacy && tarifsDef.histo_HCHP.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.histo_HCHP.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.legacy && tarifsDef.histo_EJP.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.histo_EJP.excluded.includes(a.exposes.name));
-            break;
-        // @ts-expect-error ignore
-        case linkyMode === linkyModeDef.legacy && currentTarf && currentTarf.startsWith(tarifsDef.histo_BBR.currentTarf):
-            myExpose = myExpose.filter((a) => !tarifsDef.histo_BBR.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_SEM_WE_LUNDI.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_SEM_WE_LUNDI.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_SEM_WE_MERCR.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_SEM_WE_MERCR.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_SEM_WE_VENDR.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_SEM_WE_VENDR.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_HPHC.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_HPHC.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_BASE.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_BASE.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_H_SUPER_CREUSES.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_H_SUPER_CREUSES.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_TEMPO.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_TEMPO.excluded.includes(a.exposes.name));
-            break;
-        case linkyMode === linkyModeDef.standard && tarifsDef.stand_ZEN_FLEX.currentTarf:
-            myExpose = myExpose.filter((a) => !tarifsDef.stand_ZEN_FLEX.excluded.includes(a.exposes.name));
-            break;
-        default:
-            break;
+    // Tarifs are keyed by mode ("histo_" or "stand_"), the historique BBR OPTARIF is "BBRx" (x is the Tempo program)
+    const tarifPrefix = linkyMode === linkyModeDef.legacy ? "histo_" : "stand_";
+    const tarif = Object.entries(tarifsDef).find(
+        ([key, def]) =>
+            key.startsWith(tarifPrefix) && (key === "histo_BBR" ? currentTarf?.startsWith(def.currentTarf) : currentTarf === def.currentTarf),
+    );
+    if (tarif) {
+        myExpose = myExpose.filter((a) => !tarif[1].excluded.includes(a.exposes.name));
     }
 
     // Filter exposed attributes with user whitelist
@@ -1874,7 +1889,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZLinky_TIC",
         vendor: "LiXee",
         description: "Lixee ZLinky",
-        version: "0.0.1",
+        version: "0.0.2",
         fromZigbee: [fzLocal.lixee_metering, fz.meter_identification, fzLocal.lixee_ha_electrical_measurement, fzLocal.lixee_private_fz],
         toZigbee: [],
         exposes: (device, options) => {
@@ -1936,74 +1951,68 @@ export const definitions: DefinitionWithExtend[] = [
                 clustersDef._0xFF66 /* liXeePrivate */,
             ]);
 
-            await endpoint.read<"liXeePrivate", LiXeePrivate>("liXeePrivate", ["linkyMode", "currentTarif"], {manufacturerCode: null}).catch((e) => {
+            await endpoint.read<"liXeePrivate", LiXeePrivate>("liXeePrivate", ["linkyMode", "currentTarif"]).catch((e) => {
                 // https://github.com/Koenkk/zigbee2mqtt/issues/11674
                 logger.warning(`Failed to read Zigbee attributes during configure: ${e}`, NS);
             });
 
-            const configReportings = [];
+            const firmwareVersion = getFirmwareVersion(device);
             const subscribeNew = getCurrentConfig(device, {}).filter((e) => e.reportable);
 
+            // Unsubscribe reports that doesn't correspond with the current config
             const unsubscribe = endpoint.configuredReportings.filter(
                 (e) => !subscribeNew.some((r) => e.cluster.name === r.cluster && e.attribute.name === r.att),
             );
-            // Unsubscribe reports that doesn't correspond with the current config
-            (
-                await Promise.allSettled(
-                    unsubscribe.map((e) =>
-                        endpoint.configureReporting(
-                            e.cluster.name,
-                            reporting.payload(
-                                // @ts-expect-error dynamic, expected correct since already applied
-                                e.attribute.name,
-                                e.minimumReportInterval,
-                                65535,
-                                e.reportableChange,
-                            ),
-                            {manufacturerCode: null},
+            const unsubscribeResults = await Promise.allSettled(
+                unsubscribe.map((e) =>
+                    endpoint.configureReporting(
+                        e.cluster.name,
+                        reporting.payload(
+                            // @ts-expect-error dynamic, expected correct since already applied
+                            e.attribute.name,
+                            e.minimumReportInterval,
+                            65535,
+                            e.reportableChange,
                         ),
                     ),
-                )
-            )
-                .filter((e) => e.status === "rejected")
-                .forEach((e) => {
-                    throw e.reason;
-                });
+                ),
+            );
+            const unsubscribeFailures = getReportingFailures(
+                unsubscribe.map((e) => `${e.cluster.name}.${e.attribute.name}`),
+                unsubscribeResults,
+            );
+            if (unsubscribeFailures.length > 0) {
+                logger.warning(`Failed to unsubscribe reporting of ${unsubscribeFailures.join(", ")}`, NS);
+            }
 
-            for (const e of subscribeNew) {
-                let params = {
-                    att: e.att,
-                    min: repInterval.MINUTE,
-                    max: repInterval.MINUTES_15,
-                    change: 1,
-                };
-                // Override reportings
-                // @ts-expect-error ignore
-                if (e.report !== undefined) {
-                    // @ts-expect-error ignore
-                    params = {...params, ...e.report};
-                }
-                configReportings.push(
-                    endpoint.configureReporting(
+            const subscribeResults = await Promise.allSettled(
+                subscribeNew.map((e) => {
+                    const params = {min: repInterval.MINUTE, max: repInterval.MINUTES_15, change: 1, ...("report" in e ? e.report : {})};
+                    return endpoint.configureReporting(
                         e.cluster,
                         reporting.payload(
                             // @ts-expect-error dynamic, expected correct since already applied
-                            params.att,
+                            getReportingAttribute(firmwareVersion, e.cluster, e.att),
                             params.min,
                             params.max,
                             params.change,
                         ),
-                        {
-                            manufacturerCode: null,
-                        },
-                    ),
-                );
+                    );
+                }),
+            );
+            const subscribeFailures = getReportingFailures(
+                subscribeNew.map((e) => `${e.cluster}.${e.att}`),
+                subscribeResults,
+            );
+            if (subscribeFailures.length > 0) {
+                if (subscribeFailures.length === subscribeResults.length) {
+                    // Nothing succeeded, the device is most likely unreachable: fail so the configure is retried later
+                    throw (subscribeResults[0] as PromiseRejectedResult).reason;
+                }
+                // Don't fail the whole configure for a few attributes: it would be retried endlessly, resetting the
+                // user's reporting settings each time. Attributes without reporting are polled instead.
+                logger.warning(`Failed to configure reporting of ${subscribeFailures.join(", ")}, these attributes will be polled instead`, NS);
             }
-            (await Promise.allSettled(configReportings))
-                .filter((e) => e.status === "rejected")
-                .forEach((e) => {
-                    throw e.reason;
-                });
         },
         ota: {manufacturerName: "LiXee"}, // TODO: not sure if it's set properly in device
         extend: [
@@ -2037,7 +2046,7 @@ export const definitions: DefinitionWithExtend[] = [
                                 let j: number;
                                 // Split array by chunks
                                 for (i = 0, j = targ.length; i < j; i += measurement_poll_chunk) {
-                                    await endpoint.read(cluster, targ.slice(i, i + measurement_poll_chunk), {manufacturerCode: null}).catch((e) => {
+                                    await endpoint.read(cluster, targ.slice(i, i + measurement_poll_chunk)).catch((e) => {
                                         // https://github.com/Koenkk/zigbee2mqtt/issues/11674
                                         logger.warning(
                                             `Failed to read Zigbee attributes during poll. If you see many of these messages, try reducing 'Measurement poll chunk'. ${e}`,
