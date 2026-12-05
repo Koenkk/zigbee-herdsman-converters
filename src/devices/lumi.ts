@@ -127,19 +127,9 @@ const lumiLightSegments = (zoneCount: number): ModernExtend => ({
                     if (last && last.xy === zones[zone]) last.count++;
                     else runs.push({xy: zones[zone], count: 1});
                 }
-                const body = [
-                    0x01,
-                    0x00,
-                    0xa4,
-                    0x00,
-                    0x03,
-                    0x01,
-                    0x04,
-                    0x0f,
-                    ...lumiLightCborUint(0, runs.length),
-                    0x10,
-                    ...lumiLightCborUint(4, runs.length),
-                ];
+                // 01 00, then CBOR map(4) {0: 3, 1: 4, 15: <run count>, 16: [<runs>]}
+                const header = [0x01, 0x00, 0xa4, 0x00, 0x03, 0x01, 0x04, 0x0f];
+                const body = [...header, ...lumiLightCborUint(0, runs.length), 0x10, ...lumiLightCborUint(4, runs.length)];
                 for (const run of runs) {
                     if (run.xy === undefined) body.push(0xa1, 0x09, ...lumiLightCborUint(0, run.count));
                     else body.push(0xa2, 0x04, ...lumiLightCborUint(0, run.xy), 0x09, ...lumiLightCborUint(0, run.count));
