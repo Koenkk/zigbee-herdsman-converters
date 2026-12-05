@@ -286,13 +286,15 @@ const terncyExtend = {
             },
             commandsResponse: {},
         }),
-    addDimmerLightEffectCluster: () =>
+    // DIM002 firmware 267 reports 0xFCCD/0x0002 as uint32 (value 1221). DIM003 and DIM004 keep uint16:
+    // those definitions never read or write this attribute, and the uint32 result was not checked on them.
+    addDimmerLightEffectCluster: (pwmLowFrequencyType: Zcl.DataType = Zcl.DataType.UINT16) =>
         m.deviceAddCustomCluster(TERNCY_DIMMER_LIGHT_EFFECT_CLUSTER, {
             name: TERNCY_DIMMER_LIGHT_EFFECT_CLUSTER,
             ID: 0xfccd,
             manufacturerCode: XIAOYAN_MANUFACTURER_CODE,
             attributes: {
-                xyPwmLowFrequency: {name: "xyPwmLowFrequency", ID: 0x0002, type: Zcl.DataType.UINT16},
+                xyPwmLowFrequency: {name: "xyPwmLowFrequency", ID: 0x0002, type: pwmLowFrequencyType},
                 xyRevertColorTempGpio: {name: "xyRevertColorTempGpio", ID: 0x0005, type: Zcl.DataType.BOOLEAN, write: true},
                 xyLightUpCurve: {name: "xyLightUpCurve", ID: 0x0007, type: Zcl.DataType.UINT8, write: true},
                 mappedXyLevel: {name: "mappedXyLevel", ID: 0x0009, type: Zcl.DataType.UINT16},
@@ -656,6 +658,70 @@ const tzLocal = {
     } satisfies Tz.Converter,
 };
 
+function xiaoyanColorTempDimmerExtend(pwmLowFrequencyType?: Zcl.DataType) {
+    return [
+        terncyExtend.addDimmerPowerCluster(),
+        terncyExtend.addDimmerLightEffectCluster(pwmLowFrequencyType),
+        m.light({
+            colorTemp: {range: [142, 625], startup: false},
+            configureReporting: true,
+            effect: false,
+            powerOnBehavior: false,
+        }),
+    ];
+}
+
+function xiaoyanColorTempDimmerControls() {
+    return {
+        fromZigbee: [fzLocal.dim003_light_effect_attributes],
+        toZigbee: [
+            tzLocal.dim003_rated_max_current,
+            tzLocal.dim003_startup_depth_calibration,
+            tzLocal.dim003_color_temperature_range,
+            tzLocal.dim003_color_temperature_io_reversed,
+            tzLocal.dim003_light_up_curve,
+        ],
+        exposes: [
+            e
+                .numeric("rated_max_current_ma", ea.STATE_SET)
+                .withUnit("mA")
+                .withDescription("Rated maximum current limit; setting may apply after a short delay")
+                .withValueMin(120)
+                .withValueMax(4950)
+                .withValueStep(1)
+                .withCategory("config"),
+            e
+                .numeric("startup_depth_calibration", ea.STATE_SET)
+                .withDescription("Xiaoyan startup depth calibration")
+                .withValueMin(0)
+                .withValueMax(5000)
+                .withValueStep(1)
+                .withCategory("config"),
+            e
+                .numeric("color_temperature_range_min_kelvin", ea.STATE_SET)
+                .withUnit("K")
+                .withDescription("Warmest color temperature limit")
+                .withValueMin(1000)
+                .withValueMax(10000)
+                .withValueStep(1)
+                .withCategory("config"),
+            e
+                .numeric("color_temperature_range_max_kelvin", ea.STATE_SET)
+                .withUnit("K")
+                .withDescription("Coolest color temperature limit")
+                .withValueMin(1000)
+                .withValueMax(10000)
+                .withValueStep(1)
+                .withCategory("config"),
+            e
+                .binary("color_temperature_io_reversed", ea.STATE_SET, true, false)
+                .withDescription("Reverse the cool and warm white output IO mapping")
+                .withCategory("config"),
+            exposes.enum("light_up_curve", ea.STATE_SET, Object.keys(DIM003_LIGHT_UP_CURVE)).withDescription("Light-up curve").withCategory("config"),
+        ],
+    };
+}
+
 function ws01Exposes(relayCount: number) {
     const relayEndpointNames = Object.keys(WS01_ENDPOINTS).slice(0, relayCount);
     return [
@@ -786,66 +852,29 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.light({colorTemp: {range: [156, 476]}})],
     },
     {
+        // Sibling of DIM003 (device id 0x010C, endpoint 1, firmware 267 seen).
+        // Verified on this unit, then restored: light_up_curve, color_temperature_io_reversed,
+        // and setColorTempRange (1700 K set colorTempPhysicalMax to 588 mired; restored to 142/625).
+        // Not sent: rated_max_current_ma (powerCalibration) and startup_depth_calibration (adjustStartLevel).
+        // Read on firmware 267 with manufacturer code 0x1228 and left unmapped (meaning unknown):
+        // 0xFCCE 0x0000 uint8 0, 0x0001 uint8 30 (cluster revision 1; other ids unsupported);
+        // 0xFCCD 0x0000 uint32 100000, 0x0001 uint32 100000, 0x0003 uint32 65, 0x0004 uint16 600;
+        // 0xFCCC 0x0000 uint8 0, 0x0019 uint8 1, 0x0030 uint32 100000, 0x0031 uint16 19.
+        // Reads that match the shared cluster: 0xFCCD 0x0005 bool, 0x0007 uint8, 0x0009 uint16.
+        fingerprint: [{modelID: "DIM002", manufacturerName: "Xiaoyan"}],
+        model: "DIM002",
+        vendor: "TERNCY",
+        description: "Color temperature dimmer",
+        ...xiaoyanColorTempDimmerControls(),
+        extend: xiaoyanColorTempDimmerExtend(Zcl.DataType.UINT32),
+    },
+    {
         fingerprint: [{modelID: "DIM003", manufacturerName: "Xiaoyan"}],
         model: "DIM003",
         vendor: "TERNCY",
         description: "Color temperature dimmer",
-        fromZigbee: [fzLocal.dim003_light_effect_attributes],
-        toZigbee: [
-            tzLocal.dim003_rated_max_current,
-            tzLocal.dim003_startup_depth_calibration,
-            tzLocal.dim003_color_temperature_range,
-            tzLocal.dim003_color_temperature_io_reversed,
-            tzLocal.dim003_light_up_curve,
-        ],
-        exposes: [
-            e
-                .numeric("rated_max_current_ma", ea.STATE_SET)
-                .withUnit("mA")
-                .withDescription("Rated maximum current limit; setting may apply after a short delay")
-                .withValueMin(120)
-                .withValueMax(4950)
-                .withValueStep(1)
-                .withCategory("config"),
-            e
-                .numeric("startup_depth_calibration", ea.STATE_SET)
-                .withDescription("Xiaoyan startup depth calibration")
-                .withValueMin(0)
-                .withValueMax(5000)
-                .withValueStep(1)
-                .withCategory("config"),
-            e
-                .numeric("color_temperature_range_min_kelvin", ea.STATE_SET)
-                .withUnit("K")
-                .withDescription("Warmest color temperature limit")
-                .withValueMin(1000)
-                .withValueMax(10000)
-                .withValueStep(1)
-                .withCategory("config"),
-            e
-                .numeric("color_temperature_range_max_kelvin", ea.STATE_SET)
-                .withUnit("K")
-                .withDescription("Coolest color temperature limit")
-                .withValueMin(1000)
-                .withValueMax(10000)
-                .withValueStep(1)
-                .withCategory("config"),
-            e
-                .binary("color_temperature_io_reversed", ea.STATE_SET, true, false)
-                .withDescription("Reverse the cool and warm white output IO mapping")
-                .withCategory("config"),
-            exposes.enum("light_up_curve", ea.STATE_SET, Object.keys(DIM003_LIGHT_UP_CURVE)).withDescription("Light-up curve").withCategory("config"),
-        ],
-        extend: [
-            terncyExtend.addDimmerPowerCluster(),
-            terncyExtend.addDimmerLightEffectCluster(),
-            m.light({
-                colorTemp: {range: [142, 625], startup: false},
-                configureReporting: true,
-                effect: false,
-                powerOnBehavior: false,
-            }),
-        ],
+        ...xiaoyanColorTempDimmerControls(),
+        extend: xiaoyanColorTempDimmerExtend(),
     },
     {
         // Review profile: confirm the fingerprint and DIM003-derived color temperature range on DIM004 hardware before submission.
@@ -905,16 +934,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withDescription("Light-up curve; requires DIM004 firmware version 208 or newer")
                 .withCategory("config"),
         ],
-        extend: [
-            terncyExtend.addDimmerPowerCluster(),
-            terncyExtend.addDimmerLightEffectCluster(),
-            m.light({
-                colorTemp: {range: [142, 625], startup: false},
-                configureReporting: true,
-                effect: false,
-                powerOnBehavior: false,
-            }),
-        ],
+        extend: xiaoyanColorTempDimmerExtend(),
     },
     {
         zigbeeModel: ["TERNCY-DC01"],
