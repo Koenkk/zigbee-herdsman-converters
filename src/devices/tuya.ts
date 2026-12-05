@@ -2774,30 +2774,6 @@ const am43Position = (converter: Tuya.ValueConverterSingle): Tuya.ValueConverter
     },
 });
 
-// Some _TZ3000_upgcbody units report a fixed batteryPercentageRemaining of 2
-// (1%) even with a fresh battery, while their battery_low flag stays false.
-// Keep the stock converter for every other TS0207 variant and only suppress
-// the known-bogus value when the device itself does not report a low battery.
-// Do not derive the percentage from voltage: affected units have also been
-// seen to report a fixed 2500 mV, so the device percentage is used when sane.
-const fzTs0207Battery: Fz.Converter<"genPowerCfg", undefined, ["attributeReport", "readResponse"]> = {
-    cluster: "genPowerCfg",
-    type: ["attributeReport", "readResponse"],
-    convert: (model, msg, publish, options, meta) => {
-        const payload = (fz.battery.convert(model, msg, publish, options, meta) ?? {}) as KeyValueAny;
-        if (
-            msg.device?.manufacturerName === "_TZ3000_upgcbody" &&
-            msg.data.batteryPercentageRemaining !== undefined &&
-            msg.data.batteryPercentageRemaining <= 2 &&
-            payload.battery_low !== true &&
-            (meta.state as KeyValueAny | undefined)?.battery_low !== true
-        ) {
-            payload.battery = null;
-        }
-        return payload;
-    },
-};
-
 export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: tuya.fingerprint("TS0601", ["_TZE284_5qfrnbqs"]),
@@ -6169,8 +6145,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "TS0207_water_leak_detector",
         vendor: "Tuya",
         description: "Water leak detector",
-        fromZigbee: [fz.ias_water_leak_alarm_1, fzTs0207Battery],
-        // Non-zero version forces a one-time reconfigure so already-paired devices pick up this change.
+        fromZigbee: [fz.ias_water_leak_alarm_1, fz.battery],
         version: "0.0.1",
         whiteLabel: [
             {vendor: "CR Smart Home", model: "TS0207"},
@@ -6212,16 +6187,9 @@ export const definitions: DefinitionWithExtend[] = [
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg"]);
             await reporting.batteryPercentageRemaining(endpoint);
-            if (device.manufacturerName === "_TZ3000_upgcbody") {
-                // Not every unit of this fingerprint implements voltage reporting; don't fail configure.
-                await reporting.batteryVoltage(endpoint).catch(() => {});
-            }
         },
         exposes: (device, options) => {
             const exps: Expose[] = [e.water_leak(), e.battery_low(), e.battery()];
-            if (device?.manufacturerName === "_TZ3000_upgcbody") {
-                exps.push(e.battery_voltage());
-            }
             const noTamperModels = [
                 // manufacturerName for models without a tamper sensor
                 "_TZ3000_mugyhz0q", // Tuya 899WZ
