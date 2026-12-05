@@ -4580,6 +4580,13 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light(), m.identify()],
     },
     {
+        zigbeeModel: ["LWE009"],
+        model: "LWE009",
+        vendor: "Philips",
+        description: "Hue white E14",
+        extend: [philips.m.light(), m.identify()],
+    },
+    {
         zigbeeModel: ["929003046901"],
         model: "8719514338524",
         vendor: "Philips",
