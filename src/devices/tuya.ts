@@ -27994,19 +27994,29 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_r3szw0xr"]),
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_r3szw0xr", "_TZE2841000000_r3szw0xr"]),
         model: "TS0601_cover_11",
         vendor: "Tuya",
         description: "Cover motor",
         extend: [tuya.modernExtend.tuyaBase({dp: true})],
-        exposes: [
+        fromZigbee: [fz.battery],
+        exposes: (device) => [
             te.coverPosition(),
             e.enum("dot_mode", ea.STATE_SET, ["single", "multi"]).withDescription("Dot mode"), // DP 104
             e.enum("direction", ea.STATE_SET, ["normal", "reversed"]).withDescription("Motor direction"), // DP 11
             te.coverLimit(),
             e.numeric("speed", ea.STATE_SET).withValueMin(1).withValueMax(5).withDescription("Motor speed"), // DP 103
             te.motorState(),
+            // Some units report the battery through genPowerCfg instead of a datapoint
+            ...(isDummyDevice(device) || device.getEndpoint(1)?.inputClusters.includes(Zcl.Clusters.genPowerCfg.ID) ? [e.battery()] : []),
         ],
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            if (endpoint?.supportsInputCluster("genPowerCfg")) {
+                await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg"]);
+                await reporting.batteryPercentageRemaining(endpoint);
+            }
+        },
         meta: {
             tuyaDatapoints: [
                 [1, "state", tuya.valueConverter.coverAction],
