@@ -2803,21 +2803,12 @@ function fp400Room(): ModernExtend[] {
                 } satisfies Fz.Converter<"aqaraFp400Radar", AqaraFp400Radar, ["raw"]>,
             ],
         },
-        // The sensor sends positions only while subscribed to them, for at most 3 minutes per subscription.
         modernExtend.poll({
             key: "fp400_tracking",
             optionKey: "tracking",
             defaultIntervalSeconds: 60,
             poll: async (device, options) => {
-                if (options.tracking !== true) return;
-                await device
-                    .getEndpoint(1)
-                    .command<"aqaraFp400Location", "subscribeLocationData", AqaraFp400Location>(
-                        "aqaraFp400Location",
-                        "subscribeLocationData",
-                        {timeout: 180},
-                        {manufacturerCode},
-                    );
+                if (options.tracking === true) await fp400SubscribeLocation(device);
             },
         }),
         {
@@ -2837,6 +2828,90 @@ function fp400Room(): ModernExtend[] {
                 },
             ],
         },
+    ];
+}
+
+/** The sensor sends positions only while subscribed to them, for at most 3 minutes per subscription. */
+async function fp400SubscribeLocation(device: Zh.Device) {
+    await device
+        .getEndpoint(1)
+        .command<"aqaraFp400Location", "subscribeLocationData", AqaraFp400Location>(
+            "aqaraFp400Location",
+            "subscribeLocationData",
+            {timeout: 180},
+            {manufacturerCode},
+        );
+}
+
+/** Zones computed from the target positions, set with the software_zones option; they do not need the tracking option. */
+function fp400SoftwareZones(): ModernExtend[] {
+    const zonesOf = (options: KeyValue) => (options?.software_zones as Record<string, number>[] | undefined) ?? [];
+    return [
+        {
+            isModernExtend: true,
+            options: [
+                e
+                    .list(
+                        "software_zones",
+                        ea.SET,
+                        e
+                            .composite("zone", "zone", ea.SET)
+                            .withFeature(e.numeric("x_min", ea.SET).withUnit("cm"))
+                            .withFeature(e.numeric("x_max", ea.SET).withUnit("cm"))
+                            .withFeature(e.numeric("y_min", ea.SET).withUnit("cm"))
+                            .withFeature(e.numeric("y_max", ea.SET).withUnit("cm")),
+                    )
+                    .withDescription(
+                        "Zones computed from the target positions, in cm in the sensor's frame (x sideways, negative to its left; y ahead), exposed as software_zone_<n>_occupancy and software_zone_<n>_count",
+                    ),
+            ],
+            exposes: [
+                (device, options) =>
+                    Array.from({length: isDummyDevice(device) ? 1 : zonesOf(options).length}, (_, i) => [
+                        e.binary(`software_zone_${i + 1}_occupancy`, ea.STATE, true, false).withDescription(`Someone is in software zone ${i + 1}`),
+                        e.numeric(`software_zone_${i + 1}_count`, ea.STATE).withDescription(`Targets in software zone ${i + 1}`),
+                    ]).flat(),
+            ],
+            fromZigbee: [
+                {
+                    cluster: "aqaraFp400Location",
+                    type: ["raw"],
+                    convert: (model, msg, publish, options, meta) => {
+                        const zones = zonesOf(options);
+                        const targets = msg.endpoint.ID === 1 && zones.length ? fp400DecodeTargets(msg.data) : undefined;
+                        if (!targets) return;
+                        const state: KeyValue = {};
+                        zones.forEach((zone, i) => {
+                            const count = targets.filter(
+                                (t) => t.x >= zone.x_min && t.x < zone.x_max && t.y >= zone.y_min && t.y < zone.y_max,
+                            ).length;
+                            state[`software_zone_${i + 1}_occupancy`] = count > 0;
+                            state[`software_zone_${i + 1}_count`] = count;
+                        });
+                        // About 7 reports a second arrive: publish only when a zone changed.
+                        if (Object.entries(state).some(([key, value]) => meta.state[key] !== value)) return state;
+                    },
+                } satisfies Fz.Converter<"aqaraFp400Location", AqaraFp400Location, ["raw"]>,
+            ],
+            onEvent: [
+                (event) => {
+                    if (
+                        event.type === "deviceOptionsChanged" &&
+                        JSON.stringify(event.data.from.software_zones) !== JSON.stringify(event.data.to.software_zones)
+                    ) {
+                        event.data.deviceExposesChanged();
+                    }
+                },
+            ],
+        },
+        modernExtend.poll({
+            key: "fp400_software_zones",
+            optionKey: "software_zones",
+            defaultIntervalSeconds: 60,
+            poll: async (device, options) => {
+                if (zonesOf(options).length) await fp400SubscribeLocation(device);
+            },
+        }),
     ];
 }
 
@@ -3165,6 +3240,7 @@ export const lumiModernExtend = {
     fp400Room,
     fp400Areas,
     fp400NativeZones,
+    fp400SoftwareZones,
     lumiLight: (
         args?: Omit<modernExtend.LightArgs, "colorTemp"> & {
             colorTemp?: true;

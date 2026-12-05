@@ -6936,6 +6936,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.illuminance({endpointNames: ["2"], reporting: false}),
             ...lumi.lumiModernExtend.fp400Settings(),
             ...lumi.lumiModernExtend.fp400Room(),
+            ...lumi.lumiModernExtend.fp400SoftwareZones(),
             ...lumi.lumiModernExtend.fp400Areas(),
             ...lumi.lumiModernExtend.fp400NativeZones(),
             m.identify(),
