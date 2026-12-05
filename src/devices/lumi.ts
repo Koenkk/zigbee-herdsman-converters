@@ -7155,7 +7155,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "LB-L13D",
         vendor: "Aqara",
         description: "Outdoor string lights H1",
-        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), ...lumiLightScene()],
+        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy"]}}), ...lumiLightScene()],
     },
     {
         zigbeeModel: ["lumi.models.4447_6206"],
@@ -7166,7 +7166,7 @@ export const definitions: DefinitionWithExtend[] = [
             {vendor: "Aqara", model: "LB-L16D", description: "Permanent outdoor lights H1 (30 m)"},
             {vendor: "Aqara", model: "LB-L17D", description: "Permanent outdoor lights H1 (45 m)"},
         ],
-        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), ...lumiLightScene()],
+        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy"]}}), ...lumiLightScene()],
     },
     {
         zigbeeModel: ["lumi.models.4447_6213"],
