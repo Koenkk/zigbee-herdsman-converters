@@ -16,7 +16,7 @@ const ea = exposes.access;
 
 interface LumiLightCluster {
     attributes: {musicSync: number; musicSyncEffect: number; musicSyncSensitivity: number};
-    commands: {recallScene: {sceneId: number}};
+    commands: {recallScene: {sceneId: number}; setSegmentColors: {data: Buffer}};
     commandResponses: never;
 }
 
@@ -31,7 +31,10 @@ const lumiLightScene = (sceneMax: number): ModernExtend[] => [
             musicSyncEffect: {name: "musicSyncEffect", ID: 0x0015, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
             musicSyncSensitivity: {name: "musicSyncSensitivity", ID: 0x0016, type: Zcl.DataType.UINT8, write: true, max: 0xff},
         },
-        commands: {recallScene: {name: "recallScene", ID: 0x00, parameters: [{name: "sceneId", type: Zcl.DataType.UINT8}]}},
+        commands: {
+            recallScene: {name: "recallScene", ID: 0x00, parameters: [{name: "sceneId", type: Zcl.DataType.UINT8}]},
+            setSegmentColors: {name: "setSegmentColors", ID: 0x0a, parameters: [{name: "data", type: Zcl.BuffaloZclDataType.BUFFER}]},
+        },
         commandsResponse: {},
     }),
     {
@@ -84,6 +87,97 @@ const lumiLightScene = (sceneMax: number): ModernExtend[] => [
         reporting: false,
     }),
 ];
+
+const lumiLightCborUint = (major: number, value: number): number[] => {
+    if (value < 24) return [(major << 5) | value];
+    if (value < 0x100) return [(major << 5) | 24, value];
+    if (value < 0x10000) return [(major << 5) | 25, value >> 8, value & 0xff];
+    return [(major << 5) | 26, (value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff];
+};
+
+// Zone colors on cluster 0xFC0F (command 0x0A): u16 LE length | 01 00 | CBOR {0: 3, 1: 4, 15: run count, 16: [runs]}.
+// Runs go from the top zone down, each {4: x16 << 16 | y16, 9: zone count}, or {9: zone count} for zones that are off.
+const lumiLightSegments = (zoneCount: number): ModernExtend => ({
+    isModernExtend: true,
+    toZigbee: [
+        {
+            key: ["segment_colors"],
+            convertSet: async (entity, key, value) => {
+                if (!Array.isArray(value) || value.length === 0) throw new Error("segment_colors must be a non-empty array");
+                const zones: (number | undefined)[] = new Array(zoneCount + 1).fill(undefined);
+                for (const item of value) {
+                    const segment = Number(item?.segment);
+                    if (!Number.isInteger(segment) || segment < 1 || segment > zoneCount) {
+                        throw new Error(`Invalid segment: ${item?.segment}. Must be 1-${zoneCount}`);
+                    }
+                    const {r, g, b} = item.color ?? {};
+                    if ([r, g, b].some((v) => typeof v !== "number" || v < 0 || v > 255)) {
+                        throw new Error(`Invalid color for segment ${segment}. Expected {r, g, b} with values 0-255`);
+                    }
+                    if (r + g + b > 0) {
+                        const xy = lumi.lumiRgbToXY(r, g, b);
+                        zones[segment] = ((Math.round(xy.x * 0xffff) << 16) | Math.round(xy.y * 0xffff)) >>> 0;
+                    } else {
+                        zones[segment] = undefined;
+                    }
+                }
+                const runs: {xy: number | undefined; count: number}[] = [];
+                for (let zone = zoneCount; zone >= 1; zone--) {
+                    const last = runs[runs.length - 1];
+                    if (last && last.xy === zones[zone]) last.count++;
+                    else runs.push({xy: zones[zone], count: 1});
+                }
+                const body = [
+                    0x01,
+                    0x00,
+                    0xa4,
+                    0x00,
+                    0x03,
+                    0x01,
+                    0x04,
+                    0x0f,
+                    ...lumiLightCborUint(0, runs.length),
+                    0x10,
+                    ...lumiLightCborUint(4, runs.length),
+                ];
+                for (const run of runs) {
+                    if (run.xy === undefined) body.push(0xa1, 0x09, ...lumiLightCborUint(0, run.count));
+                    else body.push(0xa2, 0x04, ...lumiLightCborUint(0, run.xy), 0x09, ...lumiLightCborUint(0, run.count));
+                }
+                const data = Buffer.concat([Buffer.from([body.length & 0xff, body.length >> 8]), Buffer.from(body)]);
+                await entity.command<"manuSpecificLumiLight", "setSegmentColors", LumiLightCluster>(
+                    "manuSpecificLumiLight",
+                    "setSegmentColors",
+                    {data},
+                    {manufacturerCode: lumi.manufacturerCode, disableDefaultResponse: true},
+                );
+                return {state: {segment_colors: value}};
+            },
+        },
+    ],
+    exposes: [
+        e
+            .list(
+                "segment_colors",
+                ea.SET,
+                e
+                    .composite("segment_color", "segment_color", ea.SET)
+                    .withFeature(
+                        e.numeric("segment", ea.SET).withValueMin(1).withValueMax(zoneCount).withDescription("Segment number (1 is the bottom)"),
+                    )
+                    .withFeature(
+                        e
+                            .composite("color", "color", ea.SET)
+                            .withFeature(e.numeric("r", ea.SET).withValueMin(0).withValueMax(255).withDescription("Red (0-255)"))
+                            .withFeature(e.numeric("g", ea.SET).withValueMin(0).withValueMax(255).withDescription("Green (0-255)"))
+                            .withFeature(e.numeric("b", ea.SET).withValueMin(0).withValueMax(255).withDescription("Blue (0-255)"))
+                            .withDescription("RGB color object"),
+                    ),
+            )
+            .withDescription("Set individual segment colors; segments that are not listed are switched off.")
+            .withCategory("config"),
+    ],
+});
 
 const {
     lumiAction,
@@ -6959,6 +7053,7 @@ export const definitions: DefinitionWithExtend[] = [
             lumi.lumiModernExtend.lumiOffOnDuration(),
             lumi.lumiModernExtend.lumiOnOffDuration(),
             ...lumiLightScene(47),
+            lumiLightSegments(18),
             lumi.lumiModernExtend.lumiZigbeeOTA(),
         ],
     },
