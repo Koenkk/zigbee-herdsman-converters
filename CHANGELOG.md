@@ -1,5 +1,12 @@
 # Changelog
 
+## [26.141.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.140.0...v26.141.0) (2026-12-05)
+
+
+### Features
+
+* Definition generator: generate m.battery based on available attributes ([#13651](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13651)) ([8859089](https://github.com/Koenkk/zigbee-herdsman-converters/commit/88590898880bc96c62bfa4c663f61c33e11b96a5))
+
 ## [26.140.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.139.0...v26.140.0) (2026-12-05)
 
 
