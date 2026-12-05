@@ -5613,14 +5613,13 @@ export const definitions: DefinitionWithExtend[] = [
             lumiLedIndicator(),
             lumiFlipIndicatorLight(),
             lumiPowerOnBehavior(),
-            // before m.light(): handles `state`/`brightness` first (plain "on" goes to on_level)
-            lumiDimmerOnLevel(),
             m.light({
                 powerOnBehavior: false,
                 levelConfig: {
                     features: ["execute_if_off", "on_transition_time", "off_transition_time"],
                 },
             }),
+            lumiDimmerOnLevel(),
             lumiKnobRotation({withButtonState: true, pressedEndpoint: 72}),
             lumiOperationMode({description: "Decoupled mode for knob"}),
             lumiAction({actionLookup: {hold: 0, single: 1, double: 2, release: 255}}),
