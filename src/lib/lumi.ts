@@ -4997,6 +4997,52 @@ export const lumiModernExtend = {
         };
         return {fromZigbee: [converter], isModernExtend: true};
     },
+    /**
+     * For dimmers that ignore the ZCL OnLevel attribute and always switch on to their last level (KD-R01D):
+     * `on_level` is emulated by moving the level while off (ExecuteIfOff) after every switch-off.
+     */
+    lumiDimmerOnLevel: (): ModernExtend => {
+        const storeOnLevel = async (endpoint: Zh.Endpoint, level: number) => {
+            // Only while off, otherwise this would change the brightness of the lit light
+            if (endpoint.getClusterAttributeValue("genOnOff", "onOff") !== 0) return;
+            await endpoint.write("genLevelCtrl", {options: 1});
+            await endpoint.command("genLevelCtrl", "moveToLevel", {level, transtime: 0}, {disableDefaultResponse: true});
+        };
+        const fromZigbee: Fz.Converter<"genOnOff", undefined, ["attributeReport", "readResponse"]> = {
+            cluster: "genOnOff",
+            type: ["attributeReport", "readResponse"],
+            convert: (model, msg, publish, options, meta) => {
+                const level = meta.state.on_level as number | undefined;
+                if (msg.data.onOff !== 0 || !level) return;
+                // Wait for the switch-off fade, a level change during it would be visible
+                const offTransition = ((meta.state.level_config as KeyValue | undefined)?.off_transition_time as number) ?? 0;
+                setTimeout(
+                    () => {
+                        storeOnLevel(msg.endpoint, level).catch((error) =>
+                            logger.warning(`Failed to store on level of '${msg.device.ieeeAddr}' (${error})`, NS),
+                        );
+                    },
+                    (offTransition + 1) * 1000,
+                );
+            },
+        };
+        const toZigbee: Tz.Converter = {
+            key: ["on_level"],
+            convertSet: async (entity, key, value, meta) => {
+                assertEndpoint(entity);
+                assertNumber(value, key);
+                if (value > 0) await storeOnLevel(entity, value);
+                return {state: {on_level: value}};
+            },
+        };
+        const expose = e
+            .numeric("on_level", ea.STATE_SET)
+            .withValueMin(0)
+            .withValueMax(254)
+            .withCategory("config")
+            .withDescription("Level the light switches on to (also via the knob), 0 keeps the previous level");
+        return {exposes: [expose], fromZigbee: [fromZigbee], toZigbee: [toZigbee], isModernExtend: true};
+    },
     /** Aqara W100 (TH-S04D) thermostat: climate exposes and options depending on the protocol, restore and wake-up requests. */
     w100Thermostat: (): ModernExtend => {
         const exposes: DefinitionExposesFunction = (device, options) => {
