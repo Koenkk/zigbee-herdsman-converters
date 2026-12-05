@@ -404,7 +404,7 @@ describe("lib/tuya", () => {
 
             await vi.advanceTimersByTimeAsync(1000);
 
-            expect(endpoint.write).toHaveBeenCalledWith("closuresWindowCovering", {currentPositionLiftPercentage: 12}, expect.anything());
+            expect(endpoint.write).toHaveBeenCalledWith("closuresWindowCovering", {8: {value: 12, type: Zcl.DataType.UINT8}}, expect.anything());
             vi.useRealTimers();
         });
 
@@ -413,7 +413,7 @@ describe("lib/tuya", () => {
 
             await sendPosition(12);
 
-            expect(endpoint.write).toHaveBeenCalledWith("closuresWindowCovering", {currentPositionLiftPercentage: 100}, expect.anything());
+            expect(endpoint.write).toHaveBeenCalledWith("closuresWindowCovering", {8: {value: 100, type: Zcl.DataType.UINT8}}, expect.anything());
             expect(endpoint.command).toHaveBeenCalledWith(
                 "closuresWindowCovering",
                 "goToLiftPercentage",
@@ -430,6 +430,32 @@ describe("lib/tuya", () => {
 
             expect(endpoint.command).not.toHaveBeenCalled();
             expect(endpoint.write).not.toHaveBeenCalled();
+        });
+
+        it("still moves the Lonsonho controller when the position attribute is not writable", async () => {
+            const {convert, endpoint, sendPosition} = await setupTs130f("_TZ3210_ol1uhvza");
+            endpoint.write.mockRejectedValue(new Zcl.StatusError(Zcl.Status.READ_ONLY));
+
+            await sendPosition(25);
+
+            expect(endpoint.write).toHaveBeenCalledTimes(1);
+            expect(endpoint.command).toHaveBeenCalledWith(
+                "closuresWindowCovering",
+                "goToLiftPercentage",
+                {percentageliftvalue: 25},
+                expect.anything(),
+            );
+
+            // No correction is scheduled after STOP and later moves skip priming.
+            vi.useFakeTimers();
+            convert({tuyaMovingState: 2});
+            convert({tuyaMovingState: 1});
+            await vi.advanceTimersByTimeAsync(1000);
+            vi.useRealTimers();
+            await sendPosition(40);
+
+            expect(endpoint.write).toHaveBeenCalledTimes(1);
+            expect(endpoint.command).toHaveBeenCalledTimes(2);
         });
     });
 
