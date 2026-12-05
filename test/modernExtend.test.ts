@@ -642,4 +642,28 @@ describe("ModernExtend", () => {
         await definition.onEvent?.({type: "deviceAnnounce", data: {device, deviceExposesChanged: () => {}, state: {}, options: {}}});
         expectIntervalsSet();
     });
+
+    test("SR-ZG9001K8-DIM configures multi-endpoint bindings without throwing", async () => {
+        const device = mockDevice({
+            modelID: "ZG2833K8_EU05",
+            endpoints: [
+                {ID: 1, inputClusters: ["genPowerCfg"], outputClusters: ["genOnOff", "genLevelCtrl"]},
+                {ID: 2, outputClusters: ["genOnOff", "genLevelCtrl"]},
+                {ID: 3, outputClusters: ["genOnOff", "genLevelCtrl"]},
+                {ID: 4, outputClusters: ["genOnOff", "genLevelCtrl"]},
+            ],
+        });
+        const coordinator = mockDevice({modelID: "", endpoints: [{}]});
+        const definition = await findByDevice(device);
+
+        expect(definition.endpoint?.(device)).toStrictEqual({"1": 1, "2": 2, "3": 3, "4": 4});
+
+        await definition.configure?.(device, coordinator.endpoints[0], definition);
+
+        for (const id of [1, 2, 3, 4]) {
+            const ep = device.getEndpoint(id);
+            expect(ep.bind).toHaveBeenCalledWith("genOnOff", coordinator.endpoints[0]);
+            expect(ep.bind).toHaveBeenCalledWith("genLevelCtrl", coordinator.endpoints[0]);
+        }
+    });
 });

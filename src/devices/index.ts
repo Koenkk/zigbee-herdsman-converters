@@ -115,6 +115,7 @@ import {definitions as feibit} from "./feibit";
 import {definitions as fireangel} from "./fireangel";
 import {definitions as fontastic} from "./fontastic";
 import {definitions as frankever} from "./frankever";
+import {definitions as freelux} from "./freelux";
 import {definitions as frient} from "./frient";
 import {definitions as futurehome} from "./futurehome";
 import {definitions as ge} from "./ge";
@@ -529,6 +530,7 @@ const definitions: DefinitionWithExtend[] = [
     ...fireangel,
     ...fontastic,
     ...frankever,
+    ...freelux,
     ...frient,
     ...futurehome,
     ...ge,
