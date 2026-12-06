@@ -1392,11 +1392,11 @@ export const definitions: DefinitionWithExtend[] = [
                 fingerprint: [{modelID: "AY-302Z", manufacturerName: "AOYAN  "}],
             },
             {
-        model: "ZG-303Z",
-        vendor: "Besisglas",
-        description: "Soil moisture sensor",
-        fingerprint: [{modelID: "ZG-303Z", manufacturerName: "Zbeacon"}],
-    },
+                model: "ZG-303Z",
+                vendor: "Besisglas",
+                description: "Soil moisture sensor",
+                fingerprint: [{modelID: "ZG-303Z", manufacturerName: "Zbeacon"}],
+            },
         ],
         exposes: (device) => {
             const exposes = [
