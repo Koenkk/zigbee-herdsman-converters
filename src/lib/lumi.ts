@@ -9808,7 +9808,11 @@ export const fromZigbee = {
             if (result) {
                 const temperature = Object.values(result)[0];
                 const defaults = w100EnsureDefaults(meta);
-                return {temperature, local_temperature: temperature, ...defaults};
+                return {
+                    temperature,
+                    local_temperature: calibrateAndPrecisionRoundOptions(temperature, options ?? {}, "temperature"),
+                    ...defaults,
+                };
             }
         },
     } satisfies Fz.Converter<"msTemperatureMeasurement", undefined, ["attributeReport", "readResponse"]>,
