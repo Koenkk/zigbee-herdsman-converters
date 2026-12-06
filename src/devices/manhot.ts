@@ -52,7 +52,7 @@ interface ManhotZBCZB1GSP {
         acCurrentCurrentValue: number;
         acCurrentVoltageValue: number;
         acCurrentPowerValue: number;
-        outlet_control_protect: number;
+        outletControlProtect: number;
         energyToday: number;
         energyMonth: number;
         energyYesterday: number;
