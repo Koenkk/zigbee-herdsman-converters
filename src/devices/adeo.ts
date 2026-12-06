@@ -101,6 +101,16 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.iasArmCommandDefaultResponse()],
     },
     {
+        zigbeeModel: ["ZB-Keyfob-D0000"],
+        model: "ZB-Keyfob-D0000",
+        vendor: "ADEO",
+        description: "Security system key fob",
+        fromZigbee: [fz.command_arm, fz.command_panic],
+        toZigbee: [],
+        exposes: [e.action(["panic", "disarm", "arm_day_zones", "arm_all_zones"])],
+        extend: [m.iasArmCommandDefaultResponse()],
+    },
+    {
         zigbeeModel: ["ZBEK-1"],
         model: "IA-CDZOTAAA007MA-MAN",
         vendor: "ADEO",
@@ -516,5 +526,29 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "ADEO",
         description: "ENKI LEXMAN Vizzini ENKI D40",
         extend: [m.light({colorTemp: {range: [153, 370]}, color: {modes: ["xy", "hs"], enhancedHue: true}})],
+    },
+    {
+        zigbeeModel: ["Equation Smart Heater"],
+        model: "96820343",
+        vendor: "ADEO",
+        description: "Equation Fuji connected dry-inertia radiator",
+        extend: [
+            m.identify(),
+            m.thermostat({
+                localTemperature: {},
+                localTemperatureCalibration: {values: true},
+                setpoints: {values: {occupiedHeatingSetpoint: {min: 7, max: 30, step: 0.5}}},
+                systemMode: {values: ["off", "heat"]},
+                runningState: {values: ["idle", "heat"]},
+            }),
+            m.thermostatUi(),
+            m.electricityMeter({
+                power: {divisor: 1, multiplier: 1},
+                energy: {divisor: 1000, multiplier: 1},
+                voltage: false,
+                current: false,
+            }),
+        ],
+        ota: true,
     },
 ];
