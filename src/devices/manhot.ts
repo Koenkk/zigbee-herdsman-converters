@@ -22,16 +22,7 @@ import {
     YEAR_2000_IN_UTC,
 } from "../lib/sonoff";
 import * as tuya from "../lib/tuya";
-import type {
-    DefinitionExposesFunction,
-    DefinitionWithExtend,
-    Fz,
-    KeyValueAny,
-    ModernExtend,
-    Publish,
-    Tz,
-    Zh,
-} from "../lib/types";
+import type {DefinitionExposesFunction, DefinitionWithExtend, Fz, KeyValueAny, ModernExtend, Publish, Tz, Zh} from "../lib/types";
 import * as utils from "../lib/utils";
 
 const e = exposes.presets;
@@ -259,8 +250,7 @@ const manhotReadConsumptionRecord = (): ModernExtend => {
                     for (let i = 1; i + 5 < recordData.length; i += 6) {
                         const dayOffset = recordData[i];
                         const hour = recordData[i + 1];
-                        const usage =
-                            (recordData[i + 2] | (recordData[i + 3] << 8) | (recordData[i + 4] << 16) | (recordData[i + 5] << 24)) >>> 0;
+                        const usage = (recordData[i + 2] | (recordData[i + 3] << 8) | (recordData[i + 4] << 16) | (recordData[i + 5] << 24)) >>> 0;
                         if (usage !== 0xffffffff) records.push({day_offset: dayOffset, hour, usage});
                     }
                     return {consumption_records_dst: JSON.stringify({type: "dst_repeat", offset, count, records})};
@@ -374,12 +364,16 @@ const manhotReadConsumptionRecord = (): ModernExtend => {
                 let subCmd = 0x00;
                 if (type === "get24Hours") {
                     subCmd = 0x00;
-                    if (offset < 0 || offset > 6) throw new Error(`read_consumption_records offset out of range for get24Hours: ${offset} (expected 0..6)`);
-                    if (![0, 1, 240].includes(index)) throw new Error(`read_consumption_records index out of range for get24Hours: ${index} (expected 0, 1, 240)`);
+                    if (offset < 0 || offset > 6)
+                        throw new Error(`read_consumption_records offset out of range for get24Hours: ${offset} (expected 0..6)`);
+                    if (![0, 1, 240].includes(index))
+                        throw new Error(`read_consumption_records index out of range for get24Hours: ${index} (expected 0, 1, 240)`);
                 } else if (type === "get30Days") {
                     subCmd = 0x01;
-                    if (offset < 0 || offset > 5) throw new Error(`read_consumption_records offset out of range for get30Days: ${offset} (expected 0..5)`);
-                    if (![0, 1].includes(index)) throw new Error(`read_consumption_records index out of range for get30Days: ${index} (expected 0, 1)`);
+                    if (offset < 0 || offset > 5)
+                        throw new Error(`read_consumption_records offset out of range for get30Days: ${offset} (expected 0..5)`);
+                    if (![0, 1].includes(index))
+                        throw new Error(`read_consumption_records index out of range for get30Days: ${index} (expected 0, 1)`);
                 } else {
                     subCmd = 0x02;
                     if (offset !== 0) throw new Error(`read_consumption_records offset for get180Days must be 0, got ${offset}`);
@@ -571,12 +565,7 @@ const manhotReadRecordWithMultiConsumption = (args: {withCost: boolean}): Modern
             if (cache.electricalFlag === undefined || cache.startTime === undefined || cache.endTime === undefined) {
                 throw new Error(`Cannot read ${cache.type} packet ${packetIndex}, missing request parameters`);
             }
-            data.push(
-                cache.electricalFlag,
-                ...toUInt32LEBytes(cache.startTime),
-                ...toUInt32LEBytes(cache.endTime),
-                ...toUInt16LEBytes(packetIndex),
-            );
+            data.push(cache.electricalFlag, ...toUInt32LEBytes(cache.startTime), ...toUInt32LEBytes(cache.endTime), ...toUInt16LEBytes(packetIndex));
         } else if (cache.subCommand === energyRecord24hSubCommand) {
             data.push(...toUInt16LEBytes(packetIndex));
         } else {
@@ -595,9 +584,7 @@ const manhotReadRecordWithMultiConsumption = (args: {withCost: boolean}): Modern
         if (!utils.isString(value)) throw new Error(`Invalid read_electricity_records.${field}, expected ISO 8601 datetime with timezone`);
         const utcSeconds = parseIsoWithOffsetToUtcSeconds(value);
         if (utcSeconds === undefined || utcSeconds < YEAR_2000_IN_UTC) {
-            throw new Error(
-                `Invalid read_electricity_records.${field}, expected ISO 8601 datetime with timezone at or after 2000-01-01T00:00:00Z`,
-            );
+            throw new Error(`Invalid read_electricity_records.${field}, expected ISO 8601 datetime with timezone at or after 2000-01-01T00:00:00Z`);
         }
         return utcToDeviceLocal2000Seconds(utcSeconds, offsetSeconds);
     };
@@ -640,9 +627,7 @@ const manhotReadRecordWithMultiConsumption = (args: {withCost: boolean}): Modern
     readElectricityRecordsExpose
         .withFeature(e.binary("with_timestamp", ea.SET, true, false).withDescription("Request the last timestamp in the response package."))
         .withFeature(
-            e
-                .text("start_time", ea.SET)
-                .withDescription("Record start time in ISO 8601 format with timezone. Example: 2026-05-20T12:00:00+08:00."),
+            e.text("start_time", ea.SET).withDescription("Record start time in ISO 8601 format with timezone. Example: 2026-05-20T12:00:00+08:00."),
         )
         .withFeature(
             e.text("end_time", ea.SET).withDescription("Record end time in ISO 8601 format with timezone. Example: 2026-05-21T12:00:00+08:00."),
@@ -658,7 +643,9 @@ const manhotReadRecordWithMultiConsumption = (args: {withCost: boolean}): Modern
     if (args.withCost) {
         readAllElectricityRecordsExpose.withFeature(e.binary("with_cost", ea.SET, true, false).withDescription("Request electricity cost."));
     }
-    readAllElectricityRecordsExpose.withFeature(e.binary("with_timestamp", ea.SET, true, false).withDescription("Request the last timestamp in the response package."));
+    readAllElectricityRecordsExpose.withFeature(
+        e.binary("with_timestamp", ea.SET, true, false).withDescription("Request the last timestamp in the response package."),
+    );
 
     const exposes = [
         readElectricityRecordsExpose,
@@ -918,7 +905,9 @@ const manhotReadRecordWithMultiConsumption = (args: {withCost: boolean}): Modern
                     if (args.withCost && !utils.isBoolean(withCost)) throw new Error(`Invalid ${key}.with_cost, expected boolean`);
                     if (!utils.isBoolean(withTimestamp)) throw new Error(`Invalid ${key}.with_timestamp, expected boolean`);
                     if (!withEnergy && !withReverseEnergy && !withCost) {
-                        const supportedFields = args.withCost ? "with_energy, with_reverse_energy or with_cost" : "with_energy or with_reverse_energy";
+                        const supportedFields = args.withCost
+                            ? "with_energy, with_reverse_energy or with_cost"
+                            : "with_energy or with_reverse_energy";
                         throw new Error(`Invalid ${key}, at least one of ${supportedFields} must be true`);
                     }
                     const startOffsetSeconds = getRecordTimeOffsetSeconds(payload.start_time, "start_time");
@@ -2040,9 +2029,7 @@ export const definitions: DefinitionWithExtend[] = [
         ota: false,
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
-            const configureReadAttributes: (keyof ManhotZBCZB1GSP["attributes"] | number)[] = [
-                ...manhotBasicZB1GSPConfigureReadAttributes,
-            ];
+            const configureReadAttributes: (keyof ManhotZBCZB1GSP["attributes"] | number)[] = [...manhotBasicZB1GSPConfigureReadAttributes];
             await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff", "customClusterEwelink", "seMetering"]);
             // onOff configReport is not supported on firmware >= 1.0.5, device reports proactively.
             if (manhotFeatureGates.basiczb1gsp_legacy_on_off_reporting(device)) {
