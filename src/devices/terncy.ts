@@ -19,7 +19,7 @@ const terncyManufacturerOptions = {manufacturerCode: XIAOYAN_MANUFACTURER_CODE};
 interface AduroSmart {
     attributes: {
         terncyRotation: number;
-        cfgSwPureInput: boolean;
+        cfgSwPureInput: boolean | number;
         cfgButtonLedPolarity: number;
         cfgButtonLedStatus: number;
         cfgDisabledRelayStatus: number;
@@ -151,9 +151,11 @@ function ws01EndpointName(msg: Fz.Message<typeof ADURO_SMART_CLUSTER, AduroSmart
     return Object.entries(WS01_ENDPOINTS).find(([, Id]) => Id === msg.endpoint.ID)?.[0];
 }
 
-function ws01EndpointActions(): string[] {
+function ws01EndpointActions(relayCount: number): string[] {
     const baseActions = [...Object.values(WS07_CLICK_ACTIONS), "hold", "release"];
-    return Object.keys(WS01_ENDPOINTS).flatMap((ep) => baseActions.map((action) => `${action}_${ep}`));
+    return Object.keys(WS01_ENDPOINTS)
+        .slice(0, relayCount)
+        .flatMap((ep) => baseActions.map((action) => `${action}_${ep}`));
 }
 
 async function sendWs07SwitchConfig(entity: Zh.Endpoint | Zh.Group, command: "enablePureInput" | "setButtonLedStatus", value: number): Promise<void> {
@@ -427,14 +429,14 @@ const fzLocal = {
                 return;
             }
 
-            if (data[4] === 0x00) {
+            if (data[4] === 0x00 && data.length >= 7) {
                 const clickAction = WS07_CLICK_ACTIONS[data[6]];
                 if (clickAction) {
                     return {action: `${clickAction}_${ep}`};
                 }
             }
 
-            if (data[4] === 0x29 && (data[5] === 0x02 || data[5] === 0x08)) {
+            if (data[4] === 0x29 && data.length >= 9 && (data[5] === 0x02 || data[5] === 0x08)) {
                 return {
                     action: `${data[5] === 0x02 ? "hold" : "release"}_${ep}`,
                     action_duration: data[7] + (data[8] << 8),
@@ -478,8 +480,12 @@ const fzLocal = {
             }
 
             const state: Record<string, string> = {};
-            if (typeof msg.data.cfgSwPureInput === "boolean") {
-                state[`operation_mode_${ep}`] = msg.data.cfgSwPureInput ? "wireless" : "control_relay";
+            // BOOLEAN attributes are decoded as 0/1. Accept both that and a real boolean.
+            const pureInput = msg.data.cfgSwPureInput;
+            if (pureInput === true || pureInput === 1) {
+                state[`operation_mode_${ep}`] = "wireless";
+            } else if (pureInput === false || pureInput === 0) {
+                state[`operation_mode_${ep}`] = "control_relay";
             }
 
             const ledStatus = Object.entries(WS07_WIRELESS_LED_STATUS).find(([, value]) => value === msg.data.cfgButtonLedStatus)?.[0];
@@ -742,7 +748,7 @@ function ws01Exposes(relayCount: number) {
                 .withDescription("Relay-mode LED feedback relation")
                 .withCategory("config"),
         ]),
-        e.action(ws01EndpointActions()),
+        e.action(ws01EndpointActions(relayCount)),
         e.action_duration(),
     ];
 }
@@ -964,12 +970,11 @@ export const definitions: DefinitionWithExtend[] = [
         model: "TERNCY-SD01",
         vendor: "TERNCY",
         description: "Knob smart dimmer",
-        fromZigbee: [fzLocal.terncy_raw, fzLocal.terncy_knob, fz.battery],
+        fromZigbee: [fzLocal.terncy_raw, fzLocal.terncy_knob],
         toZigbee: [],
-        extend: [terncyExtend.addClusterAduroSmart()],
+        extend: [terncyExtend.addClusterAduroSmart(), m.battery({dontDividePercentage: true})],
         ota: true,
-        meta: {battery: {dontDividePercentage: true}},
-        exposes: [e.battery(), e.action(["single", "double", "triple", "quadruple", "rotate"]), e.text("direction", ea.STATE)],
+        exposes: [e.action(["single", "double", "triple", "quadruple", "rotate"])],
     },
     {
         zigbeeModel: ["TERNCY-LS01"],
@@ -983,6 +988,7 @@ export const definitions: DefinitionWithExtend[] = [
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff"]);
+            await reporting.onOff(endpoint);
         },
     },
     {
@@ -990,7 +996,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "TERNCY-WS07-D3",
         vendor: "TERNCY",
         description: "3-gang neutral wall switch",
-        fromZigbee: [fzLocal.ws07_action],
+        fromZigbee: [fzLocal.ws07_action, fzLocal.ws01_switch_config],
         toZigbee: [tzLocal.ws07_operation_mode, tzLocal.ws07_wireless_led_status, tzLocal.ws07_led_feedback_mode],
         exposes: [
             exposes
