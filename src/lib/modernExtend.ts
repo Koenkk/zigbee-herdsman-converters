@@ -1391,10 +1391,9 @@ export function light(args: LightArgs = {}): ModernExtend {
         }
     }
 
-    if (levelConfig && brightness) {
-        lightExpose.forEach((e) => {
-            levelConfig.features ? e.withLevelConfig(levelConfig.features) : e.withLevelConfig();
-        });
+    if (brightness && (levelConfig || colorTemp)) {
+        const features: LevelConfigFeatures = levelConfig ? levelConfig.features && [...levelConfig.features, "dim_to_warm"] : ["dim_to_warm"];
+        for (const e of lightExpose) e.withLevelConfig(features);
     }
 
     const exposes: Expose[] = lightExpose;

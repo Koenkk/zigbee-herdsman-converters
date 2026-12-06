@@ -42,7 +42,7 @@ describe("Terncy DIM004 review profile", () => {
         }
         const light = definition.exposes.find((expose) => expose.type === "light");
         expect(light.type).toBe("light");
-        expect(light.features.map((feature) => feature.property)).toEqual(["state", "brightness", "color_temp"]);
+        expect(light.features.map((feature) => feature.property)).toEqual(["state", "brightness", "color_temp", "level_config"]);
         // Inherited DIM003 range for review; this is not a DIM004 hardware measurement.
         expect(light.features.find((feature) => feature.property === "color_temp")).toMatchObject({
             value_min: 142,
