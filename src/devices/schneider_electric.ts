@@ -2952,6 +2952,26 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.onOff({powerOnBehavior: false}), m.commandsOnOff()],
     },
     {
+        fingerprint: [
+            {
+                modelID: "NHPB/SWITCH/1",
+                manufacturerName: "Schneider Electric",
+                endpoints: [{ID: 1}, {ID: 21}, {ID: 242}],
+            },
+        ],
+        model: "545D6615",
+        vendor: "Schneider Electric",
+        description: "LK FUGA Wiser wireless single relay",
+        ota: true,
+        extend: [
+            schneiderElectricExtend.addSchneiderLightSwitchConfigurationCluster(),
+            m.deviceEndpoints({endpoints: {l1: 1, s1: 21}}),
+            m.onOff({endpointNames: ["l1"], powerOnBehavior: false}),
+            m.commandsOnOff({endpointNames: ["s1"]}),
+            switchActions("s1"),
+        ],
+    },
+    {
         zigbeeModel: ["U202SRY2KWZB"],
         model: "U202SRY2KWZB",
         vendor: "Schneider Electric",
