@@ -14,6 +14,77 @@ import {assertNumber, sleep} from "../lib/utils";
 const e = exposes.presets;
 const ea = exposes.access;
 
+interface LumiLightCluster {
+    attributes: {musicSync: number; musicSyncEffect: number; musicSyncSensitivity: number};
+    commands: {recallScene: {sceneId: number}};
+    commandResponses: never;
+}
+
+// Aqara lights with built-in scenes and music sync on cluster 0xFC0F (string lights, floor lamp T1)
+const lumiLightScene = (sceneMax: number): ModernExtend[] => [
+    m.deviceAddCustomCluster("manuSpecificLumiLight", {
+        name: "manuSpecificLumiLight",
+        ID: 0xfc0f,
+        manufacturerCode: lumi.manufacturerCode,
+        attributes: {
+            musicSync: {name: "musicSync", ID: 0x0013, type: Zcl.DataType.BOOLEAN, write: true},
+            musicSyncEffect: {name: "musicSyncEffect", ID: 0x0015, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+            musicSyncSensitivity: {name: "musicSyncSensitivity", ID: 0x0016, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+        },
+        commands: {recallScene: {name: "recallScene", ID: 0x00, parameters: [{name: "sceneId", type: Zcl.DataType.UINT8}]}},
+        commandsResponse: {},
+    }),
+    {
+        isModernExtend: true,
+        toZigbee: [
+            {
+                key: ["scene"],
+                convertSet: async (entity, key, value) => {
+                    utils.assertNumber(value, key);
+                    await entity.command<"manuSpecificLumiLight", "recallScene", LumiLightCluster>(
+                        "manuSpecificLumiLight",
+                        "recallScene",
+                        {sceneId: value},
+                        {manufacturerCode: lumi.manufacturerCode, disableDefaultResponse: true},
+                    );
+                    return {state: {scene: value}};
+                },
+            },
+        ],
+        exposes: [e.numeric("scene", ea.SET).withValueMin(0).withValueMax(sceneMax).withDescription("Recall a built-in scene")],
+    },
+    m.binary<"manuSpecificLumiLight", LumiLightCluster>({
+        name: "music_sync",
+        cluster: "manuSpecificLumiLight",
+        attribute: "musicSync",
+        valueOn: ["ON", 1],
+        valueOff: ["OFF", 0],
+        description: "Music sync using the built-in microphone",
+        zigbeeCommandOptions: {manufacturerCode: lumi.manufacturerCode},
+        reporting: false,
+    }),
+    m.enumLookup<"manuSpecificLumiLight", LumiLightCluster>({
+        name: "music_sync_effect",
+        cluster: "manuSpecificLumiLight",
+        attribute: "musicSyncEffect",
+        lookup: {stretch: 1, pulse: 2, dash: 3, flash: 4},
+        description: "Music sync effect",
+        zigbeeCommandOptions: {manufacturerCode: lumi.manufacturerCode},
+        reporting: false,
+    }),
+    m.numeric<"manuSpecificLumiLight", LumiLightCluster>({
+        name: "music_sync_sensitivity",
+        cluster: "manuSpecificLumiLight",
+        attribute: "musicSyncSensitivity",
+        valueMin: 0,
+        valueMax: 100,
+        unit: "%",
+        description: "Music sync microphone sensitivity",
+        zigbeeCommandOptions: {manufacturerCode: lumi.manufacturerCode},
+        reporting: false,
+    }),
+];
+
 const {
     lumiAction,
     lumiOperationMode,
@@ -5191,6 +5262,35 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
+        zigbeeModel: ["lumi.plug.aeu004"],
+        model: "SP-P05E",
+        vendor: "Aqara",
+        description: "Power plug H2 EU",
+        extend: [
+            lumi.modernExtend.addManuSpecificLumiCluster(),
+            lumiZigbeeOTA(),
+            lumiOnOff({deviceTemperature: false}),
+            lumiPowerOnBehavior({lookup: {on: 0, previous: 1, off: 2}}),
+            m.electricityMeter({cluster: "electrical", power: {divisor: 1, multiplier: 1}, voltage: false, current: false}),
+            lumiElectricityMeter({voltage: false}),
+            lumiOverloadProtection(),
+            lumiLedIndicator(),
+            lumiFlipIndicatorLight(),
+            lumiChildLock(),
+            m.binary({
+                name: "charging_protection",
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x0202, type: 0x10},
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Turn off the plug if the power is below 3W for half an hour",
+                access: "ALL",
+                zigbeeCommandOptions: {manufacturerCode},
+            }),
+            m.identify(),
+        ],
+    },
+    {
         zigbeeModel: ["lumi.plug.aeu005"],
         model: "SP-P05D",
         vendor: "Aqara",
@@ -6852,6 +6952,24 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Aqara",
         description: "Floor lamp T1",
         extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), lumi.lumiModernExtend.lumiZigbeeOTA()],
+    },
+    {
+        zigbeeModel: ["lumi.models.4447_6205"],
+        model: "LB-L13D",
+        vendor: "Aqara",
+        description: "Outdoor string lights H1",
+        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), ...lumiLightScene(255)],
+    },
+    {
+        zigbeeModel: ["lumi.models.4447_6206"],
+        model: "LB-L15D",
+        vendor: "Aqara",
+        description: "Permanent outdoor lights H1",
+        whiteLabel: [
+            {vendor: "Aqara", model: "LB-L16D", description: "Permanent outdoor lights H1 (30 m)"},
+            {vendor: "Aqara", model: "LB-L17D", description: "Permanent outdoor lights H1 (45 m)"},
+        ],
+        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), ...lumiLightScene(255)],
     },
     {
         zigbeeModel: ["lumi.models.4447_6213"],

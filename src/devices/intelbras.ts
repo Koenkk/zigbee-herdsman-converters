@@ -3,7 +3,7 @@ import {Zcl} from "zigbee-herdsman";
 import * as exposes from "../lib/exposes";
 import {logger} from "../lib/logger";
 import * as m from "../lib/modernExtend";
-import type {DefinitionWithExtend, Fz, KeyValue, Tz, Zh} from "../lib/types";
+import type {DefinitionWithExtend, Expose, Fz, KeyValue, Tz, Zh} from "../lib/types";
 
 const NS = "zhc:intelbras";
 const e = exposes.presets;
@@ -73,10 +73,50 @@ interface CredentialOperation {
     timer: ReturnType<typeof setTimeout>;
 }
 
+// Locks sharing this protocol differ in a few details.
+interface LockProfile {
+    // Credential type byte in DP54 requests (and DP55/replies unless overridden below).
+    credentialKinds: Record<CredentialRequest["type"], number>;
+    // Type byte for every DP55 delete request.
+    deleteKind?: number;
+    // Type byte carried by every DP54/DP55 reply; the credential type then comes from the request.
+    replyKind?: number;
+    // The lock picks member, role, reply sequence and the final ID itself, so only the open operation is matched.
+    lockAssignsIds: boolean;
+    // The lock never reports locking; DP8 marks an unlock and the lock relocks itself after a delay.
+    unlockPulse: boolean;
+    // DP58/DP59 list the stored fingerprint and PIN IDs.
+    credentialLists: boolean;
+}
+
+const ifrProfile: LockProfile = {credentialKinds: {pin: 1, fingerprint: 3}, lockAssignsIds: false, unlockPulse: false, credentialLists: false};
+const profiles: Record<string, LockProfile> = {
+    "IFR 7001": ifrProfile,
+    "Stark Zigbee": {
+        credentialKinds: {pin: 1, fingerprint: 3},
+        deleteKind: 3,
+        replyKind: 3,
+        lockAssignsIds: true,
+        unlockPulse: true,
+        credentialLists: true,
+    },
+};
+
+// DP58/DP59: pairs of (byte number from 1, bit mask), e.g. 01 0c 02 04 = IDs 2, 3 and 10.
+function credentialIds(value: Buffer) {
+    const ids: number[] = [];
+    for (let i = 0; i + 1 < value.length; i += 2) {
+        for (let bit = 0; bit < 8; bit++) if (value[i + 1] & (1 << bit)) ids.push((value[i] - 1) * 8 + bit);
+    }
+    return ids;
+}
+const profileOf = (definition: {model: string}) => profiles[definition.model] ?? ifrProfile;
+
 // Only in-flight operations and recent response sequences; the lock owns all users and credential IDs.
 const credentials = new Map<string, CredentialOperation>();
 const credentialSequences = new Map<string, Set<number>>();
-const credentialKinds = {pin: 1, fingerprint: 3};
+const credentialTypes = ["pin", "fingerprint"];
+const relockTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const credentialErrors: Record<number, string> = {
     0: "timeout",
     1: "rejected",
@@ -109,7 +149,7 @@ function credentialRequest(action: "enroll" | "delete", value: unknown): Credent
         typeof input !== "object" ||
         Array.isArray(input) ||
         Object.keys(input).some((k) => !allowed.includes(k)) ||
-        !Object.hasOwn(credentialKinds, input.type) ||
+        !credentialTypes.includes(input.type) ||
         !Number.isInteger(input.member_id) ||
         input.member_id < 1 ||
         input.member_id > 999 ||
@@ -121,9 +161,15 @@ function credentialRequest(action: "enroll" | "delete", value: unknown): Credent
     return {...input, administrator: input.administrator ?? false};
 }
 
-function credentialReply(device: Zh.Device, dp: number, sequence: number, value: Buffer): KeyValue {
-    if (value.length !== 9 || ![1, 3].includes(value[0]) || value[2] > 1) return {};
-    const type = value[0] === 1 ? "pin" : "fingerprint";
+function credentialReply(device: Zh.Device, profile: LockProfile, dp: number, sequence: number, value: Buffer): KeyValue {
+    const op = credentials.get(device.ieeeAddr);
+    const type =
+        profile.replyKind === undefined
+            ? (Object.keys(profile.credentialKinds) as CredentialRequest["type"][]).find((k) => profile.credentialKinds[k] === value[0])
+            : value[0] === profile.replyKind
+              ? op?.request.type
+              : undefined;
+    if (value.length !== 9 || !type || value[2] > 1) return {};
     const stage = value[1];
     const member = value.readUInt16BE(3);
     const id = value.readUInt16BE(5);
@@ -140,16 +186,21 @@ function credentialReply(device: Zh.Device, dp: number, sequence: number, value:
     if (dp === 54) seen.add(sequence);
     while (seen.size > 64) seen.delete(seen.values().next().value);
     credentialSequences.set(device.ieeeAddr, seen);
-    const op = credentials.get(device.ieeeAddr);
     if (op) {
         const r = op.request;
-        if ((op.action === "enroll" ? 54 : 55) !== dp || r.type !== type || r.member_id !== member || r.administrator !== !!value[2]) return {};
+        // Locks that assign IDs themselves reply with their own member, role and sequence; only the credential ID is ours.
+        const own = profile.lockAssignsIds;
+        if ((op.action === "enroll" ? 54 : 55) !== dp || r.type !== type) return {};
+        if (!own && (r.member_id !== member || r.administrator !== !!value[2])) return {};
         if (dp === 55) {
-            if (sequence !== op.sequence || id !== r.credential_id) return {};
+            if ((!own && sequence !== op.sequence) || id !== r.credential_id) return {};
         } else {
             // Enrollment uses a lock-assigned sequence, not the request sequence. Bind it on the initial reply.
             if (op.previousSequences.has(sequence)) return {};
-            if (stage === 0 && op.responseSequence === undefined && id !== 999) {
+            if (own) {
+                // The first reply names a temporary slot; progress and success carry the final ID.
+                if (stage !== 0xfd && stage !== 0xfe) op.assignedId = id;
+            } else if (stage === 0 && op.responseSequence === undefined && id !== 999) {
                 op.responseSequence = sequence;
                 op.assignedId = id;
             }
@@ -157,10 +208,10 @@ function credentialReply(device: Zh.Device, dp: number, sequence: number, value:
                 stage === 0xfe &&
                 op.cancelSequence !== undefined &&
                 // Cancellation may use a fresh lock-assigned sequence with the allocation sentinel.
-                (sequence === op.responseSequence || sequence === op.cancelSequence || id === 999) &&
+                (own || sequence === op.responseSequence || sequence === op.cancelSequence || id === 999) &&
                 (id === 999 || id === op.assignedId);
-            const rejected = stage === 0xfd && op.responseSequence === undefined;
-            if (!cancelled && !rejected && (sequence !== op.responseSequence || id !== op.assignedId)) return {};
+            const rejected = stage === 0xfd && (own || op.responseSequence === undefined);
+            if (!own && !cancelled && !rejected && (sequence !== op.responseSequence || id !== op.assignedId)) return {};
         }
     }
     const status =
@@ -295,6 +346,7 @@ const fzLock: Fz.Converter<
         }
         const log = msg.type === "commandLogReport";
         if (log) await send(msg.device, "logReport", plain.subarray(0, 7));
+        const profile = profileOf(model);
         const result: KeyValue = {};
         for (let offset = log ? 7 : 2; offset + 4 <= plain.length; ) {
             const [dp, type] = [plain[offset], plain[offset + 1]];
@@ -305,10 +357,15 @@ const fzLock: Fz.Converter<
             if (log && type === 2 && [1, 2, 41].includes(dp)) {
                 result.action = {1: "access_fingerprint", 2: "access_pin", 41: "access_remote"}[dp];
             } else if (!log && dp === 57) result.state = value[0] ? "UNLOCK" : "LOCK";
-            else if (!log && dp === 10) result.battery = value.readUInt32BE();
+            else if (!log && dp === 8 && profile.unlockPulse && value[0]) {
+                result.state = "UNLOCK";
+                scheduleRelock(msg.device.ieeeAddr, publish, options);
+            } else if (!log && type === 0 && profile.credentialLists && (dp === 58 || dp === 59)) {
+                result[dp === 58 ? "fingerprint_ids" : "pin_ids"] = credentialIds(value);
+            } else if (!log && dp === 10) result.battery = value.readUInt32BE();
             else if (!log && dp === 19) result.sound_volume = String(value[0]);
             else if (!log && type === 0 && (dp === 54 || dp === 55))
-                Object.assign(result, credentialReply(msg.device, dp, plain.readUInt16BE(), value));
+                Object.assign(result, credentialReply(msg.device, profile, dp, plain.readUInt16BE(), value));
             else if (!log && (dp === 48 || dp === 49) && value[0] !== 0) logger.warning(`DP${dp} rejected by lock (status ${value[0]})`, NS);
         }
         return result;
@@ -364,8 +421,10 @@ const tzCredentials: Tz.Converter = {
         }
         const r = op.request;
         const cancel = key === "credential_cancel";
+        const profile = profileOf(meta.mapped as {model: string});
+        const kind = op.action === "delete" ? (profile.deleteKind ?? profile.credentialKinds[r.type]) : profile.credentialKinds[r.type];
         const payload = Buffer.concat([
-            Buffer.from([credentialKinds[r.type], cancel ? 0xfe : 0, Number(r.administrator)]),
+            Buffer.from([kind, cancel ? 0xfe : 0, Number(r.administrator)]),
             be16(r.member_id),
             be16(op.action === "enroll" ? 999 : r.credential_id),
             ...(op.action === "delete" ? [Buffer.from([1])] : []),
@@ -384,6 +443,19 @@ const tzCredentials: Tz.Converter = {
     },
 };
 
+// The lock relocks itself silently, so report LOCK once the configured delay has passed.
+function scheduleRelock(ieeeAddr: string, publish: (payload: KeyValue) => void, options: KeyValue) {
+    clearTimeout(relockTimers.get(ieeeAddr));
+    const seconds = Number(options?.auto_relock_time ?? 8);
+    if (!(seconds > 0)) return;
+    const timer = setTimeout(() => {
+        relockTimers.delete(ieeeAddr);
+        publish({state: "LOCK"});
+    }, seconds * 1000);
+    timer.unref?.();
+    relockTimers.set(ieeeAddr, timer);
+}
+
 const tzLock: Tz.Converter = {
     key: ["state", "sound_volume"],
     convertSet: async (entity, key, value, meta) => {
@@ -394,88 +466,117 @@ const tzLock: Tz.Converter = {
             const target = String(value).toUpperCase();
             const control = Buffer.concat([Buffer.from([target === "UNLOCK" ? 1 : 0]), be16(1), Buffer.from(s.authKey, "ascii"), be16(1)]);
             await send(meta.device, "dataRequest", Buffer.concat([nextSequence(s), point(49, 0, control)]));
+            // A lock that never reports locking only gets its state from what was commanded.
+            if (target === "LOCK" && profileOf(meta.mapped as {model: string}).unlockPulse) {
+                clearTimeout(relockTimers.get(meta.device.ieeeAddr));
+                return {state: {state: "LOCK"}};
+            }
         } else {
             await send(meta.device, "dataRequest", Buffer.concat([nextSequence(s), point(19, 4, Buffer.from([Number(value)]))]));
         }
     },
 };
 
-export const definitions: DefinitionWithExtend[] = [
-    {
-        fingerprint: [{modelID: "TY0A01", manufacturerName: "_TYST12_snr3p274"}],
-        model: "IFR 7001",
-        vendor: "Intelbras",
-        description: "Smart mortise door lock",
-        extend: [
-            m.deviceAddCustomCluster("intelbrasLock", {name: "intelbrasLock", ID: 0xef00, attributes: {}, commands, commandsResponse: commands}),
-            // Must run after the custom cluster has been added.
-            {
-                configure: [
-                    async (device) => {
-                        const s = state(device);
-                        // Reconfiguring must not discard a working session; decryption failures still renegotiate via startSession.
-                        if (s?.phase === "ready" && /^[0-9a-f]{32}$/i.test(s.key ?? "")) return;
-                        await startSession(device);
-                    },
-                ],
-                isModernExtend: true,
-            },
-        ],
-        fromZigbee: [fzLock],
-        toZigbee: [tzLock, tzCredentials],
-        onEvent: (event) => {
-            if (event.type === "stop") {
-                interruptCredential(event.data.ieeeAddr);
-                credentialSequences.delete(event.data.ieeeAddr);
-            }
+const ifr7001: DefinitionWithExtend = {
+    fingerprint: [{modelID: "TY0A01", manufacturerName: "_TYST12_snr3p274"}],
+    model: "IFR 7001",
+    vendor: "Intelbras",
+    description: "Smart mortise door lock",
+    extend: [
+        m.deviceAddCustomCluster("intelbrasLock", {name: "intelbrasLock", ID: 0xef00, attributes: {}, commands, commandsResponse: commands}),
+        // Must run after the custom cluster has been added.
+        {
+            configure: [
+                async (device) => {
+                    const s = state(device);
+                    // Reconfiguring must not discard a working session; decryption failures still renegotiate via startSession.
+                    if (s?.phase === "ready" && /^[0-9a-f]{32}$/i.test(s.key ?? "")) return;
+                    await startSession(device);
+                },
+            ],
+            isModernExtend: true,
         },
+    ],
+    fromZigbee: [fzLock],
+    toZigbee: [tzLock, tzCredentials],
+    onEvent: (event) => {
+        if (event.type === "stop") {
+            interruptCredential(event.data.ieeeAddr);
+            credentialSequences.delete(event.data.ieeeAddr);
+            clearTimeout(relockTimers.get(event.data.ieeeAddr));
+            relockTimers.delete(event.data.ieeeAddr);
+        }
+    },
+    exposes: [
+        new exposes.Lock().withState("state", "LOCK", "UNLOCK", "State of the lock", ea.STATE_SET),
+        e.battery(),
+        e.enum("sound_volume", ea.STATE_SET, ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]).withDescription("Volume level (0 = mute)"),
+        e.action(["access_fingerprint", "access_pin", "access_remote"]),
+        ...(["enroll", "delete"] as const).map((action) => {
+            const form = new exposes.Composite(`credential_${action}`, `credential_${action}`, ea.SET)
+                .withDescription(
+                    action === "enroll"
+                        ? "Start enrollment, then enter PIN or present finger on the lock. No PIN is sent via MQTT."
+                        : "Delete one credential using the member, role and ID reported by the lock.",
+                )
+                .withFeature(e.enum("type", ea.SET, ["pin", "fingerprint"]))
+                .withFeature(e.numeric("member_id", ea.SET).withValueMin(1).withValueMax(999))
+                .withFeature(e.binary("administrator", ea.SET, true, false));
+            if (action === "delete") form.withFeature(e.numeric("credential_id", ea.SET).withValueMin(1).withValueMax(998));
+            return form;
+        }),
+        e.enum("credential_cancel", ea.SET, ["CANCEL"]).withDescription("Cancel active enrollment; wait for the lock to confirm."),
+        e.enum("credential_operation", ea.STATE, ["enroll", "delete"]),
+        e.enum("credential_status", ea.STATE, ["starting", "enrolling", "success", "failed", "cancelled", "timeout", "interrupted", "unknown"]),
+        e.enum("credential_error", ea.STATE, [
+            "none",
+            "timeout",
+            "rejected",
+            "not_found",
+            "protected",
+            "duplicate",
+            "capacity",
+            "invalid_pin",
+            "pin_length",
+            "invalid_type",
+            "busy",
+            "interrupted",
+            "delivery",
+        ]),
+        e.enum("credential_type", ea.STATE, ["pin", "fingerprint"]),
+        e.numeric("credential_member", ea.STATE).withValueMin(1).withValueMax(999),
+        e.numeric("credential_id", ea.STATE).withValueMin(1).withValueMax(998).withDescription("ID reported by the lock; no local user database."),
+        e.binary("credential_administrator", ea.STATE, true, false),
+        e.numeric("credential_progress", ea.STATE).withValueMin(0).withValueMax(255),
+        e.numeric("credential_total", ea.STATE).withValueMin(0).withValueMax(255),
+        e.numeric("credential_code", ea.STATE).withValueMin(0).withValueMax(255).withDescription("Last result code reported by the lock."),
+    ],
+};
+
+export const definitions: DefinitionWithExtend[] = [
+    ifr7001,
+    {
+        // Same board and protocol as the IFR 7001, with the differences listed in its lock profile.
+        ...ifr7001,
+        fingerprint: [{modelID: "TY0A01", manufacturerName: "_TYST12_srptwvak"}],
+        model: "Stark Zigbee",
+        vendor: "NEO by Avant",
+        description: "Smart door lock",
+        // Volume is only set from the lock's own menu.
         exposes: [
-            new exposes.Lock().withState("state", "LOCK", "UNLOCK", "State of the lock", ea.STATE_SET),
-            e.battery(),
-            e.enum("sound_volume", ea.STATE_SET, ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]).withDescription("Volume level (0 = mute)"),
-            e.action(["access_fingerprint", "access_pin", "access_remote"]),
-            ...(["enroll", "delete"] as const).map((action) => {
-                const form = new exposes.Composite(`credential_${action}`, `credential_${action}`, ea.SET)
-                    .withDescription(
-                        action === "enroll"
-                            ? "Start enrollment, then enter PIN or present finger on the lock. No PIN is sent via MQTT."
-                            : "Delete one credential using the member, role and ID reported by the lock.",
-                    )
-                    .withFeature(e.enum("type", ea.SET, ["pin", "fingerprint"]))
-                    .withFeature(e.numeric("member_id", ea.SET).withValueMin(1).withValueMax(999))
-                    .withFeature(e.binary("administrator", ea.SET, true, false));
-                if (action === "delete") form.withFeature(e.numeric("credential_id", ea.SET).withValueMin(1).withValueMax(998));
-                return form;
-            }),
-            e.enum("credential_cancel", ea.SET, ["CANCEL"]).withDescription("Cancel active enrollment; wait for the lock to confirm."),
-            e.enum("credential_operation", ea.STATE, ["enroll", "delete"]),
-            e.enum("credential_status", ea.STATE, ["starting", "enrolling", "success", "failed", "cancelled", "timeout", "interrupted", "unknown"]),
-            e.enum("credential_error", ea.STATE, [
-                "none",
-                "timeout",
-                "rejected",
-                "not_found",
-                "protected",
-                "duplicate",
-                "capacity",
-                "invalid_pin",
-                "pin_length",
-                "invalid_type",
-                "busy",
-                "interrupted",
-                "delivery",
-            ]),
-            e.enum("credential_type", ea.STATE, ["pin", "fingerprint"]),
-            e.numeric("credential_member", ea.STATE).withValueMin(1).withValueMax(999),
+            ...(ifr7001.exposes as Expose[]).filter((x) => x.name !== "sound_volume"),
+            e.list("pin_ids", ea.STATE, e.numeric("id", ea.STATE)).withDescription("IDs of the PINs stored on the lock"),
+            e.list("fingerprint_ids", ea.STATE, e.numeric("id", ea.STATE)).withDescription("IDs of the fingerprints stored on the lock"),
+        ],
+        options: [
             e
-                .numeric("credential_id", ea.STATE)
-                .withValueMin(1)
-                .withValueMax(998)
-                .withDescription("ID reported by the lock; no local user database."),
-            e.binary("credential_administrator", ea.STATE, true, false),
-            e.numeric("credential_progress", ea.STATE).withValueMin(0).withValueMax(255),
-            e.numeric("credential_total", ea.STATE).withValueMin(0).withValueMax(255),
-            e.numeric("credential_code", ea.STATE).withValueMin(0).withValueMax(255).withDescription("Last result code reported by the lock."),
+                .numeric("auto_relock_time", ea.SET)
+                .withValueMin(0)
+                .withValueMax(120)
+                .withUnit("s")
+                .withDescription(
+                    "The lock relocks itself about 8 s after an unlock without reporting it; LOCK is published after this delay (0 = never).",
+                ),
         ],
     },
 ];

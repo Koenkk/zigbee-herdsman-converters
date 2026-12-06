@@ -22,6 +22,40 @@ interface State {
     readonly weekly_schedule_saturday?: string;
 }
 
+describe("Sonoff TP-WGZBA", () => {
+    it.each([
+        {firmware: undefined, supportsIteration: false},
+        {firmware: "1.0.5", supportsIteration: false},
+        {firmware: "1.0.6", supportsIteration: true},
+        {firmware: "1.0.7", supportsIteration: true},
+    ])("gates initialization reads on firmware $firmware", async ({firmware, supportsIteration}) => {
+        const inputClusters = ["hvacThermostat"];
+        if (supportsIteration) {
+            inputClusters.push("msOccupancySensing");
+        }
+        const device = mockDevice({
+            modelID: "TP-WGZBA",
+            softwareBuildID: firmware,
+            endpoints: [{ID: 1, inputClusters, inputClusterIDs: [0xfc11]}],
+        });
+        const definition = await findByDevice(device);
+        const endpoint = device.getEndpoint(1);
+
+        await definition.configure(device, endpoint, definition);
+
+        const reads = vi.mocked(endpoint.read).mock.calls;
+        const customReads = reads.filter(([cluster]) => cluster === "customSonoffTpWgzba").flatMap(([, attributes]) => attributes);
+        const iterationAttributes = ["antiStuckEnable", "antiStuckSchedule", "holidayEnable", "holidaySchedule", "defaultDisplayPage"];
+        for (const attribute of iterationAttributes) {
+            expect(customReads.filter((readAttribute) => readAttribute === attribute)).toHaveLength(supportsIteration ? 1 : 0);
+        }
+        const occupancyReads = reads.filter(([cluster]) => cluster === "msOccupancySensing").flatMap(([, attributes]) => attributes);
+        expect(occupancyReads).toEqual(supportsIteration ? ["ultrasonicOToUDelay"] : []);
+        expect(customReads).toContain("radarEnable");
+        expect(customReads).toContain("screenNightModeEnable");
+    });
+});
+
 describe("Sonoff TRVZB", () => {
     let trv: Definition;
 
@@ -1079,6 +1113,7 @@ describe("Sonoff SWV-ZFE", () => {
 describe("Sonoff TP-WGZBA", () => {
     describe("NTC temperature", () => {
         let device: Definition;
+        let panel: ReturnType<typeof mockDevice>;
         // biome-ignore lint/suspicious/noExplicitAny: generic
         let fzConverter: Fz.Converter<any, any, any>;
 
@@ -1097,7 +1132,8 @@ describe("Sonoff TP-WGZBA", () => {
         const convert = (data: Record<string, unknown>) => fzConverter.convert(device, message(data), vi.fn(), {}, meta);
 
         beforeEach(async () => {
-            device = await findByDevice(mockDevice({modelID: "TP-WGZBA", endpoints: [{ID: 1}]}));
+            panel = mockDevice({modelID: "TP-WGZBA", endpoints: [{ID: 1}]});
+            device = await findByDevice(panel);
             fzConverter = device.fromZigbee.find(
                 (c) =>
                     c.cluster === "customSonoffTpWgzba" &&
@@ -1106,13 +1142,7 @@ describe("Sonoff TP-WGZBA", () => {
         });
 
         it("exposes the temperature as a numeric sensor and the status as a diagnostic enum", () => {
-            const exposes = device.exposes as {
-                name: string;
-                type: string;
-                unit?: string;
-                category?: string;
-                homeassistant?: {enabledByDefault?: boolean};
-            }[];
+            const exposes = typeof device.exposes === "function" ? device.exposes(panel, {}) : device.exposes;
             const temperature = exposes.find((expose) => expose.name === "ntc_temperature");
             const status = exposes.find((expose) => expose.name === "ntc_sensor_status");
 
@@ -1144,5 +1174,39 @@ describe("Sonoff TP-WGZBA", () => {
         it("ignores messages without the NTC attribute", () => {
             expect(convert({})).toBeUndefined();
         });
+    });
+});
+
+describe("SONOFF overload protection reports", () => {
+    it("reports thresholds only for enabled limits", async () => {
+        const device = await findByDevice(mockDevice({modelID: "S60ZBTPF", endpoints: [{ID: 1}]}));
+        const report = (currentFlags: number, current: number) => {
+            const rawData = Buffer.alloc(17);
+            rawData[8] = 4;
+            rawData[10] = currentFlags;
+            rawData.writeUInt32LE(current, 13);
+            const attribute = 0x7003;
+            const message = {
+                type: "attributeReport",
+                cluster: "customClusterEwelink",
+                data: {[attribute]: true},
+                meta: {rawData},
+            } as Fz.Message;
+            for (const converter of device.fromZigbee) {
+                if (converter.cluster !== message.cluster || !converter.type.includes(message.type)) continue;
+                const result = converter.convert(device, message, vi.fn(), {}, {} as Fz.Meta);
+                if (result?.overload_protection) return result.overload_protection;
+            }
+            throw new Error("Missing overload protection report");
+        };
+
+        expect(report(0, 0)).toEqual({
+            enable_max_voltage: "DISABLE",
+            enable_min_current: "DISABLE",
+            enable_min_power: "DISABLE",
+            enable_min_voltage: "DISABLE",
+        });
+        expect(report(1, 0)).toMatchObject({max_current: 0});
+        expect(report(1, 2500)).toMatchObject({max_current: 2.5});
     });
 });
