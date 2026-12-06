@@ -39,4 +39,18 @@ describe("Eurotronic SPZB0001", () => {
         expect(result.pi_heating_demand).toBe(48);
         expect(result.running_state).toBe("heat");
     });
+
+    it("identifies SPZB0001 with dateCode 20240510 as COZB0001", async () => {
+        const device = mockDevice(
+            {
+                modelID: "SPZB0001",
+                manufacturerName: "Eurotronic",
+                endpoints: [{ID: 1, inputClusters: ["genBasic", "genPowerCfg", "genIdentify", "hvacThermostat"]}],
+            },
+            "EndDevice",
+        );
+        device.dateCode = "20240510";
+        const definition = await findByDevice(device);
+        expect(definition.model).toBe("COZB0001");
+    });
 });
