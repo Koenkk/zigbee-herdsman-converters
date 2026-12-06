@@ -43,7 +43,8 @@ interface ManhotZBCZB1GSP {
         acCurrentCurrentValue: number;
         acCurrentVoltageValue: number;
         acCurrentPowerValue: number;
-        outletControlProtect: number;
+        // biome-ignore lint/style/useNamingConvention: Keep the Zigbee attribute name unchanged.
+        outlet_control_protect: number;
         energyToday: number;
         energyMonth: number;
         energyYesterday: number;
