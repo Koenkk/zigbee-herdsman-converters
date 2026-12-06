@@ -11114,7 +11114,7 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         version: "0.0.1",
         extend: [
-            m.battery(),
+            m.battery({voltage: true, voltageReporting: true}),
             m.customLocalTemperatureCalibrationRange({
                 min: sonoffTrvzbtLocalTemperatureCalibrationRange.min,
                 max: sonoffTrvzbtLocalTemperatureCalibrationRange.max,
