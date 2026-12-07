@@ -103,8 +103,9 @@ describe("NEO by Avant Stark Zigbee", () => {
             const msg = {type: "commandLogReport", data: {payload: encrypt([...header, ...point(dp, 2, [0, 0, 0, id])])}, device: t.device, meta: {}};
             return await fz.convert(t.definition, msg as unknown as Fz.Message, () => {}, {}, {device: t.device} as unknown as Fz.Meta);
         };
-        expect(await log(2, 10)).toStrictEqual({action: "access_pin"});
-        expect(await log(1, 2)).toStrictEqual({action: "access_fingerprint"});
+        expect(await log(2, 10)).toStrictEqual({action: "access_pin", action_user: 10});
+        expect(await log(1, 2)).toStrictEqual({action: "access_fingerprint", action_user: 2});
+        expect(await log(41, 0)).toStrictEqual({action: "access_remote"});
         expect(await t.report(16, point(10, 2, [0, 0, 0, 100]))).toStrictEqual({battery: 100});
     });
 
@@ -208,5 +209,36 @@ describe("Intelbras IFR 7001", () => {
         await t.set({credential_delete: {type: "pin", member_id: 1, administrator: false, credential_id: 4}});
         expect(t.lastSent().value[0]).toBe(1);
         expect(await t.report(15, point(59, 0, [1, 0x02]))).toStrictEqual({});
+    });
+});
+
+describe("Intelbras IFR 3001", () => {
+    let t: Awaited<ReturnType<typeof setup>>;
+
+    beforeEach(async () => {
+        vi.useFakeTimers();
+        t = await setup("_TYST12_xjxt08px");
+    });
+
+    afterEach(() => {
+        t.stop();
+        vi.useRealTimers();
+    });
+
+    it("is matched as the IFR 3001 with the IFR 7001 behaviour", async () => {
+        expect(t.definition.model).toBe("IFR 3001");
+        expect((t.definition.exposes as {name: string}[]).map((x) => x.name)).toContain("action_user");
+        expect(await t.report(14, point(8, 1, [1]))).toStrictEqual({});
+    });
+
+    it("reports which PIN opened the door", async () => {
+        // Captured from a real IFR 3001: administrator PIN (ID 0), then a second PIN (ID 2).
+        const log = async (header: number[], id: number) => {
+            const fz = t.definition.fromZigbee.find((c) => c.cluster === "intelbrasLock") as Fz.Converter;
+            const msg = {type: "commandLogReport", data: {payload: encrypt([...header, ...point(2, 2, [0, 0, 0, id])])}, device: t.device, meta: {}};
+            return await fz.convert(t.definition, msg as unknown as Fz.Message, () => {}, {}, {device: t.device} as unknown as Fz.Meta);
+        };
+        expect(await log([0x00, 0x90, 0x00, 0x6b, 0x17, 0x36, 0x72], 0)).toStrictEqual({action: "access_pin", action_user: 0});
+        expect(await log([0x00, 0x99, 0x00, 0x6b, 0x17, 0x36, 0x81], 2)).toStrictEqual({action: "access_pin", action_user: 2});
     });
 });
