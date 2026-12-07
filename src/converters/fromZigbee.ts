@@ -679,10 +679,10 @@ export const level_config: Fz.Converter<"genLevelCtrl", undefined, ["attributeRe
         // options - 8-bit map
         //   bit 0: ExecuteIfOff - when 0, Move commands are ignored if the device is off;
         //          when 1, CurrentLevel can be changed while the device is off.
-        //   bit 1: CoupleColorTempToLevel - when 1, changes to level also change color temperature.
-        //          (What this means is not defined, but it's most likely to be "dim to warm".)
+        //   bit 1: CoupleColorTempToLevel - when 1, changes to level also change color temperature ("dim to warm").
         if (msg.data.options !== undefined) {
             result[level_config].execute_if_off = !!(Number(msg.data.options) & 1);
+            result[level_config].dim_to_warm = !!(Number(msg.data.options) & 2);
         }
 
         if (Object.keys(result[level_config]).length > 0) {
@@ -802,12 +802,13 @@ export const metering: Fz.Converter<"seMetering", undefined, ["attributeReport",
             payload[property] = power;
         }
 
-        if (msg.data.currentSummDelivered !== undefined) {
+        // 0xFFFFFFFFFFFF is the ZCL invalid value for uint48 (e.g. sent before the meter data is available)
+        if (msg.data.currentSummDelivered !== undefined && msg.data.currentSummDelivered !== 0xffffffffffff) {
             const value = msg.data.currentSummDelivered;
             const property = postfixWithEndpointName("energy", msg, model, meta);
             payload[property] = value * (factor ?? 1);
         }
-        if (msg.data.currentSummReceived !== undefined) {
+        if (msg.data.currentSummReceived !== undefined && msg.data.currentSummReceived !== 0xffffffffffff) {
             const value = msg.data.currentSummReceived;
             const property = postfixWithEndpointName("produced_energy", msg, model, meta);
             payload[property] = value * (factor ?? 1);
