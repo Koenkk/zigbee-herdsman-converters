@@ -355,6 +355,7 @@ export default {
                 1: [
                     ["lightingColorCtrl", ["colorCapabilities"]],
                     ["lightingColorCtrl", ["colorTempPhysicalMin", "colorTempPhysicalMax"]],
+                    ["lightingColorCtrl", ["colorMode"]],
                 ],
             },
             write: {},
@@ -428,6 +429,7 @@ export default {
                 1: [
                     ["lightingColorCtrl", ["colorCapabilities"]],
                     ["lightingColorCtrl", ["colorTempPhysicalMin", "colorTempPhysicalMax"]],
+                    ["lightingColorCtrl", ["colorMode"]],
                 ],
             },
             write: {},
@@ -515,6 +517,7 @@ export default {
                 1: [
                     ["lightingColorCtrl", ["colorCapabilities"]],
                     ["lightingColorCtrl", ["colorTempPhysicalMin", "colorTempPhysicalMax"]],
+                    ["lightingColorCtrl", ["colorMode"]],
                 ],
             },
             write: {},
