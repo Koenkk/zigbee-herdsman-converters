@@ -8,10 +8,10 @@ const e = exposes.presets;
 const ea = exposes.access;
 
 export default {
-    zigbeeModel: ['TS0601'],
-    model: 'TS0601',
-    vendor: '_TZE284_qrguyh1k',
-    description: 'Automatically generated definition',
+    zigbeeModel: ["TS0601"],
+    model: "TS0601",
+    vendor: "_TZE284_qrguyh1k",
+    description: "Automatically generated definition",
     extend: [],
 };
 
