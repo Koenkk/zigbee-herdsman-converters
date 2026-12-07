@@ -4354,7 +4354,7 @@ const sonoffExtend = {
                 .withUnit("°C")
                 .withValueStep(0.1)
                 .withDescription(
-                    "Remote temperature value displayed on the E-ink screen. Note: wake up the device by pressing the button on the back before changing this value.",
+                    "Remote temperature value displayed on the E-ink screen. Note: Wake up the device by pressing the button on the back before changing this value. The configurable range is -50°C to 60°C. Please ensure the selected value is within the remote sensor's recommended operating temperature range.",
                 )
                 .withCategory("config"),
             e
