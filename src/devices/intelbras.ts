@@ -92,7 +92,7 @@ interface LockProfile {
 const ifrProfile: LockProfile = {credentialKinds: {pin: 1, fingerprint: 3}, lockAssignsIds: false, unlockPulse: false, credentialLists: false};
 const profiles: Record<string, LockProfile> = {
     "IFR 7001": ifrProfile,
-    "IFR 3001": ifrProfile,
+    "IFR 3000+": ifrProfile,
     "Stark Zigbee": {
         credentialKinds: {pin: 1, fingerprint: 3},
         deleteKind: 3,
@@ -563,7 +563,7 @@ export const definitions: DefinitionWithExtend[] = [
         // Same board (ZM-300 with a Tuya TYZS5 module) and protocol as the IFR 7001; keypad only, no fingerprint reader.
         ...ifr7001,
         fingerprint: [{modelID: "TY0A01", manufacturerName: "_TYST12_xjxt08px"}],
-        model: "IFR 3001",
+        model: "IFR 3000+",
         description: "Smart door lock",
     },
     {

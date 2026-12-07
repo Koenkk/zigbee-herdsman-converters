@@ -212,7 +212,7 @@ describe("Intelbras IFR 7001", () => {
     });
 });
 
-describe("Intelbras IFR 3001", () => {
+describe("Intelbras IFR 3000+", () => {
     let t: Awaited<ReturnType<typeof setup>>;
 
     beforeEach(async () => {
@@ -225,14 +225,14 @@ describe("Intelbras IFR 3001", () => {
         vi.useRealTimers();
     });
 
-    it("is matched as the IFR 3001 with the IFR 7001 behaviour", async () => {
-        expect(t.definition.model).toBe("IFR 3001");
+    it("is matched as the IFR 3000+ with the IFR 7001 behaviour", async () => {
+        expect(t.definition.model).toBe("IFR 3000+");
         expect((t.definition.exposes as {name: string}[]).map((x) => x.name)).toContain("action_user");
         expect(await t.report(14, point(8, 1, [1]))).toStrictEqual({});
     });
 
     it("reports which PIN opened the door", async () => {
-        // Captured from a real IFR 3001: administrator PIN (ID 0), then a second PIN (ID 2).
+        // Captured from a real IFR 3000+: administrator PIN (ID 0), then a second PIN (ID 2).
         const log = async (header: number[], id: number) => {
             const fz = t.definition.fromZigbee.find((c) => c.cluster === "intelbrasLock") as Fz.Converter;
             const msg = {type: "commandLogReport", data: {payload: encrypt([...header, ...point(2, 2, [0, 0, 0, id])])}, device: t.device, meta: {}};
