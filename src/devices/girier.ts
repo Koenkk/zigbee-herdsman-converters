@@ -7,6 +7,14 @@ import * as utils from "../lib/utils";
 const e = exposes.presets;
 const ea = exposes.access;
 
+export default {
+    zigbeeModel: ["TS0601"],
+    model: "TS0601",
+    vendor: "_TZE284_qrguyh1k",
+    description: "Automatically generated definition",
+    extend: [],
+};
+
 export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: tuya.fingerprint("TS0001", ["_TZ3000_majwnphg", "_TZ3000_6axxqqi2", "_TZ3000_zw7yf6yk"]),
