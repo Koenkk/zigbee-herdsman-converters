@@ -19,8 +19,8 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE28C1000000_ntqql63p"]),
-        model: "TS0601_GIRIER",
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_qrguyh1k"]),
+        model: "TS0601",
         vendor: "Girier",
         description: "Ceiling presence sensor",
         extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnConfigure: true})],
