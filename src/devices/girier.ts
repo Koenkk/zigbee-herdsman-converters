@@ -9,19 +9,9 @@ const ea = exposes.access;
 
 export const definitions: DefinitionWithExtend[] = [
     {
-        fingerprint: tuya.fingerprint("TS0001", ["_TZ3000_majwnphg", "_TZ3000_6axxqqi2", "_TZ3000_zw7yf6yk"]),
-        model: "JR-ZDS01",
-        vendor: "Girier",
-        description: "1 gang mini switch",
-        extend: [tuya.modernExtend.tuyaBase(), tuya.modernExtend.tuyaOnOff({switchType: true})],
-        configure: async (device, coordinatorEndpoint) => {
-            await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["genOnOff"]);
-        },
-    },
-    {
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE28C1000000_ntqql63p"]),
-        model: "TS0601_GIRIER",
-        vendor: "Girier",
+        fingerprint: tuya.fingerprint("_TZE284_qrguyh1k", "TS0601", "Automatically generated definition", ["_TZE284_qrguyh1k"]),
+        model: "TS0601",
+        vendor: "_TZE284_qrguyh1k",
         description: "Ceiling presence sensor",
         extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnConfigure: true})],
         exposes: [
