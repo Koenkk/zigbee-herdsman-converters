@@ -1594,7 +1594,8 @@ export const definitions: DefinitionWithExtend[] = [
                 valueOff: ["OFF", 0],
                 cluster: "3rDualPlugSpecialcluster",
                 attribute: "overloadProtection",
-                description: "When enabled, the device will automatically turn off the relay if the power consumption exceeds the threshold(16A 2min).",
+                description:
+                    "When enabled, the device will automatically turn off the relay if the power consumption exceeds the threshold(16A 2min).",
                 access: "ALL",
             }),
             m.numeric<"3rDualPlugSpecialcluster", ThirdPlug>({
