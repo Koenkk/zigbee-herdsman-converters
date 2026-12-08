@@ -25,7 +25,8 @@ interface EffectSettings {
 const e = exposes.presets;
 const ea = exposes.access;
 const dataPoints = {power: 1, mode: 2, brightness: 3, color: 5, effect: 6};
-const modes = ["white", "color", "effect"];
+const hwModes = ["white", "color", "effect"];
+const modes = ["white", "color", "effect", "white_effect"];
 const effects = [
     "steady",
     "snow",
@@ -159,39 +160,82 @@ const toLight: Tz.Converter = {
         if (storedOnly) {
             const next = effectState(effectInput(message, previous));
             if (message.effect_speed === undefined && previous && next.effect_colors_on.join() === state.effect_colors_on.join()) return;
-            if (state.light_mode !== "effect") return remember(entity, next);
+            if (state.light_mode !== "effect" && state.light_mode !== "white_effect") return remember(entity, next);
+            // In white_effect mode, plain ON/OFF on RGB palette slots only updates stored RGB settings.
+            if (state.light_mode === "white_effect" && message.effect_speed === undefined) return remember(entity, next);
         }
 
+        const hasRgbPaletteEdit =
+            message.gradient !== undefined ||
+            message.effect?.colors !== undefined ||
+            paletteKeys.some((k) => message[k] !== undefined && !isSwitch(message[k]));
         const hasEffect = message.effect !== undefined || effectKeys.some((k) => message[k] !== undefined);
-        const requested = hasEffect ? "effect" : message.color !== undefined ? "color" : undefined;
+        const requested = hasRgbPaletteEdit
+            ? "effect"
+            : hasEffect
+              ? state.light_mode === "white_effect"
+                  ? "white_effect"
+                  : "effect"
+              : message.color !== undefined
+                ? "color"
+                : undefined;
         const mode = message.white !== undefined ? "white" : (message.light_mode ?? requested ?? state.light_mode ?? "white");
         utils.validateValue(mode, modes);
         const brightness = message.white ?? message.brightness;
         if (brightness !== undefined) utils.assertNumber(brightness, "brightness");
-        // Brightness does not change an effect. It is kept and applied when the effect is left.
+        // Brightness does not change an RGB effect. It is kept and applied when the effect is left.
         if (mode === "effect" && !hasEffect && message.light_mode === undefined && brightness !== undefined) {
             return remember(entity, {brightness: utils.numberWithinRange(brightness, 0, 254)});
         }
 
-        const result: KeyValueAny = {light_mode: mode, color_mode: mode === "white" ? "white" : "hs"};
+        const result: KeyValueAny = {light_mode: mode, color_mode: mode === "white" || mode === "white_effect" ? "white" : "hs"};
         const leavingEffect = state.light_mode === "effect" && utils.isNumber(state.brightness) ? state.brightness : undefined;
         // Encode everything before sending even the mode command.
         let data: string | undefined;
+        let sendModeDp = true;
+        const hwModeIndex = hwModes.indexOf(mode === "white_effect" ? "white" : mode);
+        let level: number | undefined;
         if (mode === "white") {
-            const level = brightness ?? leavingEffect;
-            if (level !== undefined) {
-                result.brightness = utils.numberWithinRange(level, 0, 254);
+            const targetBrightness = brightness ?? leavingEffect;
+            if (targetBrightness !== undefined) {
+                result.brightness = utils.numberWithinRange(targetBrightness, 0, 254);
                 result.white_brightness = result.brightness;
+                level = scale(result.white_brightness, 254, 1000);
             } else if (state.white_brightness !== undefined) {
                 result.brightness = state.white_brightness;
+            }
+        } else if (mode === "white_effect") {
+            const settings = effectInput(message, previous);
+            const speed = scale(settings.speed, 100, 64);
+            // Sending DP 6 with 4 ASCII chars (EESS, no RGB colors) while in white mode (DP 2 = 0)
+            // animates the dedicated warm-white LEDs at the brightness set by DP 3.
+            data = hex(effects.indexOf(settings.effect), 2) + String(speed).padStart(2, "0");
+            Object.assign(result, effectState({...settings, speed: scale(speed, 64, 100)}));
+            const targetBrightness = utils.numberWithinRange(
+                brightness ?? leavingEffect ?? state.white_brightness ?? state.brightness ?? 254,
+                0,
+                254,
+            );
+            result.brightness = targetBrightness;
+            result.white_brightness = targetBrightness;
+            const alreadyWhiteEffect = state.light_mode === "white_effect" && message.light_mode === undefined;
+            if (alreadyWhiteEffect && brightness === undefined) {
+                // Only effect_name/effect_speed changed while already in white_effect: send DP 6 alone.
+                sendModeDp = false;
+            } else {
+                level = scale(targetBrightness, 254, 1000);
             }
         } else if (mode === "color") {
             const color: KeyValueAny = message.color ?? {};
             const hue = Math.round(color.h ?? color.hue ?? state.color?.hue ?? 0) % 360;
             const saturation = utils.numberWithinRange(color.s ?? color.saturation ?? state.color?.saturation ?? 100, 0, 100);
-            const level = utils.numberWithinRange(brightness ?? leavingEffect ?? state.color_brightness ?? state.brightness ?? 254, 0, 254);
-            data = hex(hue, 4) + hex(scale(saturation, 100, 1000), 4) + hex(scale(level, 254, 1000), 4);
-            Object.assign(result, {color: {hue, saturation}, brightness: level, color_brightness: level});
+            const targetBrightness = utils.numberWithinRange(
+                brightness ?? leavingEffect ?? state.color_brightness ?? state.brightness ?? 254,
+                0,
+                254,
+            );
+            data = hex(hue, 4) + hex(scale(saturation, 100, 1000), 4) + hex(scale(targetBrightness, 254, 1000), 4);
+            Object.assign(result, {color: {hue, saturation}, brightness: targetBrightness, color_brightness: targetBrightness});
         } else {
             const settings = effectInput(message, previous);
             const speed = scale(settings.speed, 100, 64);
@@ -201,7 +245,6 @@ const toLight: Tz.Converter = {
             Object.assign(result, effectState({...settings, speed: scale(speed, 64, 100)}));
             if (brightness !== undefined) result.brightness = utils.numberWithinRange(brightness, 0, 254);
         }
-        const level = mode === "white" && result.white_brightness !== undefined ? scale(result.white_brightness, 254, 1000) : undefined;
         const dataPoint = mode === "color" ? dataPoints.color : dataPoints.effect;
         remember(entity, result);
         const own = globalStore.getValue(entity, "hg06467State");
@@ -212,7 +255,7 @@ const toLight: Tz.Converter = {
             await send(entity, dp, value);
         };
         try {
-            await write(dataPoints.mode, modes.indexOf(mode), tuya.sendDataPointEnum);
+            if (sendModeDp) await write(dataPoints.mode, hwModeIndex, tuya.sendDataPointEnum);
             if (level !== undefined) await write(dataPoints.brightness, level, tuya.sendDataPointValue);
             if (data !== undefined) await write(dataPoint, data, tuya.sendDataPointStringBuffer);
         } catch (error) {
@@ -232,6 +275,7 @@ const fromLight: Fz.Converter<"manuSpecificTuya", undefined, ["commandDataRespon
         const result: KeyValueAny = {};
         let reported: {effect: string; speed: number; colors: Rgb[]} | undefined;
         const sent = globalStore.getValue(msg.endpoint, "hg06467Sent", {});
+        const stateBefore: KeyValueAny = {...meta.state, ...recentState(msg.endpoint)};
         for (const {dp, data} of msg.data.dpValues) {
             const buffer = Buffer.from(data);
             const text = buffer.toString("ascii");
@@ -243,8 +287,11 @@ const fromLight: Fz.Converter<"manuSpecificTuya", undefined, ["commandDataRespon
             if (dp === dataPoints.power) {
                 // The button switches the string with this DP only, without a genOnOff report.
                 result.state = buffer[0] ? "ON" : "OFF";
-            } else if (dp === dataPoints.mode && modes[buffer[0]]) {
-                result.light_mode = modes[buffer[0]];
+            } else if (dp === dataPoints.mode && hwModes[buffer[0]]) {
+                const hwMode = hwModes[buffer[0]];
+                // Keep white_effect when DP 2 = 0 echo arrives as part of a white_effect write sequence.
+                result.light_mode =
+                    hwMode === "white" && stateBefore.light_mode === "white_effect" && msg.type === "commandDataResponse" ? "white_effect" : hwMode;
             } else if (dp === dataPoints.brightness) {
                 result.white_brightness = scale(buffer.readUInt32BE(), 1000, 254);
             } else if (dp === dataPoints.color) {
@@ -255,26 +302,36 @@ const fromLight: Fz.Converter<"manuSpecificTuya", undefined, ["commandDataRespon
                 const colors: Rgb[] = [];
                 for (let i = 4; i + 6 <= text.length; i += 6) colors.push(parseHex(`#${text.slice(i, i + 6)}`));
                 const speed = Number.parseInt(text.slice(2, 4), 10);
-                reported = {effect: effects[Number.parseInt(text.slice(0, 2), 16)], speed: scale(speed, 64, 100), colors};
+                const effectName = effects[Number.parseInt(text.slice(0, 2), 16)];
+                if (effectName !== undefined) {
+                    reported = {effect: effectName, speed: scale(speed, 64, 100), colors};
+                    if (colors.length === 0) result.light_mode = "white_effect";
+                }
             }
         }
         // Build on the state just computed by SETs: Z2M may not have published it yet (or at all).
-        const state: KeyValueAny = {...meta.state, ...recentState(msg.endpoint)};
+        const state: KeyValueAny = {...stateBefore, ...result};
         const mode = result.light_mode ?? state.light_mode;
         const cached = reported && cachedEffect(state);
-        // Outside effect mode the stored settings are newer than the string's: e.g. a speed kept for
+        // Outside effect modes the stored settings are newer than the string's: e.g. a speed kept for
         // the next effect, a late echo, or the older palette reported after a power cycle.
-        if (reported && (!cached || mode === undefined || mode === "effect")) {
-            // Reporting the palette that was sent keeps the switched-off positions; any other
-            // palette fills positions 1..n.
-            const sent = cached ? activeColors(cached.slots).map(rgbHex).join() : undefined;
-            const slots = cached && sent === reported.colors.map(rgbHex).join() ? cached.slots : fillSlots(reported.colors, cached?.slots);
-            Object.assign(result, effectState({effect: reported.effect, speed: reported.speed, slots}));
+        if (reported && (!cached || mode === undefined || mode === "effect" || mode === "white_effect")) {
+            if (reported.colors.length === 0) {
+                // White-effect payload (no RGB colors): update effect_name & speed without wiping RGB palette.
+                result.effect_name = reported.effect;
+                result.effect_speed = reported.speed;
+            } else {
+                // Reporting the palette that was sent keeps the switched-off positions; any other
+                // palette fills positions 1..n.
+                const sentColors = cached ? activeColors(cached.slots).map(rgbHex).join() : undefined;
+                const slots = cached && sentColors === reported.colors.map(rgbHex).join() ? cached.slots : fillSlots(reported.colors, cached?.slots);
+                Object.assign(result, effectState({effect: reported.effect, speed: reported.speed, slots}));
+            }
         }
         if (Object.keys(result).length === 0) return result;
-        if (mode) result.color_mode = mode === "white" ? "white" : "hs";
+        if (mode) result.color_mode = mode === "white" || mode === "white_effect" ? "white" : "hs";
         const brightness =
-            mode === "white"
+            mode === "white" || mode === "white_effect"
                 ? (result.white_brightness ?? state.white_brightness)
                 : mode === "color"
                   ? (result.color_brightness ?? state.color_brightness)
@@ -288,7 +345,7 @@ export function hg06467(): ModernExtend {
     const light = e.light_brightness_colorhs().setAccess("brightness", ea.STATE_SET).setAccess("color_hs", ea.STATE_SET);
     light.features
         .find((feature) => feature.name === "brightness")
-        .withDescription("Brightness in white/color mode. In effect mode it is kept for leaving the effect.");
+        .withDescription("Brightness in white, white_effect, and color modes. In RGB effect mode it is kept for leaving the effect.");
 
     return {
         isModernExtend: true,
@@ -331,11 +388,11 @@ export function hg06467(): ModernExtend {
         toZigbee: [tz.on_off, toLight],
         exposes: [
             light,
-            e.enum("light_mode", ea.STATE_SET, modes).withDescription("White light, static color, or animated effect"),
+            e.enum("light_mode", ea.STATE_SET, modes).withDescription("White light, static color, RGB effect, or warm-white LED effect"),
             e
                 .enum("effect_name", ea.STATE_SET, effects)
                 .withLabel("Effect")
-                .withDescription("Select a built-in effect and enter effect mode. Retains speed and palette."),
+                .withDescription("Select a built-in effect. Uses dedicated white LEDs in white_effect mode, or RGB palette in effect mode."),
             e
                 .numeric("effect_speed", ea.STATE_SET)
                 .withValueMin(0)
@@ -343,7 +400,7 @@ export function hg06467(): ModernExtend {
                 .withValueStep(1)
                 // Z2M discovers effect_speed as a config entity next to the palette; keep it enabled.
                 .withHomeAssistant({enabledByDefault: true})
-                .withDescription("Animation speed (device resolution: 0..64). Outside effect mode it is kept for the next effect."),
+                .withDescription("Animation speed (device resolution: 0..64). Outside effect modes it is kept for the next effect."),
             // The name selects Z2M's native RGB palette editor. SET-only avoids an
             // extra read-only HA sensor; state is still supplied for the frontend.
             e
