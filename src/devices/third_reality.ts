@@ -1925,6 +1925,23 @@ export const definitions: DefinitionWithExtend[] = [
         ota: true,
     },
     {
+        zigbeeModel: ["3RFS1108Z"],
+        model: "3RFS1108Z",
+        vendor: "Third Reality",
+        description: "Smart Stove Sensor SZ20",
+        extend: [
+            m.battery(),
+            m.identify(),
+            m.temperature(),
+            m.occupancy(),
+            m.iasZoneAlarm({
+                zoneType: "generic",
+                zoneAttributes: ["alarm_1"],
+            }),
+        ],
+        ota: true,
+    },
+    {
         zigbeeModel: ["3RKS030Z"],
         model: "3RKS030Z",
         vendor: "Third Reality",
