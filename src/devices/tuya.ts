@@ -33074,4 +33074,84 @@ export const definitions: DefinitionWithExtend[] = [
             ],
         },
     },
+    {
+        fingerprint: [{modelID: 'TS0601', manufacturerName: '_TZE284_abatw3kj'}],
+        model: 'TS0601_abatw3kj',
+        vendor: 'Tuya',
+        description: '3-phase DIN relay',
+        fromZigbee: [
+            {
+                cluster: 'manuSpecificTuya',
+                type: ['commandDataResponse', 'commandDataReport', 'commandActiveStatusReport'],
+                convert: (model, msg, publish, options, meta) => {
+                    const result = {};
+                    if (!msg.data?.dpValues) return result;
+
+                    for (const dpValue of msg.data.dpValues) {
+                        const dp = dpValue.dp;
+                        const raw = dpValue.data?.data || dpValue.data;
+                        const arr = Array.from(raw || []);
+
+                        if (dp === 6 && arr.length >= 8) {
+                            const voltage = ((arr[0] << 8) | arr[1]) / 10;
+                            const current = ((arr[3] << 8) | arr[4]) / 1_000_000;
+                            result.voltage = Math.round(voltage * 10) / 10;
+                            result.current = Math.round(current * 1000) / 1000;
+                            result.power = Math.round(voltage * current * 10) / 10;
+                        }
+                        if (dp === 16) result.state = arr[0] ? 'ON' : 'OFF';
+                        if (dp === 1) result.energy = (tuya.getDataValue(dpValue) || 0) / 1000;
+                    }
+                    return result;
+                },
+            },
+            tuya.fz.datapoints,
+        ],
+        toZigbee: [tuya.tz.datapoints],
+        onEvent: tuya.onEventSetTime,
+        configure: async (device, coordinatorEndpoint, logger) => {
+            await device.getEndpoint(1).command('manuSpecificTuya', 'dataQuery', {}, {disableDefaultResponse: true});
+        },
+        exposes: [
+            e.switch().setAccess('state', ea.STATE_SET),
+            e.energy(),
+            e.voltage(),
+            e.current(),
+            e.power(),
+            e.enum('power_on_behavior', ea.STATE_SET, ['off', 'previous', 'on']),
+            e.enum('under_voltage_setting', ea.STATE_SET, ['Ignore', 'Alarm', 'Trip']),
+            e.numeric('under_voltage_threshold', ea.STATE_SET).withUnit('V').withValueMin(90).withValueMax(255),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [16, 'state', tuya.valueConverter.onOff],
+                [1, 'energy', tuya.valueConverter.divideBy1000],
+                [134, 'power_on_behavior', tuya.valueConverter.powerOnBehavior],
+                [18, 'under_voltage_setting', {
+                    to: (v, meta) => {
+                        const threshold = meta.state?.under_voltage_threshold ?? 90;
+                        const enabled = v === 'Ignore' ? 0 : 1;
+                        const th = Math.max(90, Math.min(255, threshold));
+                        return [1, 1, 0, 63, 3, 1, 1, 14, 4, enabled, 0, th];
+                    },
+                    from: (v) => {
+                        const arr = Array.from(v || []);
+                        return (arr.length >= 10 && arr[9] === 0) ? 'Ignore' : 'Trip';
+                    },
+                }],
+                [18, 'under_voltage_threshold', {
+                    to: (v, meta) => {
+                        const setting = meta.state?.under_voltage_setting ?? 'Trip';
+                        const enabled = setting === 'Ignore' ? 0 : 1;
+                        const th = Math.max(90, Math.min(255, v));
+                        return [1, 1, 0, 63, 3, 1, 1, 14, 4, enabled, 0, th];
+                    },
+                    from: (v) => {
+                        const arr = Array.from(v || []);
+                        return arr.length >= 12 ? arr[11] : 170;
+                    },
+                }],
+            ],
+        },
+    },
 ];
