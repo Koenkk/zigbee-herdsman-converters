@@ -8994,6 +8994,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("LUUMR", "10010339", "Smart LED G9 2,5W CCT Clear", ["_TZ3210_tqwyiitv"]),
             tuya.whitelabel("ECODO", "ECD-SS12", "Sunset smart downlight 12 W, 1800-5700K", ["_TZ3210_rnj5wxxg"]),
             tuya.whitelabel("ECODO", "DR-MW-2436", "24-36W tunable white smart LED driver", ["_TZ3210_3632cjza"]),
+            tuya.whitelabel("E-GBM-004", "GBM-004", "CCT COB LED driver (ZB-LED0712)", ["_TZ3210_pz9zmxjj"]),
         ],
         extend: [
             tuya.modernExtend.tuyaLight({
