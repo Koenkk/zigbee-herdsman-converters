@@ -100,4 +100,11 @@ export const definitions: DefinitionWithExtend[] = [
         description: "10445606 FLAIR Viyu Smart LED Ceiling Luminaire",
         extend: [m.light({colorTemp: {range: [153, 370]}})],
     },
+    {
+        zigbeeModel: ["ARON_WC01"],
+        model: "ARON_WC01",
+        vendor: "HORNBACH",
+        description: "Window/door contact sensor",
+        extend: [m.battery(), m.iasZoneAlarm({zoneType: "contact", zoneAttributes: ["alarm_1", "battery_low"]})],
+    },
 ];
