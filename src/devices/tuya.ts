@@ -1790,6 +1790,13 @@ const dualRailPosition = (rail: "top" | "bottom"): Tuya.ValueConverterSingle => 
     },
 });
 
+// Position report and set datapoints read 254 until both end limits are set on the motor; skip those values.
+const coverPositionInvertedLimitsSet: Tuya.ValueConverterSingle = {
+    to: tuya.valueConverter.coverPositionInverted.to,
+    from: (value: number, meta, options, publish) =>
+        value > 100 ? undefined : tuya.valueConverter.coverPositionInverted.from(value, meta, options, publish),
+};
+
 const fzLocal = {
     // FUT035Z+ (_TZB210_ue01a0s2) reports RF color temperature changes
     // as raw lightingColorCtrl frames without updating colorTemperature.
@@ -28064,6 +28071,34 @@ export const definitions: DefinitionWithExtend[] = [
                 [104, "dot_mode", tuya.valueConverterBasic.lookup({single: tuya.enum(0), multi: tuya.enum(1)})],
                 [11, "direction", tuya.valueConverterBasic.lookup({normal: tuya.enum(0), reversed: tuya.enum(1)})],
                 [16, "cover_limit", tuya.valueConverter.coverLimit], // up down delete ?
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_n4ekmbve"]),
+        model: "LM35E-10/17",
+        vendor: "Tuya",
+        description: "Tubular blind motor",
+        extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnConfigure: true})],
+        options: [exposes.options.invert_cover()],
+        exposes: [
+            te.coverPosition(),
+            te.motorState(),
+            te.motorDirection(),
+            e
+                .enum("cover_limit", ea.STATE_SET, ["set_up", "set_down"])
+                .withDescription("Set current position as the limit position, both limits must be set before position control works")
+                .withCategory("config"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "state", tuya.valueConverter.coverAction],
+                [3, "motor_state", tuya.valueConverter.motorState],
+                // DP9 = set, DP8 = report
+                [9, "position", coverPositionInvertedLimitsSet],
+                [8, "position", coverPositionInvertedLimitsSet],
+                [11, "motor_direction", tuya.valueConverter.tubularMotorDirection],
+                [16, "cover_limit", tuya.valueConverterBasic.lookup({set_up: tuya.enum(0), set_down: tuya.enum(1)})],
             ],
         },
     },
