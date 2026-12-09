@@ -424,6 +424,32 @@ describe("FP400 definition", () => {
         });
     });
 
+    describe("software zones", () => {
+        const zones = [
+            {x_min: -100, x_max: 0, y_min: 100, y_max: 400},
+            {x_min: 0, x_max: 300, y_min: 0, y_max: 300},
+        ];
+
+        it("exposes a zone's occupancy and count for each zone set", async () => {
+            expect(await exposedProperties(sensor(), {software_zones: zones})).toEqual(
+                expect.arrayContaining(["software_zone_1_occupancy", "software_zone_1_count", "software_zone_2_occupancy", "software_zone_2_count"]),
+            );
+            expect(await exposedProperties(sensor())).not.toContain("software_zone_1_occupancy");
+        });
+
+        it("counts the targets in each zone, from the room only", async () => {
+            const count = async (endpoint: number) =>
+                (await receive(sensor(), endpoint, "aqaraFp400Location", "raw", POSITIONS_APP_63_THREE, {software_zones: zones})).state;
+            expect(await count(1)).toStrictEqual({
+                software_zone_1_occupancy: true,
+                software_zone_1_count: 2,
+                software_zone_2_occupancy: false,
+                software_zone_2_count: 0,
+            });
+            expect(await count(3)).toStrictEqual({});
+        });
+    });
+
     describe("movement", () => {
         it.each([
             [1, "1c5f11078b000000", "enter"],
