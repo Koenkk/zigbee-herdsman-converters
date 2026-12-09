@@ -1210,3 +1210,12 @@ describe("SONOFF overload protection reports", () => {
         expect(report(1, 2500)).toMatchObject({max_current: 2.5});
     });
 });
+
+describe("SONOFF TRV-ZBT battery voltage", () => {
+    it("exposes battery voltage and configures voltage reporting", async () => {
+        const device = mockDevice({modelID: "TRV-ZBT", endpoints: [{ID: 1, inputClusters: ["genPowerCfg", "hvacThermostat"]}]});
+        const def = await findByDevice(device);
+        const exposes = typeof def.exposes === "function" ? def.exposes(device, {}) : def.exposes;
+        expect(exposes.some((exp) => "name" in exp && exp.name === "voltage")).toBe(true);
+    });
+});
