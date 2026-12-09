@@ -600,13 +600,13 @@ function calculateHeatStress(
     Rh: number | undefined,
     lux: number | undefined,
     windMs: number | undefined,
-    precipitation: number | undefined,
+    rainStatus: boolean | undefined,
 ): number | null {
     if (T === undefined) return null;
     const solar = (lux || 0) / 100;
     const base = T + solar / 100 + (Rh || 0) / 10;
     const cooled = base - (windMs || 0) / 2;
-    const adjusted = cooled - ((precipitation || 0) > 0 ? 3 : 0);
+    const adjusted = cooled - (rainStatus === true ? 3 : 0);
     const scaled = (adjusted - 18) / (42 - 18);
     const sigmoid = 1 / (1 + Math.E ** (-4 * (scaled - 0.5)));
     return Math.max(Math.round(sigmoid * 100), 0);
@@ -667,7 +667,7 @@ function calculatePressureTrend(meta: WS90Meta, pressure: number | undefined): n
     const now = Date.now();
     const history = meta.pressureHistory;
 
-    if (!history) {
+    if (!history || history.value < 300) {
         meta.pressureHistory = {value: pressure, time: now};
         return 0;
     }
@@ -787,7 +787,7 @@ function updateWS90CalculatedValues(device: Zh.Device, payload: {[key: string]: 
     const humidity = state.humidity as number | undefined;
     const windSpeed = state.wind_speed as number | undefined;
     const lux = state.illuminance as number | undefined;
-    const precip = state.precipitation as number | undefined;
+    const rainStatus = state.rain_status as boolean | undefined;
     const pressure = state.pressure as number | undefined;
 
     if (temp !== undefined && humidity !== undefined) {
@@ -797,7 +797,7 @@ function updateWS90CalculatedValues(device: Zh.Device, payload: {[key: string]: 
         const humidex = calculateHumidex(temp, humidity);
         if (humidex !== null) result.humidex = humidex;
 
-        const heatStress = calculateHeatStress(temp, humidity, lux, windSpeed, precip);
+        const heatStress = calculateHeatStress(temp, humidity, lux, windSpeed, rainStatus);
         if (heatStress !== null) result.heat_stress = heatStress;
     }
 
@@ -1886,7 +1886,7 @@ const shellyModernExtend = {
                 type: ["attributeReport", "readResponse"],
                 convert: (model, msg, publish, options, meta) => {
                     if (msg.data.measuredValue !== undefined) {
-                        const pressure = msg.data.measuredValue / 10;
+                        const pressure = msg.data.measuredValue;
                         const calculated = updateWS90CalculatedValues(msg.device, {pressure});
                         return calculated; // Only calculated values; m.pressure() handles base pressure
                     }
@@ -1942,7 +1942,8 @@ const shellyModernExtend = {
                     // Calculate rain_rate (it's a calculated value, not a base sensor value)
                     const ws90Meta = getWS90Meta(msg.device);
                     const rainRate = calculateRainRate(ws90Meta, payload.precipitation as number | undefined);
-                    const rain_rate = rainRate !== null ? rainRate : 0;
+                    const prevRainRate = typeof ws90Meta.state?.rain_rate === "number" ? (ws90Meta.state.rain_rate as number) : 0;
+                    const rain_rate = rainRate !== null ? rainRate : prevRainRate;
 
                     // Update state with precipitation and rain_rate
                     const stateUpdate = {...payload, rain_rate};

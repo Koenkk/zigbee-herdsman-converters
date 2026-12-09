@@ -116,15 +116,15 @@ importers:
         specifier: ^7.8.6
         version: 7.8.6
       zigbee-herdsman:
-        specifier: ^11.2.5
-        version: 11.2.5(supports-color@7.2.0)
+        specifier: ^11.4.0
+        version: 11.4.0(supports-color@7.2.0)
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.6.9
         version: 2.6.9
       '@types/node':
-        specifier: ^26.6.10
-        version: 26.6.10
+        specifier: ^26.6.11
+        version: 26.6.11
       '@types/semver':
         specifier: ^7.8.0
         version: 7.8.0
@@ -151,7 +151,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: ^4.1.11
-        version: 4.1.11(@types/node@26.6.10)(@vitest/coverage-v8@4.1.11)(vite@8.3.5(@types/node@26.6.10)(esbuild@0.27.7))
+        version: 4.1.11(@types/node@26.6.11)(@vitest/coverage-v8@4.1.11)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.27.7))
 
 packages:
 
@@ -557,8 +557,8 @@ packages:
   '@types/estree@1.0.9':
     resolution: {integrity: sha512-GhdPgy1el4/ImP05X05Uw4cw2/M93BCUmnEvWZNStlCzEKME4Fkk+YpoA5OiHNQmoS7Cafb8Xa3Pya8m1Qrzeg==}
 
-  '@types/node@26.6.10':
-    resolution: {integrity: sha512-WJuPHoGB8WNQuTksNF7SOQpnH02PXeDYz4iueWbBT6/hTWnShY5F3T/hoJA3fY9+uYReDZ7pyTKKx83jQa7aGg==}
+  '@types/node@26.6.11':
+    resolution: {integrity: sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==}
 
   '@types/semver@7.8.0':
     resolution: {integrity: sha512-1mAINjtQCXXeLkJ9ehXkwOcBpqtLxiVtKhpUf83DdRNdQKV0iXZpaHYqRr7nj+wvxuJzoAmAwXI+sCNMv1CzLQ==}
@@ -1212,12 +1212,12 @@ packages:
     engines: {node: '>=8'}
     hasBin: true
 
-  zigbee-herdsman@11.2.5:
-    resolution: {integrity: sha512-QLRONk/iJSxW1h7V0Dt5swttkIUX8nuVMU1fqiXOArNMEHL/JmlJ760m4r1rkNr3+DqDY2mRP7x5xIBBrT7TBg==}
+  zigbee-herdsman@11.4.0:
+    resolution: {integrity: sha512-SMFIXSXdyJPJkHAqXy/w8pZaIEDamarukw5DYl0q82jSg5Gtqsy1sof8WkbP/Jst1fizE1LLmgqj3/IExF0PeA==}
     engines: {node: ^22.2.0 || ^24 || <=26.2}
 
-  zigbee-on-host@0.3.2:
-    resolution: {integrity: sha512-63/Magh42EyUmJsMkCwh56oi1jXGzPj6nFJKIZcFvfDo8ZpUSaW2pmRArW5inhyhLDr4TjpJay7GeH5NpON35g==}
+  zigbee-on-host@0.3.3:
+    resolution: {integrity: sha512-13CiQQ2iBwsB3MCGsBOQiWY3EwYiiQ1EM49eay0VnPxD9QJ+XRllUNtsMYUfTX47tICRS/GrhMk054yDLf8EpQ==}
     engines: {node: '>=22.12.0'}
 
 snapshots:
@@ -1464,7 +1464,7 @@ snapshots:
 
   '@types/estree@1.0.9': {}
 
-  '@types/node@26.6.10':
+  '@types/node@26.6.11':
     dependencies:
       undici-types: 8.9.0
 
@@ -1542,7 +1542,7 @@ snapshots:
       obug: 2.1.4
       std-env: 4.2.0
       tinyrainbow: 3.1.1
-      vitest: 4.1.11(@types/node@26.6.10)(@vitest/coverage-v8@4.1.11)(vite@8.3.5(@types/node@26.6.10)(esbuild@0.27.7))
+      vitest: 4.1.11(@types/node@26.6.11)(@vitest/coverage-v8@4.1.11)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.27.7))
 
   '@vitest/expect@4.1.11':
     dependencies:
@@ -1553,13 +1553,13 @@ snapshots:
       chai: 6.2.2
       tinyrainbow: 3.1.1
 
-  '@vitest/mocker@4.1.11(vite@8.3.5(@types/node@26.6.10)(esbuild@0.27.7))':
+  '@vitest/mocker@4.1.11(vite@8.3.5(@types/node@26.6.11)(esbuild@0.27.7))':
     dependencies:
       '@vitest/spy': 4.1.11
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 8.3.5(@types/node@26.6.10)(esbuild@0.27.7)
+      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.27.7)
 
   '@vitest/pretty-format@4.1.11':
     dependencies:
@@ -1965,7 +1965,7 @@ snapshots:
 
   undici-types@8.9.0: {}
 
-  vite@8.3.5(@types/node@26.6.10)(esbuild@0.27.7):
+  vite@8.3.5(@types/node@26.6.11)(esbuild@0.27.7):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -1973,14 +1973,14 @@ snapshots:
       rolldown: 1.2.16
       tinyglobby: 0.2.17
     optionalDependencies:
-      '@types/node': 26.6.10
+      '@types/node': 26.6.11
       esbuild: 0.27.7
       fsevents: 2.3.3
 
-  vitest@4.1.11(@types/node@26.6.10)(@vitest/coverage-v8@4.1.11)(vite@8.3.5(@types/node@26.6.10)(esbuild@0.27.7)):
+  vitest@4.1.11(@types/node@26.6.11)(@vitest/coverage-v8@4.1.11)(vite@8.3.5(@types/node@26.6.11)(esbuild@0.27.7)):
     dependencies:
       '@vitest/expect': 4.1.11
-      '@vitest/mocker': 4.1.11(vite@8.3.5(@types/node@26.6.10)(esbuild@0.27.7))
+      '@vitest/mocker': 4.1.11(vite@8.3.5(@types/node@26.6.11)(esbuild@0.27.7))
       '@vitest/pretty-format': 4.1.11
       '@vitest/runner': 4.1.11
       '@vitest/snapshot': 4.1.11
@@ -1997,10 +1997,10 @@ snapshots:
       tinyexec: 1.3.0
       tinyglobby: 0.2.17
       tinyrainbow: 3.1.1
-      vite: 8.3.5(@types/node@26.6.10)(esbuild@0.27.7)
+      vite: 8.3.5(@types/node@26.6.11)(esbuild@0.27.7)
       why-is-node-running: 2.3.0
     optionalDependencies:
-      '@types/node': 26.6.10
+      '@types/node': 26.6.11
       '@vitest/coverage-v8': 4.1.11(vitest@4.1.11)
     transitivePeerDependencies:
       - msw
@@ -2014,7 +2014,7 @@ snapshots:
       siginfo: 2.0.0
       stackback: 0.0.2
 
-  zigbee-herdsman@11.2.5(supports-color@7.2.0):
+  zigbee-herdsman@11.4.0(supports-color@7.2.0):
     dependencies:
       '@date-fns/tz': 1.5.0
       '@serialport/bindings-cpp': 13.0.1(supports-color@7.2.0)
@@ -2024,8 +2024,8 @@ snapshots:
       debounce: 4.0.0
       fast-deep-equal: 3.1.3
       slip: 1.0.2
-      zigbee-on-host: 0.3.2
+      zigbee-on-host: 0.3.3
     transitivePeerDependencies:
       - supports-color
 
-  zigbee-on-host@0.3.2: {}
+  zigbee-on-host@0.3.3: {}

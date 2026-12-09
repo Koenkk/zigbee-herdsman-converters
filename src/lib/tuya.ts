@@ -1545,7 +1545,7 @@ export const valueConverterBasic = {
         return {to: (v: string | number | boolean) => v, from: (v: string | number | boolean) => v};
     },
     divideBy: (value: number) => {
-        return {to: (v: number) => v * value, from: (v: number) => v / value};
+        return {to: (v: number) => Math.round(v * value), from: (v: number) => v / value};
     },
     multiplyBy: (value: number) => {
         return {to: (v: number) => v / value, from: (v: number) => v * value};
@@ -1555,7 +1555,7 @@ export const valueConverterBasic = {
     },
     divideByWithLimits: (value: number, min: number, max: number) => {
         return {
-            to: (v: number) => (v > max ? max * value : v < min ? min * value : v * value),
+            to: (v: number) => Math.round(v > max ? max * value : v < min ? min * value : v * value),
             from: (v: number) => (v / value > max ? max : Math.max(v / value, min)),
         };
     },
@@ -1565,7 +1565,7 @@ export const valueConverterBasic = {
         return {
             to: (v: number) => {
                 // Apply scale to logical value.
-                const scaled = v * scale;
+                const scaled = Math.round(v * scale);
 
                 // Convert to 2's complement [raw] representation.
                 return scaled < 0 ? scaled + overflow : scaled;
@@ -2916,8 +2916,8 @@ export const valueConverter = {
 
                 let state = value[`inching_control_${i}`] === "ENABLE" ? 1 : 0;
                 if (i !== 1) {
-                    // Second endpoint onwards base number is determined by 2 powered by endpoint number less 1
-                    state += 2 ** (i - 1);
+                    // Bit 0 is the enable flag, the bits above it contain the zero-based channel
+                    state += (i - 1) * 2;
                 }
                 const secs: number = Number.parseInt(value[`inching_time_${i}`], 10);
                 // Build the 3 bytes directly: going via String.fromCharCode() and the default utf8
@@ -2950,7 +2950,7 @@ export const valueConverter = {
                         break;
                     default:
                         // endpoint #
-                        tmp = Math.trunc(Math.log2(cca0)) + 1;
+                        tmp = Math.trunc(cca0 / 2) + 1;
                         status = cca0 % 2 ? "ENABLE" : "DISABLE";
                         data[`inching_control_${tmp}`] = status;
                         data[`inching_time_${tmp}`] = (cca1 << 8) + cca2;
@@ -3620,8 +3620,8 @@ const tuyaTz = {
             await endpoint.command<"manuSpecificTuya4", "setInchingSwitch", Tuya4>(
                 "manuSpecificTuya4",
                 "setInchingSwitch",
-                // TODO: correct? seems it would take the `!(values instanceof Buffer)` codepath of ZH before
-                {payload: Buffer.from(valueConverter.inchingSwitch.to(value))},
+                // The wire payload is the ASCII base64 string, not the decoded records.
+                {payload: Buffer.from(valueConverter.inchingSwitch.to(value), "ascii")},
                 utils.getOptions(meta.mapped, endpoint),
             );
 
@@ -4096,6 +4096,17 @@ const tuyaFz = {
             }
         },
     } satisfies Fz.Converter<"genOnOff", TuyaGenOnOff, ["attributeReport", "readResponse"]>,
+    power_on_behavior_1_global: {
+        // Same as `power_on_behavior_1`, but never postfixed: the attribute is global for all gangs (only on endpoint 1)
+        cluster: "genOnOff",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            if (msg.data.moesStartUpOnOff !== undefined) {
+                const lookup: KeyValue = {0: "off", 1: "on", 2: "previous"};
+                return {power_on_behavior: lookup[msg.data.moesStartUpOnOff]};
+            }
+        },
+    } satisfies Fz.Converter<"genOnOff", TuyaGenOnOff, ["attributeReport", "readResponse"]>,
     power_on_behavior_2: {
         cluster: "manuSpecificTuya3",
         type: ["attributeReport", "readResponse"],
@@ -4282,11 +4293,9 @@ const tuyaFz = {
         cluster: "manuSpecificTuya4",
         type: ["attributeReport", "readResponse"],
         convert: (model, msg, publish, options, meta) => {
-            if (msg.data.inching !== undefined) {
-                const payload: KeyValue = {};
-                const value = valueConverter.inchingSwitch.from(msg.data.inching);
-                payload.inching_control_set = value;
-                return payload;
+            // Some firmware returns an empty attribute instead of its settings.
+            if (msg.data.inching) {
+                return {inching_control_set: valueConverter.inchingSwitch.from(msg.data.inching)};
             }
         },
     } satisfies Fz.Converter<"manuSpecificTuya4", Tuya4, ["attributeReport", "readResponse"]>,
@@ -5303,6 +5312,60 @@ const tuyaModernExtend = {
 
         return result;
     },
+    /** Inching for devices whose firmware replaces every channel's settings in a single write. */
+    tuyaInchingSwitchFullTable(quantity: number): ModernExtend {
+        const expose = tuyaExposes
+            .inchingSwitch(quantity)
+            .withDescription(
+                "Automatically turn off after each turn on. Supply all channels on the first write. " +
+                    "Later partial updates preserve the last sent settings of the other channels.",
+            );
+        return {
+            exposes: [expose],
+            fromZigbee: [tuyaFz.inchingSwitch],
+            toZigbee: [
+                {
+                    ...tuyaTz.inchingSwitch,
+                    convertSet: async (entity, key, value, meta) => {
+                        utils.assertEndpoint(entity);
+                        utils.assertObject<KeyValue>(value, key);
+                        const update = {...value};
+                        const {device} = meta;
+                        const previous: Promise<unknown> = globalStore.getValue(device, "inchingSwitchQueue", Promise.resolve());
+                        const write = async () => {
+                            const remembered: KeyValue = globalStore.getValue(device, "inchingSwitchState", meta.state.inching_control_set);
+                            const merged = {...remembered, ...update};
+                            const table: KeyValue = {};
+                            for (let i = 1; i <= quantity; i++) {
+                                const controlKey = `inching_control_${i}`;
+                                const timeKey = `inching_time_${i}`;
+                                const mode = merged[controlKey];
+                                const duration = merged[timeKey];
+                                if (mode === undefined || duration === undefined) {
+                                    throw new Error(`Missing inching settings for endpoint ${i}; provide all channels on the first write`);
+                                }
+                                utils.validateValue(mode, ["ENABLE", "DISABLE"]);
+                                if (typeof duration !== "number" || !Number.isInteger(duration) || duration < 1 || duration > 65535) {
+                                    throw new Error(`${timeKey} must be an integer between 1 and 65535 seconds`);
+                                }
+                                table[controlKey] = mode;
+                                table[timeKey] = duration;
+                            }
+                            const unknown = Object.keys(update).find((property) => !Object.hasOwn(table, property));
+                            if (unknown) throw new Error(`Unknown inching property: ${unknown}`);
+                            const result = await tuyaTz.inchingSwitch.convertSet(entity, key, table, meta);
+                            globalStore.putValue(device, "inchingSwitchState", table);
+                            return result;
+                        };
+                        const current = previous.then(write, write);
+                        globalStore.putValue(device, "inchingSwitchQueue", current);
+                        return await current;
+                    },
+                },
+            ],
+            isModernExtend: true,
+        };
+    },
     /**
      * Adds effects (Tuya scenes, lightingColorCtrl command 0xF1) played by the light itself to a light extend:
      * `effect` (replacing the identify effects) and `scene_data` for custom scenes.
@@ -5491,7 +5554,21 @@ const tuyaModernExtend = {
                 // Registered before `power_on_behavior_1` below: both handle the `power_on_behavior` key
                 // and the first match wins, so this must take precedence for the devices that expose it.
                 fromZigbee.push(tuyaFz.power_on_behavior_2);
-                toZigbee.push(tuyaTz.power_on_behavior_2);
+                if (typeof powerOnBehavior === "function") {
+                    // A `powerOnBehavior` predicate selects the manufacturers that use the global genOnOff attribute
+                    // instead. As the first matching converter wins, one converter dispatches per manufacturer.
+                    fromZigbee.push(tuyaFz.power_on_behavior_1_global);
+                    const pick = (meta: Tz.Meta) =>
+                        powerOnBehavior(meta.device?.manufacturerName) ? tuyaTz.power_on_behavior_1 : tuyaTz.power_on_behavior_2;
+                    toZigbee.push({
+                        key: ["power_on_behavior"],
+                        convertSet: (entity, key, value, meta) => pick(meta).convertSet(entity, key, value, meta),
+                        convertGet: (entity, key, meta) => pick(meta).convertGet(entity, key, meta),
+                    });
+                    exposes.push((d) => (powerOnBehavior(d.manufacturerName) ? [e.power_on_behavior()] : []));
+                } else {
+                    toZigbee.push(tuyaTz.power_on_behavior_2);
+                }
                 const expose = args.endpoints ? args.endpoints.map((ee) => e.power_on_behavior().withEndpoint(ee)) : [e.power_on_behavior()];
                 if (typeof powerOnBehavior2 === "function") {
                     exposes.push((d) => (powerOnBehavior2(d.manufacturerName) ? expose : []));

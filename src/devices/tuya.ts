@@ -1016,6 +1016,12 @@ const tzLocal = {
             const bottom = entries.find(([attr]) => positionKey(attr) === "position_bottom");
             if (entries.length === 2 && top && bottom) {
                 // Zigbee2MQTT can put the selected endpoint's position last; send top first regardless.
+                if (meta.device?.modelID === "YKV24SAED" && meta.device.manufacturerName === "Yooksmart") {
+                    const send = (entry: (typeof entries)[number]) =>
+                        tuya.tz.datapoints.convertSet(entity, key, value, {...meta, message: Object.fromEntries([entry])});
+                    const [, result] = await Promise.all([send(top), send(bottom)]);
+                    return result;
+                }
                 return await tuya.tz.datapoints.convertSet(entity, key, value, {...meta, message: Object.fromEntries([top, bottom])});
             }
             return tuya.tz.datapoints.convertSet(entity, key, value, meta);
@@ -5249,6 +5255,7 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZE204_yojqa8xn",
             "_TZE284_chbyv06x",
             "_TZE28C1000000_chbyv06x",
+            "_TZE28C1000000_z4octmnr",
         ]),
         model: "TS0601_gas_sensor_2",
         vendor: "Tuya",
@@ -5273,6 +5280,7 @@ export const definitions: DefinitionWithExtend[] = [
                 "_TZE284_chbyv06x",
                 "_TZE28C1000000_chbyv06x",
             ]),
+            tuya.whitelabel("Nova Digital", "SNZ-GAS", "Gas sensor", ["_TZE28C1000000_z4octmnr"]),
         ],
         meta: {
             tuyaDatapoints: [
@@ -6268,6 +6276,34 @@ export const definitions: DefinitionWithExtend[] = [
         whiteLabel: [tuya.whitelabel("Tuya", "ZMS-102", "Motion sensor", ["_TZ3000_msl6wxk9"])],
     },
     {
+        fingerprint: tuya.fingerprint("TS0202", ["_TZ3000_qdnrzbd3"]),
+        model: "227A",
+        vendor: "Lightpro",
+        description: "Motion sensor",
+        extend: [
+            m.iasZoneAlarm({zoneType: "occupancy", zoneAttributes: ["alarm_1", "tamper", "battery_low"]}),
+            m.battery({voltage: true}),
+            m.enumLookup({
+                name: "sensitivity",
+                cluster: "ssIasZone",
+                attribute: "currentZoneSensitivityLevel",
+                lookup: {low: 2, medium: 1, high: 0},
+                description: "PIR sensor sensitivity",
+                reporting: false,
+                entityCategory: "config",
+            }),
+            m.enumLookup({
+                name: "keep_time",
+                cluster: "ssIasZone",
+                attribute: {ID: 0xf001, type: DataType.UINT8},
+                lookup: {"30": 0, "60": 1, "120": 2},
+                description: "PIR keep time in seconds",
+                reporting: false,
+                entityCategory: "config",
+            }),
+        ],
+    },
+    {
         fingerprint: tuya.fingerprint("TS0202", ["_TZ3000_o4mkahkc"]),
         model: "IH012-RT02",
         vendor: "Tuya",
@@ -6332,6 +6368,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Tuya",
         description: "Water leak detector",
         fromZigbee: [fz.ias_water_leak_alarm_1, fz.battery],
+        version: "0.0.1",
         whiteLabel: [
             {vendor: "CR Smart Home", model: "TS0207"},
             {
@@ -8957,6 +8994,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("LUUMR", "10010339", "Smart LED G9 2,5W CCT Clear", ["_TZ3210_tqwyiitv"]),
             tuya.whitelabel("ECODO", "ECD-SS12", "Sunset smart downlight 12 W, 1800-5700K", ["_TZ3210_rnj5wxxg"]),
             tuya.whitelabel("ECODO", "DR-MW-2436", "24-36W tunable white smart LED driver", ["_TZ3210_3632cjza"]),
+            tuya.whitelabel("E-GBM-004", "GBM-004", "CCT COB LED driver (ZB-LED0712)", ["_TZ3210_pz9zmxjj"]),
         ],
         extend: [
             tuya.modernExtend.tuyaLight({
@@ -9035,6 +9073,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("Tuya", "ZY-ZTH02", "Temperature and humidity sensor - with or without display", [
                 "_TZ3000_v1w2k9dd",
                 "_TZ3000_rdhukkmi",
+                "_TZ3000_dowj6gyi",
                 "Zbeacon",
             ]),
             tuya.whitelabel("SEDEA", "eTH730", "Temperature and humidity sensor", ["_TZ3000_lqmvrwa2"]),
@@ -9079,10 +9118,7 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        fingerprint: [
-            ...tuya.fingerprint("TS0201", ["_TZ3000_dowj6gyi", "_TZ3000_8ybe88nf", "_TZ3000_akqdg6g7"]),
-            {manufacturerName: "_TZ3000_zl1kmjqx"},
-        ],
+        fingerprint: [...tuya.fingerprint("TS0201", ["_TZ3000_8ybe88nf", "_TZ3000_akqdg6g7"]), {manufacturerName: "_TZ3000_zl1kmjqx"}],
         model: "IH-K009",
         vendor: "Tuya",
         description: "Temperature & humidity sensor",
@@ -13758,7 +13794,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("Nous", "A7Z", "Smart Zigbee Socket", ["_TZ3210_rwmitwj4", "_TZ3008_reatplte", "_TZ3008_1a8m8wd6"]),
             tuya.whitelabel("Zbeacon", "TS011F_plug_1_1", "Smart plug (with power monitoring)", ["Zbeacon"]),
             tuya.whitelabel("AOYAN", "TS011F_AOYAN", "Smart plug with power monitoring", ["AOYAN  "]),
-            tuya.whitelabel("NEO", "NAS-WR01B", "Smart plug (with electrical measurements)", ["_TZ3000_gjnozsaz"]),
+            tuya.whitelabel("NEO", "NAS-WR01B", "Smart plug (with electrical measurements)", ["_TZ3000_gjnozsaz", "_TZ3000_w0qqde0g"]),
             tuya.whitelabel("GreenSun", "HSC-ZW-EU", "Outdoor Smart Plug (with power monitoring)", ["_TZ3000_cicwjqth"]),
             tuya.whitelabel("Nous", "A10Z", "Smart Zigbee Socket", ["_TZ3210_jlf1nepw"]),
             tuya.whitelabel("MatSee Plus", "PJ-MINI-ZSW01", "Smart Socket Switch Module (with power monitoring)", [
@@ -15317,6 +15353,30 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.bind(device.getEndpoint(2), coordinatorEndpoint, ["genOnOff"]);
             await reporting.bind(device.getEndpoint(3), coordinatorEndpoint, ["genOnOff"]);
             await reporting.bind(device.getEndpoint(4), coordinatorEndpoint, ["genOnOff"]);
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0004", ["_TZ3000_uz6ibhib"]),
+        model: "TS0004_switch_module_3",
+        vendor: "Tuya",
+        description: "4 gang switch module with countdown and inching",
+        meta: {disableDefaultResponse: true},
+        extend: [
+            tuya.modernExtend.tuyaBase(),
+            m.deviceEndpoints({endpoints: {l1: 1, l2: 2, l3: 3, l4: 4}}),
+            tuya.modernExtend.tuyaOnOff({
+                powerOnBehavior2: true,
+                onOffCountdown: true,
+                endpoints: ["l1", "l2", "l3", "l4"],
+            }),
+            tuya.modernExtend.tuyaInchingSwitchFullTable(4),
+            tuya.clusters.addTuyaCommonPrivateCluster(),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            await tuya.configureMagicPacket(device, coordinatorEndpoint);
+            for (const ep of [1, 2, 3, 4]) {
+                await reporting.bind(device.getEndpoint(ep), coordinatorEndpoint, ["genOnOff"]);
+            }
         },
     },
     {
@@ -18980,14 +19040,22 @@ export const definitions: DefinitionWithExtend[] = [
         whiteLabel: [tuya.whitelabel("iHseno", "_TZ3000_qq9ahj6z", "1-gang touch switch", ["_TZ3000_qq9ahj6z"])],
     },
     {
-        fingerprint: tuya.fingerprint("TS0003", ["_TZ3000_pv4puuxi", "_TZ3000_avky2mvc", "_TZ3000_785olaiq", "_TZ3000_qxcnwv26", "_TZ3000_3hjasqun"]),
+        fingerprint: tuya.fingerprint("TS0003", [
+            "_TZ3000_pv4puuxi",
+            "_TZ3000_avky2mvc",
+            "_TZ3000_785olaiq",
+            "_TZ3000_qxcnwv26",
+            "_TZ3000_3hjasqun",
+            "_TZ3000_qkixdnon",
+        ]),
         model: "TS0003_switch_3_gang",
         vendor: "Tuya",
         description: "3-Gang switch with backlight",
         extend: [
             tuya.modernExtend.tuyaBase(),
             tuya.modernExtend.tuyaOnOff({
-                powerOnBehavior2: true,
+                powerOnBehavior2: (m) => m !== "_TZ3000_qkixdnon",
+                powerOnBehavior: (m) => m === "_TZ3000_qkixdnon",
                 backlightModeOffOn: true,
                 endpoints: ["left", "center", "right"],
             }),
@@ -19007,6 +19075,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("RoomsAI", "37022474_2", "3 Gang switch with backlight", ["_TZ3000_avky2mvc"]),
             tuya.whitelabel("Nova Digital", "WS-US-ZB", "3 Gang switch with backlight", ["_TZ3000_785olaiq"]),
             tuya.whitelabel("Nova Digital", "FZB-3", "3 Gang physical switch with backlight", ["_TZ3000_qxcnwv26"]),
+            tuya.whitelabel("BSEED", "_TZ3000_qkixdnon", "3 gang switch with neutral", ["_TZ3000_qkixdnon"]),
         ],
     },
     {
@@ -31830,7 +31899,7 @@ export const definitions: DefinitionWithExtend[] = [
 
                 [131, "salinity", tuya.valueConverter.divideBy10],
                 [132, "sg", tuya.valueConverter.divideBy1000],
-                [133, "mode", tuya.valueConverterBasic.lookup({freshwater: tuya.enum(0), seawater: tuya.enum(1)})],
+                [133, "mode", tuya.valueConverterBasic.lookup({freshwater: false, seawater: true})],
             ],
         },
     },

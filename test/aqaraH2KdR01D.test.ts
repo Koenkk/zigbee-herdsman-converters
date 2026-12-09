@@ -1,4 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
+import * as tz from "../src/converters/toZigbee";
 import {lumiModernExtend, numericAttributes2Payload} from "../src/lib/lumi";
 import * as globalStore from "../src/lib/store";
 
@@ -158,5 +159,84 @@ describe("Aqara H2 KD-R01D press-and-turn while off", () => {
     it("ignores level changes while off without a press", async () => {
         await offForAWhile();
         expect(await report("genLevelCtrl", {currentLevel: 3})).toBeUndefined();
+    });
+});
+
+describe("Aqara H2 KD-R01D constant-speed fade-in", () => {
+    class Device {
+        constructor(public ieeeAddr: string) {}
+    }
+    const extend = lumiModernExtend.lumiDimmerOnLevel();
+    const levelConverter = extend.fromZigbee?.find((c) => c.cluster === "genLevelCtrl");
+    const lightConverter = extend.toZigbee?.find((c) => c.key.includes("brightness"));
+    const device = new Device("0x54ef44100124f15e");
+    let write: ReturnType<typeof vi.fn>;
+
+    async function reportLevel(currentLevel: number, options: Record<string, unknown> = {fade_in_full_range: 2}) {
+        if (!levelConverter) throw new Error("genLevelCtrl converter is missing");
+        await levelConverter.convert(
+            {} as never,
+            {device, endpoint: {write}, data: {currentLevel}} as never,
+            vi.fn(),
+            options as never,
+            {state: {}} as never,
+        );
+    }
+
+    async function switchOn(message: Record<string, unknown>, state = "OFF", options: Record<string, unknown> = {fade_in_full_range: 2}) {
+        if (!lightConverter?.convertSet) throw new Error("light converter is missing");
+        // the light converter itself is tested elsewhere
+        const light = vi.spyOn(tz.light_onoff_brightness, "convertSet").mockResolvedValue({});
+        const meta = {message: {...message}, state: {state}, options};
+        await lightConverter.convertSet({} as never, "state", message.state, meta as never);
+        expect(light).toHaveBeenCalledOnce();
+        light.mockRestore();
+        return {meta};
+    }
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        write = vi.fn(async () => {});
+    });
+
+    afterEach(() => {
+        globalStore.clear();
+        vi.useRealTimers();
+    });
+
+    it("scales on_transition_time to the stored level once the knob settles", async () => {
+        await reportLevel(100);
+        await reportLevel(178);
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(write).toHaveBeenCalledExactlyOnceWith("genLevelCtrl", {onTransitionTime: 14});
+        await reportLevel(3);
+        await vi.advanceTimersByTimeAsync(1500);
+        // minimum 0.2 s
+        expect(write).toHaveBeenLastCalledWith("genLevelCtrl", {onTransitionTime: 2});
+    });
+
+    it("does not write the same value twice", async () => {
+        await reportLevel(178);
+        await vi.advanceTimersByTimeAsync(1500);
+        await reportLevel(178);
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(write).toHaveBeenCalledOnce();
+    });
+
+    it("does nothing without the option", async () => {
+        await reportLevel(178, {});
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(write).not.toHaveBeenCalled();
+    });
+
+    it("gives a switch-on with a brightness the same fade", async () => {
+        const {meta} = await switchOn({state: "ON", brightness: 127});
+        expect(meta.message.transition).toBe(1);
+    });
+
+    it("keeps a transition sent with the command and leaves a lit light alone", async () => {
+        expect((await switchOn({state: "ON", brightness: 127, transition: 3})).meta.message.transition).toBe(3);
+        expect((await switchOn({brightness: 127}, "ON")).meta.message.transition).toBeUndefined();
+        expect((await switchOn({state: "ON", brightness: 127}, "OFF", {})).meta.message.transition).toBeUndefined();
     });
 });

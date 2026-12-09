@@ -1469,10 +1469,13 @@ const parseSonoffTrvzbtRemoteTemperatureLinkage = (value: unknown): KeyValueAny 
         const remoteTemperatureLinkage: SonoffTrvzbtRemoteTemperatureLinkage = status === 0x01 || status === 0x03 ? "ON" : "OFF";
         const remoteSetpointTemperature = Buffer.from(data.slice(1, 3)).readInt16LE(0) / sonoffTrvzbtRemoteSetpointTemperatureScale;
 
-        return {
+        const result: KeyValueAny = {
             remote_temperature_linkage: remoteTemperatureLinkage,
-            remote_setpoint_temperature: remoteSetpointTemperature,
         };
+        if (isSonoffTrvzbtRemoteSetpointTemperature(remoteSetpointTemperature)) {
+            result.remote_setpoint_temperature = remoteSetpointTemperature;
+        }
+        return result;
     }
 };
 
@@ -3012,7 +3015,13 @@ const sonoffExtend = {
                         .withValueStep(0.5),
                 )
                 .withFeature(
-                    e.binary("inching_mode", ea.SET, "ON", "OFF").withDescription("Set inching off or inching on mode.").withValueToggle("ON"),
+                    e
+                        .binary("inching_mode", ea.SET, "ON", "OFF")
+                        .withDescription(
+                            "Set inching off or inching on mode. OFF: turn off automatically after each turn on. " +
+                                "ON: turn on automatically after each turn off. Defaults to ON when omitted.",
+                        )
+                        .withValueToggle("ON"),
                 ),
             endpointNames,
         );
@@ -3031,7 +3040,15 @@ const sonoffExtend = {
                         inchingMode = `inching_mode_${meta.endpoint_name}`;
                     }
 
-                    const tmpTime = Number(Math.round(Number((value[inchingTime as keyof typeof value] * 2).toFixed(1))).toFixed(1));
+                    utils.assertObject<Record<string, unknown>>(value, key);
+                    const control = value[inchingControl];
+                    // Only the exact expose values are accepted: previously any value other than "DISABLE"
+                    // (e.g. "ON" or "OFF") silently enabled inching.
+                    utils.validateValue(control, ["ENABLE", "DISABLE"]);
+                    const mode = value[inchingMode] ?? "ON";
+                    utils.validateValue(mode, ["ON", "OFF"]);
+
+                    const tmpTime = Number(Math.round(Number(((value[inchingTime] as number) * 2).toFixed(1))).toFixed(1));
 
                     const payloadValue: number[] = [];
                     payloadValue[0] = 0x01; // Cmd
@@ -3040,10 +3057,10 @@ const sonoffExtend = {
                     payloadValue[3] = 0x80; // SeqNum
 
                     payloadValue[4] = 0x00; // Mode
-                    if (value[inchingControl as keyof typeof value] !== "DISABLE") {
+                    if (control === "ENABLE") {
                         payloadValue[4] |= 0x80;
                     }
-                    if (value[inchingMode as keyof typeof value] !== "OFF") {
+                    if (mode === "ON") {
                         payloadValue[4] |= 0x01;
                     }
 
@@ -3070,7 +3087,7 @@ const sonoffExtend = {
                         {data: payloadValue},
                         {manufacturerCode: Zcl.ManufacturerCode.SHENZHEN_COOLKIT_TECHNOLOGY_CO_LTD},
                     );
-                    return {state: {[key]: value}};
+                    return {state: {[key]: {...value, [inchingControl]: control, [inchingMode]: mode}}};
                 },
             },
         ];
@@ -4737,18 +4754,18 @@ const sonoffExtend = {
                 .withCategory("config"),
             e
                 .numeric("remote_temperature", ea.STATE_SET)
-                .withValueMin(-20)
+                .withValueMin(-50)
                 .withValueMax(60)
                 .withUnit("°C")
                 .withValueStep(0.1)
                 .withDescription(
-                    "Remote temperature value displayed on the E-ink screen. Note: wake up the device by pressing the button on the back before changing this value.",
+                    "Remote temperature value displayed on the E-ink screen. Note: Wake up the device by pressing the button on the back before changing this value. The configurable range is -50°C to 60°C. Please ensure the selected value is within the remote sensor's recommended operating temperature range.",
                 )
                 .withCategory("config"),
             e
                 .numeric("remote_humidity", ea.STATE_SET)
-                .withValueMin(5)
-                .withValueMax(95)
+                .withValueMin(1)
+                .withValueMax(99)
                 .withUnit("%")
                 .withDescription(
                     "Remote humidity value displayed on the E-ink screen. Note: wake up the device by pressing the button on the back before changing this value.",
@@ -11114,7 +11131,7 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         version: "0.0.1",
         extend: [
-            m.battery(),
+            m.battery({voltage: true, voltageReporting: true}),
             m.customLocalTemperatureCalibrationRange({
                 min: sonoffTrvzbtLocalTemperatureCalibrationRange.min,
                 max: sonoffTrvzbtLocalTemperatureCalibrationRange.max,

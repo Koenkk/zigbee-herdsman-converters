@@ -1,6 +1,6 @@
 {
     "name": "zigbee-herdsman-converters",
-    "version": "26.139.0",
+    "version": "26.140.0",
     "description": "Collection of device converters to be used with zigbee-herdsman",
     "main": "dist/index.js",
     "types": "dist/index.d.ts",
@@ -46,7 +46,7 @@
     "dependencies": {
         "iconv-lite": "^0.7.3",
         "semver": "^7.8.6",
-        "zigbee-herdsman": "^11.2.5"
+        "zigbee-herdsman": "^11.4.0"
     },
     "exports": {
         ".": "./dist/index.js",
@@ -57,7 +57,7 @@
     },
     "devDependencies": {
         "@biomejs/biome": "^2.6.9",
-        "@types/node": "^26.6.10",
+        "@types/node": "^26.6.11",
         "@types/semver": "^7.8.0",
         "@vitest/coverage-v8": "4.1.11",
         "fast-deep-equal": "^3.1.3",
