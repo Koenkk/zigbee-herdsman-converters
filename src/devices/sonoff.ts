@@ -3015,7 +3015,13 @@ const sonoffExtend = {
                         .withValueStep(0.5),
                 )
                 .withFeature(
-                    e.binary("inching_mode", ea.SET, "ON", "OFF").withDescription("Set inching off or inching on mode.").withValueToggle("ON"),
+                    e
+                        .binary("inching_mode", ea.SET, "ON", "OFF")
+                        .withDescription(
+                            "Set inching off or inching on mode. OFF: turn off automatically after each turn on. " +
+                                "ON: turn on automatically after each turn off. Defaults to ON when omitted.",
+                        )
+                        .withValueToggle("ON"),
                 ),
             endpointNames,
         );
@@ -3034,7 +3040,15 @@ const sonoffExtend = {
                         inchingMode = `inching_mode_${meta.endpoint_name}`;
                     }
 
-                    const tmpTime = Number(Math.round(Number((value[inchingTime as keyof typeof value] * 2).toFixed(1))).toFixed(1));
+                    utils.assertObject<Record<string, unknown>>(value, key);
+                    const control = value[inchingControl];
+                    // Only the exact expose values are accepted: previously any value other than "DISABLE"
+                    // (e.g. "ON" or "OFF") silently enabled inching.
+                    utils.validateValue(control, ["ENABLE", "DISABLE"]);
+                    const mode = value[inchingMode] ?? "ON";
+                    utils.validateValue(mode, ["ON", "OFF"]);
+
+                    const tmpTime = Number(Math.round(Number(((value[inchingTime] as number) * 2).toFixed(1))).toFixed(1));
 
                     const payloadValue: number[] = [];
                     payloadValue[0] = 0x01; // Cmd
@@ -3043,10 +3057,10 @@ const sonoffExtend = {
                     payloadValue[3] = 0x80; // SeqNum
 
                     payloadValue[4] = 0x00; // Mode
-                    if (value[inchingControl as keyof typeof value] !== "DISABLE") {
+                    if (control === "ENABLE") {
                         payloadValue[4] |= 0x80;
                     }
-                    if (value[inchingMode as keyof typeof value] !== "OFF") {
+                    if (mode === "ON") {
                         payloadValue[4] |= 0x01;
                     }
 
@@ -3073,7 +3087,7 @@ const sonoffExtend = {
                         {data: payloadValue},
                         {manufacturerCode: Zcl.ManufacturerCode.SHENZHEN_COOLKIT_TECHNOLOGY_CO_LTD},
                     );
-                    return {state: {[key]: value}};
+                    return {state: {[key]: {...value, [inchingControl]: control, [inchingMode]: mode}}};
                 },
             },
         ];
