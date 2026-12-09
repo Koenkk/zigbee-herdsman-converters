@@ -388,17 +388,19 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
     },
     {
-        zigbeeModel: ["LCA022"],
-        model: "929003853601",
+        zigbeeModel: ["LCA021", "LCA022", "LCA024"],
+        model: "9290038535A",
         vendor: "Philips",
-        description: "Hue white and color ambiance A67 1600lm E27",
-        extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
-    },
-    {
-        zigbeeModel: ["LCA024"],
-        model: "9290038538A",
-        vendor: "Philips",
-        description: "Hue white and color ambiance A19 1100lm E26",
+        description: "Hue white and color A60 1100lm E27",
+        whiteLabel: [
+            {
+                model: "929003853601",
+                vendor: "Philips",
+                description: "Hue white and color ambiance A67 1600lm E27",
+                fingerprint: [{modelID: "LCA022"}],
+            },
+            {model: "9290038538A", vendor: "Philips", description: "Hue white and color ambiance A19 1100lm E26", fingerprint: [{modelID: "LCA024"}]},
+        ],
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
     },
     {
