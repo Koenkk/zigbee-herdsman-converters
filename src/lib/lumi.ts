@@ -9810,7 +9810,7 @@ export const fromZigbee = {
                 const defaults = w100EnsureDefaults(meta);
                 return {
                     temperature,
-                    local_temperature: calibrateAndPrecisionRoundOptions(temperature, options ?? {}, "temperature"),
+                    local_temperature: calibrateAndPrecisionRoundOptions(temperature, options ?? {}, "local_temperature"),
                     ...defaults,
                 };
             }

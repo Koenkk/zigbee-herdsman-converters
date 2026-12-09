@@ -6210,6 +6210,8 @@ export const definitions: DefinitionWithExtend[] = [
                 .withUnit("°C")
                 .withCategory("config")
                 .withDescription("Maximum target temperature for the thermostat (default: 30°C)"),
+            exposes.options.calibration("local_temperature"),
+            exposes.options.precision("local_temperature"),
         ],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
