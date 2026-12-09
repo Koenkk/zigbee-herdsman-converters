@@ -2722,6 +2722,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "WDE002960",
         vendor: "Schneider Electric",
         description: "Push button dimmer",
+        whiteLabel: [{vendor: "Schneider Electric", model: "545D6104", description: "LK FUGA Wiser multi-wire LED push-button dimmer"}],
         ota: true,
         extend: [schneiderElectricExtend.addSchneiderLightingBallastCfgCluster()],
         fromZigbee: [fz.on_off, fz.brightness, fz.level_config, fzLocal.wiser_lighting_ballast_configuration],
