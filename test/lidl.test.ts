@@ -263,6 +263,7 @@ describe("Lidl HG06467", () => {
             effect_speed: 50,
             brightness: 254,
         });
-        expect(effectEcho).not.toHaveProperty("effect_color_1");
+        // The stored RGB palette is kept.
+        expect(effectEcho).toMatchObject({effect_color_1: "#ffca8a", effect_colors_on: [1]});
     });
 });
