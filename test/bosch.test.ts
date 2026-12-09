@@ -125,3 +125,39 @@ describe("Bosch Room thermostat II 230V Home Assistant climate modes", () => {
         expect(payload.modes).toStrictEqual(["off", "heat", "cool", "auto"]);
     });
 });
+
+describe("Bosch BSD-2 smoke alarm", () => {
+    it("clears per-device alarmTimer independently when multiple detectors are turned off", async () => {
+        vi.useFakeTimers();
+        try {
+            const dev1 = mockDevice({modelID: "RBSH-SD-ZB-EU", manufacturerName: "BOSCH", ieeeAddr: "0x001", endpoints: [{ID: 1}]});
+            const dev2 = mockDevice({modelID: "RBSH-SD-ZB-EU", manufacturerName: "BOSCH", ieeeAddr: "0x002", endpoints: [{ID: 1}]});
+            const def = await findByDevice(dev1);
+            const converter = def.toZigbee.find((c) => c.key.includes("alarm_control"));
+            expect(converter).toBeDefined();
+            const ep1 = dev1.getEndpoint(1);
+            const ep2 = dev2.getEndpoint(1);
+
+            await converter?.convertSet(ep1, "alarm_control", "smoke", {device: dev1, state: {broadcast_alarms: "OFF"}} as never);
+            await converter?.convertSet(ep2, "alarm_control", "smoke", {device: dev2, state: {broadcast_alarms: "OFF"}} as never);
+            await converter?.convertSet(ep1, "alarm_control", "off", {
+                device: dev1,
+                state: {alarm_control: "smoke", broadcast_alarms: "OFF"},
+            } as never);
+            await converter?.convertSet(ep2, "alarm_control", "off", {
+                device: dev2,
+                state: {alarm_control: "smoke", broadcast_alarms: "OFF"},
+            } as never);
+
+            const calls1AfterOff = vi.mocked(ep1.command).mock.calls.length;
+            const calls2AfterOff = vi.mocked(ep2.command).mock.calls.length;
+
+            await vi.advanceTimersByTimeAsync(200 * 1000);
+
+            expect(vi.mocked(ep1.command).mock.calls.length).toBe(calls1AfterOff);
+            expect(vi.mocked(ep2.command).mock.calls.length).toBe(calls2AfterOff);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

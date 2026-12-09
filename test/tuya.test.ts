@@ -1508,3 +1508,16 @@ describe("thermostatScheduleDayMultiDP configurable temperatures", () => {
         expect(() => converter.to("06:00/31 10:30/68 13:30/100 17:30/104")).toThrow("Invalid hour, minute or temperature");
     });
 });
+
+describe("valueConverterBasic.divideBy", () => {
+    it("rounds floating-point multiplication results to avoid IEEE 754 precision artifacts", () => {
+        const divideBy100 = tuya.valueConverterBasic.divideBy(100);
+        expect(divideBy100.to(0.28)).toBe(28);
+        expect(divideBy100.to(0.29)).toBe(29);
+        expect(divideBy100.from(28)).toBe(0.28);
+
+        const divideBy100Limited = tuya.valueConverterBasic.divideByWithLimits(100, 0, 1);
+        expect(divideBy100Limited.to(0.28)).toBe(28);
+        expect(divideBy100Limited.to(0.29)).toBe(29);
+    });
+});
