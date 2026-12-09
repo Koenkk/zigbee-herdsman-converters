@@ -1469,10 +1469,13 @@ const parseSonoffTrvzbtRemoteTemperatureLinkage = (value: unknown): KeyValueAny 
         const remoteTemperatureLinkage: SonoffTrvzbtRemoteTemperatureLinkage = status === 0x01 || status === 0x03 ? "ON" : "OFF";
         const remoteSetpointTemperature = Buffer.from(data.slice(1, 3)).readInt16LE(0) / sonoffTrvzbtRemoteSetpointTemperatureScale;
 
-        return {
+        const result: KeyValueAny = {
             remote_temperature_linkage: remoteTemperatureLinkage,
-            remote_setpoint_temperature: remoteSetpointTemperature,
         };
+        if (isSonoffTrvzbtRemoteSetpointTemperature(remoteSetpointTemperature)) {
+            result.remote_setpoint_temperature = remoteSetpointTemperature;
+        }
+        return result;
     }
 };
 
