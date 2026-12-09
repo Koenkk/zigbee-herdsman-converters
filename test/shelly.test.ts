@@ -1516,3 +1516,82 @@ describe("Shelly RPC hygiene", () => {
         await pendingA;
     });
 });
+
+describe("Shelly WS90 calculated sensors", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    const mockWS90 = () =>
+        mockDevice({
+            modelID: "Ecowitt WS90",
+            manufacturerName: "Shelly",
+            endpoints: [{ID: 1, profileID: 260, deviceID: 12, inputClusterIDs: [0, 1, 3, 0x400, 0x402, 0x403, 0x405], outputClusterIDs: []}],
+        });
+
+    it("uses hPa for pressure_trend and ignores stale kPa history", async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-07-22T10:00:00Z"));
+        const device = mockWS90();
+        device.meta.ws90 = {pressureHistory: {value: 100.1, time: Date.now() - 3600 * 1000}};
+        const definition = await findByDevice(device);
+        const pressureConverters = definition.fromZigbee.filter((c) => c.cluster === "msPressureMeasurement");
+        const meta = {device, state: {}, deviceExposesChanged: () => {}} as never;
+
+        const result = Object.assign(
+            {},
+            ...pressureConverters.map(
+                (c) =>
+                    (c as Fz.Converter).convert(
+                        definition,
+                        {data: {measuredValue: 1013}, endpoint: device.getEndpoint(1), device, type: "attributeReport"} as never,
+                        vi.fn(),
+                        {},
+                        meta,
+                    ) ?? {},
+            ),
+        ) as Record<string, unknown>;
+
+        expect(result.pressure_trend).toBe(0);
+    });
+
+    it("uses rain_status for heat_stress and preserves rain_rate on status-only reports", async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-07-22T10:00:00Z"));
+        const device = mockWS90();
+        const definition = await findByDevice(device);
+        const meta = {device, state: {}, deviceExposesChanged: () => {}} as never;
+        const send = (cluster: string, data: Record<string, unknown>) =>
+            Object.assign(
+                {},
+                ...definition.fromZigbee
+                    .filter((c) => c.cluster === cluster)
+                    .map(
+                        (c) =>
+                            (c as Fz.Converter).convert(
+                                definition,
+                                {data, endpoint: device.getEndpoint(1), device, type: "attributeReport"} as never,
+                                vi.fn(),
+                                {},
+                                meta,
+                            ) ?? {},
+                    ),
+            ) as Record<string, unknown>;
+
+        send("msRelativeHumidity", {measuredValue: 8900});
+        send("msIlluminanceMeasurement", {measuredValue: Math.round(10000 * Math.log10(18785) + 1)});
+        send("shellyWS90Wind", {windSpeed: 5});
+        send("shellyWS90Rain", {precipitation: 100, rainStatus: 0});
+        const dry = send("msTemperatureMeasurement", {measuredValue: 1770});
+        expect(dry.heat_stress).toBe(43);
+
+        vi.setSystemTime(new Date("2026-07-22T10:02:00Z"));
+        const rain = send("shellyWS90Rain", {precipitation: 120, rainStatus: 1});
+        expect(rain.rain_rate).toBe(60);
+        expect(rain.heat_stress).toBe(31);
+
+        vi.setSystemTime(new Date("2026-07-22T10:02:10Z"));
+        const statusOnly = send("shellyWS90Rain", {rainStatus: 1});
+        expect(statusOnly.rain_rate).toBe(60);
+    });
+});
