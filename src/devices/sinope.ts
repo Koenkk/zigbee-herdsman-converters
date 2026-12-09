@@ -105,12 +105,6 @@ interface ManuSpecificSinope {
         currentSetpoint: number;
         /** ID=0x012d | type=INT16 | write=true | min=-32768 | max=32767 */
         reportLocalTemperature: number;
-        /** ID=0x0134 | type=INT16 | write=true | min=-32768 | max=32767 */
-        balancePoint: number;
-        /** ID=0x0139 | type=INT16 | write=true | min=-32768 | max=32767 */
-        heatLockoutTemperature: number;
-        /** ID=0x013a | type=INT16 | write=true | min=-32768 | max=32767 */
-        coolLockoutTemperature: number;
         /** ID=0x0240 | type=ARRAY | write=true */
         flowMeterConfig: ZclArray | unknown[];
         /** ID=0x0262 | type=ENUM8 | write=true | max=255 */
@@ -196,9 +190,6 @@ const sinopeExtend = {
                 currentSetpoint: {name: "currentSetpoint", ID: 0x012b, type: Zcl.DataType.INT16, write: true, max: 0xffff}, // W:to ocuppiedHeatSetpoint, R:depends of sinopeOccupancy
                 // attribute ID: 300's readable, returns a buffer
                 reportLocalTemperature: {name: "reportLocalTemperature", ID: 0x012d, type: Zcl.DataType.INT16, write: true, min: -32768, max: 32767},
-                balancePoint: {name: "balancePoint", ID: 0x0134, type: Zcl.DataType.INT16, write: true, min: -32768, max: 32767},
-                heatLockoutTemperature: {name: "heatLockoutTemperature", ID: 0x0139, type: Zcl.DataType.INT16, write: true, min: -32768, max: 32767},
-                coolLockoutTemperature: {name: "coolLockoutTemperature", ID: 0x013a, type: Zcl.DataType.INT16, write: true, min: -32768, max: 32767},
                 // attribute ID: 512's readable
                 flowMeterConfig: {name: "flowMeterConfig", ID: 0x0240, type: Zcl.DataType.ARRAY, write: true},
                 swingMode: {name: "swingMode", ID: 0x0262, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
@@ -954,7 +945,92 @@ export const definitions: DefinitionWithExtend[] = [
         model: "HP6000ZB",
         vendor: "Sinopé",
         description: "Mini-split air conditioner interface",
-        extend: [sinopeExtend.addManuSpecificSinopeCluster()],
+        extend: [
+            sinopeExtend.addManuSpecificSinopeCluster(),
+            m.binary<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "swing_mode",
+                cluster: "manuSpecificSinope",
+                attribute: "swingMode",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Vertical swing mode",
+            }),
+            m.binary<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "swing_horizontal",
+                cluster: "manuSpecificSinope",
+                attribute: "swingModeHorizontal",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Horizontal swing mode",
+            }),
+            m.binary<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "display_led",
+                cluster: "manuSpecificSinope",
+                attribute: "displayLed",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Unit LED display",
+                entityCategory: "config",
+            }),
+            m.binary<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "sound_notification",
+                cluster: "manuSpecificSinope",
+                attribute: "soundConfig",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Audible beep on command reception",
+                entityCategory: "config",
+            }),
+            m.enumLookup<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "keypad_lockout",
+                cluster: "manuSpecificSinope",
+                attribute: "keypadLockout",
+                lookup: {unlock: 0, lock: 1},
+                description: "Physical keypad lockout",
+                entityCategory: "config",
+            }),
+            m.numeric<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "outdoor_temperature",
+                cluster: "manuSpecificSinope",
+                attribute: "outdoorTempToDisplay",
+                description: "Outdoor temperature to display",
+                unit: "°C",
+                scale: 100,
+                valueMin: -99.5,
+                valueMax: 99.5,
+                valueStep: 0.5,
+            }),
+            m.numeric<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "outdoor_temperature_timeout",
+                cluster: "manuSpecificSinope",
+                attribute: "outdoorTempToDisplayTimeout",
+                description: "Outdoor temperature display timeout",
+                unit: "s",
+                valueMin: 30,
+                valueMax: 64800,
+                entityCategory: "config",
+            }),
+            m.numeric<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "eco_delta_setpoint",
+                cluster: "manuSpecificSinope",
+                attribute: "ecoMode",
+                description: "Eco mode temperature offset",
+                unit: "°C",
+                valueMin: -10,
+                valueMax: 0,
+                valueStep: 1,
+                entityCategory: "config",
+            }),
+            m.numeric({
+                name: "secondary_temperature",
+                cluster: "msTemperatureMeasurement",
+                attribute: "measuredValue",
+                description: "Secondary temperature sensor (if connected)",
+                unit: "°C",
+                scale: 100,
+                access: "STATE_GET",
+            }),
+        ],
         fromZigbee: [
             fz.fan,
             {
@@ -969,12 +1045,11 @@ export const definitions: DefinitionWithExtend[] = [
                         const modeLookup: Record<number, string> = {0: "off", 3: "cool", 4: "heat", 6: "fan_only", 8: "dry"};
                         result.system_mode = modeLookup[msg.data["systemMode"]];
                     }
-                    // Unified setpoint to prevent "Range" UI issues in Home Assistant
-                    const currentMode = result.system_mode || (meta.state ? meta.state.system_mode : undefined);
-                    if (currentMode === "heat" && Object.hasOwn(msg.data, "occupiedHeatingSetpoint")) {
-                        result.occupied_heating_setpoint = Number.parseFloat((msg.data["occupiedHeatingSetpoint"] / 100).toFixed(1));
-                    } else if ((currentMode === "cool" || currentMode === "dry") && Object.hasOwn(msg.data, "occupiedCoolingSetpoint")) {
-                        result.occupied_heating_setpoint = Number.parseFloat((msg.data["occupiedCoolingSetpoint"] / 100).toFixed(1));
+                    // Unified setpoint to prevent "Range" UI issues in Home Assistant, only use the one of the active mode
+                    const mode = result.system_mode ?? meta.state.system_mode;
+                    const attribute = mode === "cool" || mode === "dry" ? "occupiedCoolingSetpoint" : "occupiedHeatingSetpoint";
+                    if (msg.data[attribute] !== undefined) {
+                        result.occupied_heating_setpoint = Number.parseFloat((msg.data[attribute] / 100).toFixed(1));
                     }
                     return result;
                 },
@@ -984,49 +1059,12 @@ export const definitions: DefinitionWithExtend[] = [
                 type: ["attributeReport", "readResponse"],
                 convert: (model, msg, publish, options, meta) => {
                     const result: Record<string, unknown> = {};
-                    const swing = msg.data.swingMode !== undefined ? msg.data.swingMode : (msg.data["610"] as number | undefined);
-                    const swingH =
-                        msg.data.swingModeHorizontal !== undefined ? msg.data.swingModeHorizontal : (msg.data["611"] as number | undefined);
-                    const led = msg.data.displayLed !== undefined ? msg.data.displayLed : (msg.data["613"] as number | undefined);
-                    const sound = msg.data.soundConfig !== undefined ? msg.data.soundConfig : (msg.data["614"] as number | undefined);
-                    const keypad = msg.data.keypadLockout !== undefined ? msg.data.keypadLockout : (msg.data["2"] as number | undefined);
-                    const outdoor =
-                        msg.data.outdoorTempToDisplay !== undefined ? msg.data.outdoorTempToDisplay : (msg.data["16"] as number | undefined);
-                    const outdoorTimeout =
-                        msg.data.outdoorTempToDisplayTimeout !== undefined
-                            ? msg.data.outdoorTempToDisplayTimeout
-                            : (msg.data["17"] as number | undefined);
-                    const eco = msg.data.ecoMode !== undefined ? msg.data.ecoMode : (msg.data["113"] as number | undefined);
-                    const balance = msg.data.balancePoint !== undefined ? msg.data.balancePoint : (msg.data["308"] as number | undefined);
-
-                    if (swing !== undefined) result.swing_mode = swing === 1 ? "ON" : "OFF";
-                    if (swingH !== undefined) result.swing_horizontal = swingH === 1 ? "ON" : "OFF";
-                    if (led !== undefined) result.display_led = led === 1 ? "ON" : "OFF";
-                    if (sound !== undefined) result.sound_notification = sound === 1 ? "ON" : "OFF";
-                    if (keypad !== undefined) result.keypad_lockout = keypad === 1 ? "lock" : "unlock";
-                    if (outdoor !== undefined && outdoor !== -32768) {
-                        result.outdoor_temperature = Number.parseFloat((outdoor / 100).toFixed(1));
-                    }
-                    if (outdoorTimeout !== undefined) result.outdoor_temperature_timeout = outdoorTimeout;
-                    if (eco !== undefined && eco !== -128) result.eco_delta_setpoint = eco;
-                    if (balance !== undefined && balance !== -32768) {
-                        result.balance_point = Number.parseFloat((balance / 100).toFixed(1));
-                    }
-                    if (msg.data.currentSetpoint !== undefined) {
-                        result.occupied_heating_setpoint = Number.parseFloat((msg.data.currentSetpoint / 100).toFixed(1));
+                    if (msg.data["currentSetpoint"] !== undefined) {
+                        result.occupied_heating_setpoint = Number.parseFloat((msg.data["currentSetpoint"] / 100).toFixed(1));
                     }
                     return result;
                 },
             } satisfies Fz.Converter<"manuSpecificSinope", ManuSpecificSinope, ["attributeReport", "readResponse"]>,
-            {
-                cluster: "msTemperatureMeasurement",
-                type: ["attributeReport", "readResponse"],
-                convert: (model, msg, publish, options, meta) => {
-                    if (msg.data.measuredValue !== undefined && msg.data.measuredValue !== null && msg.data.measuredValue !== -32768) {
-                        return {secondary_temperature: Number.parseFloat((msg.data.measuredValue / 100).toFixed(1))};
-                    }
-                },
-            } satisfies Fz.Converter<"msTemperatureMeasurement", undefined, ["attributeReport", "readResponse"]>,
         ],
         toZigbee: [
             tz.thermostat_local_temperature,
@@ -1036,105 +1074,9 @@ export const definitions: DefinitionWithExtend[] = [
                 key: ["occupied_heating_setpoint"],
                 convertSet: async (entity, key, value, meta) => {
                     const temp = Math.round(Number(value) * 100);
-                    const currentMode = meta.state ? meta.state.system_mode : undefined;
-                    if (currentMode === "cool" || currentMode === "dry") {
-                        await entity.write("hvacThermostat", {occupiedCoolingSetpoint: temp});
-                    } else {
-                        await entity.write("hvacThermostat", {occupiedHeatingSetpoint: temp});
-                    }
-                    return {state: {occupied_heating_setpoint: Number(value)}};
-                },
-            },
-            {
-                key: ["outdoor_temperature", "thermostat_outdoor_temperature"],
-                convertSet: async (entity, key, value, meta) => {
-                    const temp = Math.round(Number(value) * 100);
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", {outdoorTempToDisplay: temp}, manuSinope);
-                    return {state: {outdoor_temperature: Number(value)}};
-                },
-                convertGet: async (entity, key, meta) => {
-                    await entity.read<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", ["outdoorTempToDisplay"], manuSinope);
-                },
-            },
-            {
-                key: ["outdoor_temperature_timeout"],
-                convertSet: async (entity, key, value, meta) => {
-                    const timeout = Number(value);
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>(
-                        "manuSpecificSinope",
-                        {outdoorTempToDisplayTimeout: timeout},
-                        manuSinope,
-                    );
-                    return {state: {outdoor_temperature_timeout: timeout}};
-                },
-                convertGet: async (entity, key, meta) => {
-                    await entity.read<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", ["outdoorTempToDisplayTimeout"], manuSinope);
-                },
-            },
-            {
-                key: ["swing_mode"],
-                convertSet: async (entity, key, value, meta) => {
-                    const val = value === "ON" ? 1 : 0;
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", {swingMode: val}, manuSinope);
-                    return {state: {swing_mode: value}};
-                },
-                convertGet: async (entity, key, meta) => {
-                    await entity.read<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", ["swingMode"], manuSinope);
-                },
-            },
-            {
-                key: ["swing_horizontal"],
-                convertSet: async (entity, key, value, meta) => {
-                    const val = value === "ON" ? 1 : 0;
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", {swingModeHorizontal: val}, manuSinope);
-                    return {state: {swing_horizontal: value}};
-                },
-                convertGet: async (entity, key, meta) => {
-                    await entity.read<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", ["swingModeHorizontal"], manuSinope);
-                },
-            },
-            {
-                key: ["display_led"],
-                convertSet: async (entity, key, value, meta) => {
-                    const val = value === "ON" ? 1 : 0;
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", {displayLed: val}, manuSinope);
-                    return {state: {display_led: value}};
-                },
-                convertGet: async (entity, key, meta) => {
-                    await entity.read<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", ["displayLed"], manuSinope);
-                },
-            },
-            {
-                key: ["sound_notification"],
-                convertSet: async (entity, key, value, meta) => {
-                    const val = value === "ON" ? 1 : 0;
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", {soundConfig: val}, manuSinope);
-                    return {state: {sound_notification: value}};
-                },
-                convertGet: async (entity, key, meta) => {
-                    await entity.read<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", ["soundConfig"], manuSinope);
-                },
-            },
-            {
-                key: ["keypad_lockout"],
-                convertSet: async (entity, key, value, meta) => {
-                    const val = value === "lock" || value === "ON" ? 1 : 0;
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", {keypadLockout: val}, manuSinope);
-                    return {state: {keypad_lockout: val === 1 ? "lock" : "unlock"}};
-                },
-                convertGet: async (entity, key, meta) => {
-                    await entity.read<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", ["keypadLockout"], manuSinope);
-                },
-            },
-            {
-                key: ["eco_delta_setpoint"],
-                convertSet: async (entity, key, value, meta) => {
-                    const val = Number(value);
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", {ecoMode: val}, manuSinope);
-                    return {state: {eco_delta_setpoint: val}};
-                },
-                convertGet: async (entity, key, meta) => {
-                    await entity.read<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", ["ecoMode"], manuSinope);
+                    const cool = meta.state.system_mode === "cool" || meta.state.system_mode === "dry";
+                    await entity.write("hvacThermostat", cool ? {occupiedCoolingSetpoint: temp} : {occupiedHeatingSetpoint: temp});
+                    return {state: {occupied_heating_setpoint: value}};
                 },
             },
         ],
@@ -1145,32 +1087,6 @@ export const definitions: DefinitionWithExtend[] = [
                 .withSetpoint("occupied_heating_setpoint", 16, 30, 1)
                 .withSystemMode(["off", "heat", "cool", "dry", "fan_only"])
                 .withFanMode(["off", "low", "medium", "high", "auto"]),
-            e
-                .numeric("outdoor_temperature", ea.ALL)
-                .withUnit("°C")
-                .withValueMin(-99.5)
-                .withValueMax(99.5)
-                .withValueStep(0.5)
-                .withDescription("Outdoor temperature to display"),
-            e
-                .numeric("outdoor_temperature_timeout", ea.ALL)
-                .withUnit("s")
-                .withValueMin(30)
-                .withValueMax(64800)
-                .withDescription("Outdoor temperature display timeout"),
-            e.binary("swing_mode", ea.ALL, "ON", "OFF").withDescription("Vertical swing mode"),
-            e.binary("swing_horizontal", ea.ALL, "ON", "OFF").withDescription("Horizontal swing mode"),
-            e.binary("display_led", ea.ALL, "ON", "OFF").withDescription("Unit LED display"),
-            e.binary("sound_notification", ea.ALL, "ON", "OFF").withDescription("Audible beep on command reception"),
-            e.binary("keypad_lockout", ea.ALL, "lock", "unlock").withDescription("Physical keypad lockout"),
-            e
-                .numeric("eco_delta_setpoint", ea.ALL)
-                .withUnit("°C")
-                .withValueMin(-10)
-                .withValueMax(0)
-                .withValueStep(1)
-                .withDescription("Eco mode temperature offset"),
-            e.numeric("secondary_temperature", ea.STATE).withUnit("°C").withDescription("Secondary temperature sensor (if connected)"),
         ],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
@@ -1190,7 +1106,7 @@ export const definitions: DefinitionWithExtend[] = [
                         reportableChange: 10,
                     },
                 ],
-                manuSinope,
+                {manufacturerCode: 0x119c},
             );
         },
     },
