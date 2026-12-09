@@ -1,5 +1,7 @@
 import {describe, expect, test, vi} from "vitest";
 import {Zcl} from "zigbee-herdsman";
+import {HA_PROFILE_ID} from "zigbee-herdsman/dist/zspec/consts";
+import {ENDPOINT_DEVICE_TYPE} from "zigbee-herdsman/dist/zspec/zcl/definition/consts";
 import {findByDevice, generateExternalDefinitionSource} from "../src";
 import * as fz from "../src/converters/fromZigbee";
 import {repInterval} from "../src/lib/constants";
@@ -17,6 +19,27 @@ const assertGeneratedDefinition = async (args: AssertDefinitionArgs & {externalD
 };
 
 describe("GenerateDefinition", () => {
+    const generateBatterySource = (attributes?: {attrId: number; access?: number}[], discoveryFails = false) => {
+        const device = mockDevice({modelID: "battery", endpoints: [{inputClusters: ["genPowerCfg"], outputClusters: []}]});
+        const endpoint = device.getEndpoint(1);
+        expect(endpoint).toBeDefined();
+        vi.spyOn(endpoint, "discoverAttributes").mockImplementation(() => {
+            if (discoveryFails) {
+                return Promise.reject(new Error("discovery failed"));
+            }
+
+            const discoveredAttributes = Object.fromEntries(
+                (attributes ?? []).map(({attrId, access}) => [
+                    attrId === 0x0021 ? "batteryPercentageRemaining" : attrId === 0x0020 ? "batteryVoltage" : String(attrId),
+                    {type: attrId === 0x0021 ? 0x18 : 0x20, access},
+                ]),
+            );
+            return Promise.resolve(discoveredAttributes);
+        });
+
+        return generateExternalDefinitionSource(device);
+    };
+
     test("empty", async () => {
         await assertGeneratedDefinition({
             device: mockDevice({modelID: "empty", endpoints: [{inputClusters: [], outputClusters: []}]}),
@@ -29,6 +52,49 @@ describe("GenerateDefinition", () => {
             write: {},
             configureReporting: {},
         });
+    });
+
+    test("input(genPowerCfg) enables reporting for reportable battery attributes", async () => {
+        const source = await generateBatterySource([
+            {attrId: 0x0021, access: 0x04},
+            {attrId: 0x0020, access: 0x04},
+        ]);
+
+        expect(source).toContain('m.battery({"percentage":true,"percentageReporting":true,"voltage":true,"voltageReporting":true})');
+    });
+
+    test("input(genPowerCfg) disables reporting for non-reportable battery attributes", async () => {
+        const source = await generateBatterySource([
+            {attrId: 0x0021, access: 0x00},
+            {attrId: 0x0020, access: 0x00},
+        ]);
+
+        expect(source).toContain('m.battery({"percentage":true,"percentageReporting":false,"voltage":true,"voltageReporting":false})');
+    });
+
+    test("input(genPowerCfg) supports voltage without percentage", async () => {
+        const source = await generateBatterySource([{attrId: 0x0020, access: 0x04}]);
+
+        expect(source).toContain('m.battery({"percentage":false,"percentageReporting":false,"voltage":true,"voltageReporting":true})');
+    });
+
+    test("input(genPowerCfg) keeps percentage reporting enabled when access metadata is unknown", async () => {
+        const source = await generateBatterySource([{attrId: 0x0021}]);
+
+        expect(source).toContain('m.battery({"percentage":true,"percentageReporting":true,"voltage":false,"voltageReporting":false})');
+    });
+
+    test("input(genPowerCfg) without battery attributes generates no battery extend", async () => {
+        const source = await generateBatterySource([{attrId: 0x0022}]);
+
+        expect(source).toContain("extend: [],");
+        expect(source).not.toContain("m.battery(");
+    });
+
+    test("input(genPowerCfg) keeps battery defaults when attribute discovery fails", async () => {
+        const source = await generateBatterySource(undefined, true);
+
+        expect(source).toContain("m.battery()");
     });
 
     test("input(msTemperatureMeasurement),output(genIdentify)", async () => {
@@ -58,7 +124,7 @@ describe("GenerateDefinition", () => {
             read: {1: [["msPressureMeasurement", ["measuredValue"]]]},
             write: {},
             configureReporting: {
-                1: [["msPressureMeasurement", [reportingItem("measuredValue", 10, repInterval.HOUR, 50)]]],
+                1: [["msPressureMeasurement", [reportingItem("measuredValue", 10, repInterval.HOUR, 5)]]],
             },
         });
     });
@@ -204,6 +270,36 @@ export default {
         });
     });
 
+    test("binary light", async () => {
+        await assertGeneratedDefinition({
+            device: mockDevice({
+                modelID: "onoff_light",
+                endpoints: [{profileID: HA_PROFILE_ID, deviceID: ENDPOINT_DEVICE_TYPE.HAOnOffLight, inputClusters: ["genOnOff"], outputClusters: []}],
+            }),
+            meta: {},
+            fromZigbee: [fz.on_off, fz.power_on_behavior],
+            toZigbee: ["state", "on_time", "off_wait_time", "transition", "effect", "alert", "flash", "power_on_behavior"],
+            exposes: ["effect", "light(state)", "power_on_behavior"],
+            bind: {},
+            read: {
+                1: [],
+            },
+            write: {},
+            configureReporting: {},
+            externalDefinitionSource: `
+import * as m from 'zigbee-herdsman-converters/lib/modernExtend';
+
+export default {
+    zigbeeModel: ['onoff_light'],
+    model: 'onoff_light',
+    vendor: '',
+    description: 'Automatically generated definition',
+    extend: [m.light({"brightness":false})],
+};
+            `,
+        });
+    });
+
     test("input(genOnOff, lightingColorCtrl)", async () => {
         const attributes = {
             lightingColorCtrl: {
@@ -216,7 +312,10 @@ export default {
         };
 
         await assertGeneratedDefinition({
-            device: mockDevice({modelID: "combo", endpoints: [{inputClusters: ["genOnOff", "lightingColorCtrl"], outputClusters: [], attributes}]}),
+            device: mockDevice({
+                modelID: "combo",
+                endpoints: [{inputClusters: ["genOnOff", "genLevelCtrl", "lightingColorCtrl"], outputClusters: [], attributes}],
+            }),
             meta: {supportsEnhancedHue: true},
             fromZigbee: [fz.on_off, fz.brightness, fz.level_config, fz.color_colortemp, fz.power_on_behavior],
             toZigbee: [
@@ -250,7 +349,7 @@ export default {
                 "flash",
                 "power_on_behavior",
             ],
-            exposes: ["effect", "light(state,brightness,color_temp,color_temp_startup,color_xy)", "power_on_behavior"],
+            exposes: ["effect", "light(state,brightness,color_temp,color_temp_startup,color_xy,level_config)", "power_on_behavior"],
             bind: {},
             read: {
                 1: [
@@ -286,7 +385,10 @@ export default {
         };
 
         await assertGeneratedDefinition({
-            device: mockDevice({modelID: "combo", endpoints: [{inputClusters: ["genOnOff", "lightingColorCtrl"], outputClusters: [], attributes}]}),
+            device: mockDevice({
+                modelID: "combo",
+                endpoints: [{inputClusters: ["genOnOff", "genLevelCtrl", "lightingColorCtrl"], outputClusters: [], attributes}],
+            }),
             meta: {supportsEnhancedHue: true},
             fromZigbee: [fz.on_off, fz.brightness, fz.level_config, fz.color_colortemp, fz.power_on_behavior],
             toZigbee: [
@@ -320,7 +422,7 @@ export default {
                 "flash",
                 "power_on_behavior",
             ],
-            exposes: ["effect", "light(state,brightness,color_temp,color_temp_startup,color_xy)", "power_on_behavior"],
+            exposes: ["effect", "light(state,brightness,color_temp,color_temp_startup,color_xy,level_config)", "power_on_behavior"],
             bind: {},
             read: {
                 1: [
@@ -359,7 +461,7 @@ export default {
             device: mockDevice({
                 modelID: "combo",
                 manufacturerID: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V,
-                endpoints: [{inputClusters: ["genOnOff", "lightingColorCtrl"], outputClusters: [], attributes}],
+                endpoints: [{inputClusters: ["genOnOff", "genLevelCtrl", "lightingColorCtrl"], outputClusters: [], attributes}],
             }),
             meta: {supportsEnhancedHue: true, supportsHueAndSaturation: true, turnsOffAtBrightness1: true},
             fromZigbee: [fz.on_off, fz.brightness, fz.level_config, fz.color_colortemp, fz.power_on_behavior, philips.manuSpecificPhilips2Fz],
@@ -405,7 +507,7 @@ export default {
                 "effect",
                 "effect_color",
                 "effect_speed",
-                "light(state,brightness,color_temp,color_temp_startup,color_xy,color_hs)",
+                "light(state,brightness,color_temp,color_temp_startup,color_xy,color_hs,level_config)",
                 "power_on_behavior",
             ],
             bind: {},
@@ -1083,5 +1185,39 @@ export default {
             write: {},
             configureReporting: {},
         });
+    });
+
+    test("input(msTemperatureMeasurement), output(genOta)", async () => {
+        const device = mockDevice({
+            modelID: "ota_device",
+            manufacturerName: "vendor",
+            endpoints: [{inputClusters: ["msTemperatureMeasurement"], outputClusters: ["genOta"]}],
+        });
+        expect((await findByDevice(device, true)).ota).toBe(true);
+        expect((await generateExternalDefinitionSource(device)).trim()).toEqual(
+            `
+import * as m from 'zigbee-herdsman-converters/lib/modernExtend';
+
+export default {
+    zigbeeModel: ['ota_device'],
+    model: 'ota_device',
+    vendor: 'vendor',
+    description: 'Automatically generated definition',
+    extend: [m.temperature()],
+    ota: true,
+};
+`.trim(),
+        );
+    });
+
+    test("input(genOnOff), output(genOta_2)", async () => {
+        const device = mockDevice({modelID: "ota_device_2", endpoints: [{inputClusters: ["genOnOff"]}, {ID: 2, outputClusters: ["genOta"]}]});
+        expect((await findByDevice(device, true)).ota).toBe(true);
+    });
+
+    test("input(genOta) does not enable OTA", async () => {
+        const device = mockDevice({modelID: "ota_server", endpoints: [{inputClusters: ["genOta"], outputClusters: []}]});
+        expect((await findByDevice(device, true)).ota).toBeUndefined();
+        expect(await generateExternalDefinitionSource(device)).not.toContain("ota:");
     });
 });

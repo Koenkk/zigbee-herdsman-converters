@@ -1,17 +1,366 @@
 import {Zcl} from "zigbee-herdsman";
 import * as fz from "../converters/fromZigbee";
 import * as tz from "../converters/toZigbee";
+import {ColorHSV, ColorRGB} from "../lib/color";
 import * as exposes from "../lib/exposes";
 import {logger} from "../lib/logger";
 import type {ManuSpecificLumi} from "../lib/lumi";
 import * as lumi from "../lib/lumi";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
-import type {DefinitionWithExtend, ModernExtend, Zh} from "../lib/types";
+import type {DefinitionWithExtend, KeyValueAny, ModernExtend, Tz, Zh} from "../lib/types";
+import * as utils from "../lib/utils";
 import {assertNumber, sleep} from "../lib/utils";
 
 const e = exposes.presets;
 const ea = exposes.access;
+
+interface LumiLightCluster {
+    attributes: {musicSync: number; musicSyncEffect: number; musicSyncSensitivity: number};
+    commands: {recallScene: {sceneId: number}; setScene: {scene: Buffer}};
+    commandResponses: never;
+}
+
+// Effects of the string lights, by what they look like (Aqara publishes no names). Ids 4 and 14 do not exist.
+const lumiLightEffects: {[name: string]: number} = {
+    breathing: 1,
+    twinkle: 2,
+    rainbow_fade: 3,
+    color_fade: 5,
+    segment_fade: 6,
+    wave: 7,
+    running_wave: 8,
+    hard_switch: 9,
+    marquee: 10,
+    marquee_2: 11,
+    marquee_fast: 12,
+    marquee_reverse: 13,
+    alternating_dim: 15,
+    color_wipe: 16,
+    comet: 17,
+    comet_reverse: 18,
+    fill: 19,
+};
+
+const cborUint = (n: number) => (n < 24 ? [n] : n < 0x100 ? [0x18, n] : [0x1a, (n >>> 24) & 0xff, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff]);
+
+// Accepts "#rrggbb", {r, g, b} (0-255), {hue, saturation} or {x, y}. sRGB primaries (not the Wide RGB of
+// ColorRGB.toXY), which match the colours of the Aqara app on these lights. Returns one CBOR color entry {9?: 1, 4: xy}.
+const lumiLightColor = (color: unknown, withWidth: boolean): number[] => {
+    let xy: [number, number];
+    const c = color as {[k: string]: number};
+    if (utils.isObject(color) && "x" in color) {
+        xy = [c.x, c.y];
+    } else {
+        let rgb: ColorRGB;
+        if (typeof color === "string" && /^#?[0-9a-f]{6}$/i.test(color.trim())) rgb = ColorRGB.fromHex(color.trim());
+        else if (utils.isObject(color) && "r" in color) rgb = new ColorRGB(c.r / 255, c.g / 255, c.b / 255);
+        else if (utils.isObject(color) && "hue" in color) rgb = new ColorHSV(c.hue, c.saturation ?? 100, 100).toRGB();
+        else throw new Error(`Invalid color: ${JSON.stringify(color)} (use #rrggbb)`);
+        const {red: r, green: g, blue: b} = rgb.gammaCorrected();
+        const [X, Y, Z] = [
+            r * 0.4124564 + g * 0.3575761 + b * 0.1804375,
+            r * 0.2126729 + g * 0.7151522 + b * 0.072175,
+            r * 0.0193339 + g * 0.119192 + b * 0.9503041,
+        ];
+        if (X + Y + Z === 0) throw new Error("Black cannot be shown; leave the color out instead");
+        xy = [X / (X + Y + Z), Y / (X + Y + Z)];
+    }
+    const [x, y] = xy.map((v) => Math.round(v * 0xffff));
+    return [withWidth ? 0xa2 : 0xa1, ...(withWidth ? [0x09, 0x01] : []), 0x04, 0x1a, x >> 8, x & 0xff, y >> 8, y & 0xff];
+};
+
+// A scene for command 0x0A: 01 00 + a CBOR map. It must fit in one unfragmented frame (~70 bytes).
+const lumiLightSceneBuffer = (header: number[], colorsKey: number, colors: unknown, withWidth: boolean): Buffer => {
+    if (!Array.isArray(colors) || colors.length < 1 || colors.length > 23) throw new Error("colors must be an array of 1-23 colors");
+    const scene = Buffer.from([...header, colorsKey, 0x80 + colors.length, ...colors.flatMap((c) => lumiLightColor(c, withWidth))]);
+    if (scene.length > 70) throw new Error(`Scene too large for one Zigbee frame (${scene.length} > 70 bytes): use fewer colors`);
+    return scene;
+};
+
+const lumiLightEncode = {
+    /** `stretch` spreads the colors over the string, `gradient` blends them, `repeat` gives each bulb one color. */
+    static: (mode: string, colors: unknown): Buffer => {
+        if (!["repeat", "stretch", "gradient"].includes(mode)) throw new Error("mode must be repeat, stretch or gradient");
+        const n = Array.isArray(colors) ? colors.length : 0;
+        const repeat = mode === "repeat";
+        const head = [
+            0x01,
+            0x00,
+            repeat ? 0xa4 : 0xa5,
+            0x00,
+            0x03,
+            0x01,
+            repeat ? 1 : 2,
+            ...(repeat ? [] : [0x0e, mode === "gradient" ? 0xf5 : 0xf4]),
+        ];
+        return lumiLightSceneBuffer([...head, 0x0f, ...cborUint(n)], 0x10, colors, repeat);
+    },
+    /** An effect name or id, speed 1-100 and the colors it cycles through. */
+    effect: (effect: unknown, speed: unknown, colors: unknown): Buffer => {
+        const id = typeof effect === "string" && effect in lumiLightEffects ? lumiLightEffects[effect] : Number(effect);
+        if (!(id >= 1 && id <= 19)) throw new Error(`effect must be 1-19 or one of: ${Object.keys(lumiLightEffects).join(", ")}`);
+        const s = Number(speed ?? 50);
+        if (!(s >= 1 && s <= 100)) throw new Error("speed must be 1-100");
+        const n = Array.isArray(colors) ? colors.length : 0;
+        return lumiLightSceneBuffer(
+            [0x01, 0x00, 0xa5, 0x00, 0x01, 0x07, ...cborUint(id), 0x08, ...cborUint(s), 0x13, ...cborUint(n)],
+            0x14,
+            colors,
+            false,
+        );
+    },
+};
+
+const lumiLightOptions = {manufacturerCode: lumi.manufacturerCode, disableDefaultResponse: true};
+
+// Recalling or sending a scene switches music sync off. A scene sent with 0x0A also resets the light to full brightness,
+// so the previous brightness is set again.
+const lumiLightSend = async (endpoint: Zh.Endpoint, meta: Tz.Meta, command: "recallScene" | "setScene", payload: KeyValueAny) => {
+    if (meta.state?.music_sync === "ON") {
+        await endpoint.write<"manuSpecificLumiLight", LumiLightCluster>(
+            "manuSpecificLumiLight",
+            {musicSync: 0},
+            {manufacturerCode: lumi.manufacturerCode},
+        );
+    }
+    await endpoint.command<"manuSpecificLumiLight", typeof command, LumiLightCluster>(
+        "manuSpecificLumiLight",
+        command,
+        payload as never,
+        lumiLightOptions,
+    );
+    const brightness = Number(meta.state?.brightness);
+    if (command === "setScene" && brightness >= 1) {
+        await sleep(300);
+        await endpoint.command(
+            "genLevelCtrl",
+            "moveToLevel",
+            {level: Math.min(254, Math.round(brightness)), transtime: 0, optionsMask: 0, optionsOverride: 0},
+            {disableDefaultResponse: true},
+        );
+    }
+    return {music_sync: "OFF", state: "ON"};
+};
+
+const lumiLightParse = (value: unknown, key: string): KeyValueAny => {
+    const input = typeof value === "string" ? JSON.parse(value) : value;
+    const args = Array.isArray(input) ? {colors: input} : input;
+    if (!utils.isObject(args)) throw new Error(`${key} must be a JSON object`);
+    return args;
+};
+
+const LUMI_LIGHT_PATTERN_COLORS = 8;
+
+const lumiLightPatternExpose = () => {
+    const pattern = e
+        .composite("pattern", "pattern", ea.STATE_SET)
+        .withDescription("Own pattern: a layout or an effect, and the first `colors` of the color pickers")
+        .withFeature(e.enum("mode", ea.STATE_SET, ["stretch", "gradient", "repeat"]).withDescription("Layout when effect is none"))
+        .withFeature(e.enum("effect", ea.STATE_SET, ["none", ...Object.keys(lumiLightEffects)]).withDescription("Effect (none = static)"))
+        .withFeature(e.numeric("speed", ea.STATE_SET).withValueMin(1).withValueMax(100).withDescription("Effect speed"))
+        .withFeature(
+            e.numeric("colors", ea.STATE_SET).withValueMin(1).withValueMax(LUMI_LIGHT_PATTERN_COLORS).withDescription("Number of colors used"),
+        );
+    for (let i = 1; i <= LUMI_LIGHT_PATTERN_COLORS; i++) {
+        pattern.withFeature(
+            e
+                .composite("color_hs", `color_${i}`, ea.STATE_SET)
+                .withFeature(e.numeric("hue", ea.STATE_SET))
+                .withFeature(e.numeric("saturation", ea.STATE_SET)),
+        );
+    }
+    return pattern;
+};
+
+// Aqara lights with built-in scenes, own colour patterns and music sync on cluster 0xFC0F (string lights)
+const lumiLightScene = (): ModernExtend[] => [
+    m.deviceAddCustomCluster("manuSpecificLumiLight", {
+        name: "manuSpecificLumiLight",
+        ID: 0xfc0f,
+        manufacturerCode: lumi.manufacturerCode,
+        attributes: {
+            musicSync: {name: "musicSync", ID: 0x0013, type: Zcl.DataType.BOOLEAN, write: true},
+            musicSyncEffect: {name: "musicSyncEffect", ID: 0x0015, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+            musicSyncSensitivity: {name: "musicSyncSensitivity", ID: 0x0016, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+        },
+        commands: {
+            recallScene: {name: "recallScene", ID: 0x00, parameters: [{name: "sceneId", type: Zcl.DataType.UINT8}]},
+            setScene: {name: "setScene", ID: 0x0a, parameters: [{name: "scene", type: Zcl.DataType.LONG_OCTET_STR}]},
+        },
+        commandsResponse: {},
+    }),
+    {
+        isModernExtend: true,
+        toZigbee: [
+            {
+                key: ["scene"],
+                convertSet: async (entity, key, value, meta) => {
+                    utils.assertNumber(value, key);
+                    return {state: {scene: value, ...(await lumiLightSend(meta.device.getEndpoint(1), meta, "recallScene", {sceneId: value}))}};
+                },
+            },
+            {
+                key: ["custom_scene", "custom_effect"],
+                convertSet: async (entity, key, value, meta) => {
+                    const args = lumiLightParse(value, key);
+                    const scene =
+                        key === "custom_scene"
+                            ? lumiLightEncode.static(args.mode ?? "stretch", args.colors)
+                            : lumiLightEncode.effect(args.effect, args.speed, args.colors);
+                    const state = await lumiLightSend(meta.device.getEndpoint(1), meta, "setScene", {scene});
+                    return {state: {[key]: typeof value === "string" ? value : JSON.stringify(value), ...state}};
+                },
+            },
+            {
+                key: ["pattern"],
+                convertSet: async (entity, key, value, meta) => {
+                    const pattern: KeyValueAny = {
+                        mode: "stretch",
+                        effect: "none",
+                        speed: 50,
+                        colors: 3,
+                        ...(meta.state?.pattern as KeyValueAny),
+                        ...lumiLightParse(value, key),
+                    };
+                    const colors = Array.from({length: pattern.colors}, (_, i) => pattern[`color_${i + 1}`]).filter((c) => c != null);
+                    if (colors.length === 0) return {state: {pattern}};
+                    const scene =
+                        pattern.effect === "none"
+                            ? lumiLightEncode.static(pattern.mode, colors)
+                            : lumiLightEncode.effect(pattern.effect, pattern.speed, colors);
+                    const state = await lumiLightSend(meta.device.getEndpoint(1), meta, "setScene", {scene});
+                    return {state: {pattern, ...state}};
+                },
+            },
+        ],
+        exposes: [
+            e.numeric("scene", ea.SET).withValueMin(0).withValueMax(255).withDescription("Recall a built-in scene"),
+            e
+                .text("custom_scene", ea.SET)
+                .withDescription(
+                    'Static colors as JSON, e.g. {"mode":"stretch","colors":["#ff0000","#00ff00"]}. Modes: stretch (spread ' +
+                        "evenly, max 8), gradient (same, blended), repeat (one color per bulb, repeated, max 6)",
+                ),
+            e
+                .text("custom_effect", ea.SET)
+                .withDescription(
+                    `Effect as JSON, e.g. {"effect":"comet","speed":50,"colors":["#ff0000","#0000ff"]}. Effects: ${Object.keys(lumiLightEffects).join(", ")}; speed 1-100; max 8 colors`,
+                ),
+            lumiLightPatternExpose(),
+        ],
+    },
+    m.binary<"manuSpecificLumiLight", LumiLightCluster>({
+        name: "music_sync",
+        cluster: "manuSpecificLumiLight",
+        attribute: "musicSync",
+        valueOn: ["ON", 1],
+        valueOff: ["OFF", 0],
+        description: "Music sync using the built-in microphone",
+        zigbeeCommandOptions: {manufacturerCode: lumi.manufacturerCode},
+        reporting: false,
+    }),
+    m.enumLookup<"manuSpecificLumiLight", LumiLightCluster>({
+        name: "music_sync_effect",
+        cluster: "manuSpecificLumiLight",
+        attribute: "musicSyncEffect",
+        lookup: {stretch: 1, pulse: 2, dash: 3, flash: 4},
+        description: "Music sync effect",
+        zigbeeCommandOptions: {manufacturerCode: lumi.manufacturerCode},
+        reporting: false,
+    }),
+    m.numeric<"manuSpecificLumiLight", LumiLightCluster>({
+        name: "music_sync_sensitivity",
+        cluster: "manuSpecificLumiLight",
+        attribute: "musicSyncSensitivity",
+        valueMin: 0,
+        valueMax: 100,
+        unit: "%",
+        description: "Music sync microphone sensitivity",
+        zigbeeCommandOptions: {manufacturerCode: lumi.manufacturerCode},
+        reporting: false,
+    }),
+];
+
+const lumiLightCborUint = (major: number, value: number): number[] => {
+    if (value < 24) return [(major << 5) | value];
+    if (value < 0x100) return [(major << 5) | 24, value];
+    if (value < 0x10000) return [(major << 5) | 25, value >> 8, value & 0xff];
+    return [(major << 5) | 26, (value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff];
+};
+
+// Zone colors on cluster 0xFC0F (command 0x0A): 01 00 | CBOR {0: 3, 1: 4, 15: run count, 16: [runs]}.
+// Runs go from the top zone down, each {4: x16 << 16 | y16, 9: zone count}, or {9: zone count} for zones that are off.
+const lumiLightSegments = (zoneCount: number): ModernExtend => ({
+    isModernExtend: true,
+    toZigbee: [
+        {
+            key: ["segment_colors"],
+            convertSet: async (entity, key, value) => {
+                if (!Array.isArray(value) || value.length === 0) throw new Error("segment_colors must be a non-empty array");
+                const zones: (number | undefined)[] = new Array(zoneCount + 1).fill(undefined);
+                for (const item of value) {
+                    const segment = Number(item?.segment);
+                    if (!Number.isInteger(segment) || segment < 1 || segment > zoneCount) {
+                        throw new Error(`Invalid segment: ${item?.segment}. Must be 1-${zoneCount}`);
+                    }
+                    const {r, g, b} = item.color ?? {};
+                    if ([r, g, b].some((v) => typeof v !== "number" || v < 0 || v > 255)) {
+                        throw new Error(`Invalid color for segment ${segment}. Expected {r, g, b} with values 0-255`);
+                    }
+                    if (r + g + b > 0) {
+                        const xy = lumi.lumiRgbToXY(r, g, b);
+                        zones[segment] = ((Math.round(xy.x * 0xffff) << 16) | Math.round(xy.y * 0xffff)) >>> 0;
+                    } else {
+                        zones[segment] = undefined;
+                    }
+                }
+                const runs: {xy: number | undefined; count: number}[] = [];
+                for (let zone = zoneCount; zone >= 1; zone--) {
+                    const last = runs[runs.length - 1];
+                    if (last && last.xy === zones[zone]) last.count++;
+                    else runs.push({xy: zones[zone], count: 1});
+                }
+                // 01 00, then CBOR map(4) {0: 3, 1: 4, 15: <run count>, 16: [<runs>]}
+                const header = [0x01, 0x00, 0xa4, 0x00, 0x03, 0x01, 0x04, 0x0f];
+                const body = [...header, ...lumiLightCborUint(0, runs.length), 0x10, ...lumiLightCborUint(4, runs.length)];
+                for (const run of runs) {
+                    if (run.xy === undefined) body.push(0xa1, 0x09, ...lumiLightCborUint(0, run.count));
+                    else body.push(0xa2, 0x04, ...lumiLightCborUint(0, run.xy), 0x09, ...lumiLightCborUint(0, run.count));
+                }
+                await entity.command<"manuSpecificLumiLight", "setScene", LumiLightCluster>(
+                    "manuSpecificLumiLight",
+                    "setScene",
+                    {scene: Buffer.from(body)},
+                    {manufacturerCode: lumi.manufacturerCode, disableDefaultResponse: true},
+                );
+                return {state: {segment_colors: value}};
+            },
+        },
+    ],
+    exposes: [
+        e
+            .list(
+                "segment_colors",
+                ea.SET,
+                e
+                    .composite("segment_color", "segment_color", ea.SET)
+                    .withFeature(
+                        e.numeric("segment", ea.SET).withValueMin(1).withValueMax(zoneCount).withDescription("Segment number (1 is the bottom)"),
+                    )
+                    .withFeature(
+                        e
+                            .composite("color", "color", ea.SET)
+                            .withFeature(e.numeric("r", ea.SET).withValueMin(0).withValueMax(255).withDescription("Red (0-255)"))
+                            .withFeature(e.numeric("g", ea.SET).withValueMin(0).withValueMax(255).withDescription("Green (0-255)"))
+                            .withFeature(e.numeric("b", ea.SET).withValueMin(0).withValueMax(255).withDescription("Blue (0-255)"))
+                            .withDescription("RGB color object"),
+                    ),
+            )
+            .withDescription("Set individual segment colors; segments that are not listed are switched off.")
+            .withCategory("config"),
+    ],
+});
 
 const {
     lumiAction,
@@ -46,6 +395,7 @@ const {
     lumiOnOff,
     lumiLedDisabledNight,
     lumiFlipIndicatorLight,
+    lumiIndicatorLight,
     lumiPreventReset,
     lumiAqaraH2EuShutterSwitchAction,
     lumiClickMode,
@@ -75,6 +425,7 @@ const {
 
 const NS = "zhc:lumi";
 const {manufacturerCode} = lumi;
+
 const aqaraH2EuShutterSwitchEndpoints = {top_wireless_button: 3, bottom_wireless_button: 4} as const;
 type AqaraH2EuShutterSwitchEndpointName = keyof typeof aqaraH2EuShutterSwitchEndpoints;
 const aqaraH2EuShutterSwitchEndpointNames: AqaraH2EuShutterSwitchEndpointName[] = ["top_wireless_button", "bottom_wireless_button"];
@@ -266,18 +617,14 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Aqara",
         description: "Door and window sensor P1",
         fromZigbee: [lumi.fromZigbee.lumi_contact, fz.ias_contact_alarm_1, lumi.fromZigbee.lumi_specific],
-        toZigbee: [lumi.toZigbee.lumi_detection_distance],
-        meta: {battery: {voltageToPercentage: {min: 2850, max: 3000}}},
-        exposes: [
-            e.contact(),
-            e.battery(),
-            e.battery_voltage(),
-            e.tamper(),
-            e
-                .enum("detection_distance", ea.ALL, ["10mm", "20mm", "30mm"])
-                .withDescription('The sensor will be considered "off" within the set distance. Please press the device button before setting'),
+        exposes: [e.contact(), e.tamper()],
+        extend: [
+            lumi.modernExtend.addManuSpecificLumiCluster(),
+            m.quirkCheckinInterval("1_HOUR"),
+            lumi.modernExtend.lumiP1Battery(),
+            lumi.modernExtend.lumiP1DetectionDistance(),
+            lumi.modernExtend.lumiP1Action(),
         ],
-        extend: [lumi.modernExtend.addManuSpecificLumiCluster(), m.quirkCheckinInterval("1_HOUR")],
     },
     {
         zigbeeModel: ["lumi.dimmer.rcbac1"],
@@ -1762,6 +2109,7 @@ export const definitions: DefinitionWithExtend[] = [
         zigbeeModel: ["lumi.sensor_ht.agl02"],
         model: "WSDCGQ12LM",
         vendor: "Aqara",
+        version: "0.0.1",
         description: "Temperature and humidity sensor T1",
         whiteLabel: [
             {vendor: "Aqara", model: "TH-S02D"},
@@ -1773,10 +2121,17 @@ export const definitions: DefinitionWithExtend[] = [
             lumi.modernExtend.addManuSpecificLumiCluster(),
             m.temperature(),
             m.humidity(),
-            m.pressure({}),
+            m.pressure({
+                reporting: {min: "10_SECONDS", max: "1_HOUR", change: 5},
+                // Use the more precise scaledValue when the device reports it
+                fzConvert: lumi.fromZigbee.lumi_pressure.convert,
+            }),
             m.battery({
                 voltage: true,
                 voltageReporting: true,
+                // Device doesn't support batteryPercentageRemaining, percentage is calculated from voltage
+                // https://github.com/Koenkk/zigbee-herdsman-converters/issues/13759
+                percentageReporting: false,
                 voltageToPercentage: {min: 2850, max: 3000},
             }),
             m.quirkCheckinInterval("1_HOUR"),
@@ -2516,7 +2871,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Aqara",
         description: "Smart smoke detector",
         whiteLabel: [{vendor: "Aqara", model: "JY-GZ-03AQ"}],
-        fromZigbee: [lumi.fromZigbee.lumi_specific, fz.battery],
+        fromZigbee: [lumi.fromZigbee.lumi_specific, fz.battery, fz.ias_smoke_alarm_1],
         toZigbee: [
             lumi.toZigbee.lumi_alarm,
             lumi.toZigbee.lumi_density,
@@ -2939,7 +3294,12 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Roller shade driver E1",
         vendor: "Aqara",
         whiteLabel: [{vendor: "Aqara", model: "RSD-M01"}],
-        fromZigbee: [lumi.fromZigbee.lumi_curtain_position, lumi.fromZigbee.lumi_curtain_status, lumi.fromZigbee.lumi_specific],
+        fromZigbee: [
+            lumi.fromZigbee.lumi_curtain_position,
+            lumi.fromZigbee.lumi_curtain_status,
+            lumi.fromZigbee.lumi_curtain_options,
+            lumi.fromZigbee.lumi_specific,
+        ],
         ota: true,
         toZigbee: [
             lumi.toZigbee.lumi_curtain_position_state,
@@ -3793,7 +4153,7 @@ export const definitions: DefinitionWithExtend[] = [
         fromZigbee: [fz.battery, lumi.fromZigbee.lumi_action_multistate, lumi.fromZigbee.lumi_specific, fz.command_toggle],
         toZigbee: [lumi.toZigbee.lumi_switch_click_mode, lumi.toZigbee.lumi_operation_mode_opple],
         meta: {battery: {voltageToPercentage: {min: 2850, max: 3000}}, multiEndpoint: true},
-        extend: [lumi.modernExtend.addManuSpecificLumiCluster(), m.quirkCheckinInterval("1_HOUR"), m.identify({isSleepy: true})],
+        extend: [lumi.modernExtend.addManuSpecificLumiCluster(), lumiZigbeeOTA(), m.quirkCheckinInterval("1_HOUR"), m.identify({isSleepy: true})],
         exposes: [
             e.battery(),
             e.battery_voltage(),
@@ -4190,6 +4550,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZNXNKG02LM",
         vendor: "Aqara",
         description: "Smart rotary knob H1 (wireless)",
+        version: "0.0.1",
         extend: [
             lumi.modernExtend.addManuSpecificLumiCluster(),
             m.quirkCheckinInterval("1_HOUR"),
@@ -4207,6 +4568,11 @@ export const definitions: DefinitionWithExtend[] = [
                 zigbeeCommandOptions: {manufacturerCode},
             }),
         ],
+        configure: (device, coordinatorEndpoint) => {
+            const endpoint1 = device.getEndpoint(1);
+            utils.attachInputCluster(device, endpoint1, "manuSpecificLumi");
+            device.save();
+        },
     },
     {
         zigbeeModel: ["lumi.remote.acn003"],
@@ -5145,6 +5511,189 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
+        zigbeeModel: ["lumi.plug.aeu006"],
+        model: "SP-P06E",
+        vendor: "Aqara",
+        description: "Outdoor plug H2 EU",
+        extend: [
+            lumi.modernExtend.addManuSpecificLumiCluster(),
+            lumiZigbeeOTA(),
+            lumiOnOff({powerOutageMemory: "enum", deviceTemperature: false}),
+            m.electricityMeter({cluster: "electrical", power: {divisor: 1, multiplier: 1}, voltage: false, current: false}),
+            lumiElectricityMeter({voltage: false}),
+            lumiOverloadProtection(),
+            lumiLedIndicator(),
+            lumiFlipIndicatorLight(),
+            lumiChildLock(),
+            m.binary({
+                name: "charging_protection",
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x0202, type: 0x10},
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Turn off the plug if the power is below 3W for half an hour",
+                access: "ALL",
+                zigbeeCommandOptions: {manufacturerCode},
+            }),
+            m.identify(),
+        ],
+    },
+    {
+        zigbeeModel: ["lumi.plug.aeu004"],
+        model: "SP-P05E",
+        vendor: "Aqara",
+        description: "Power plug H2 EU",
+        extend: [
+            lumi.modernExtend.addManuSpecificLumiCluster(),
+            lumiZigbeeOTA(),
+            lumiOnOff({deviceTemperature: false}),
+            lumiPowerOnBehavior({lookup: {on: 0, previous: 1, off: 2}}),
+            m.electricityMeter({cluster: "electrical", power: {divisor: 1, multiplier: 1}, voltage: false, current: false}),
+            lumiElectricityMeter({voltage: false}),
+            lumiOverloadProtection(),
+            lumiLedIndicator(),
+            lumiFlipIndicatorLight(),
+            lumiChildLock(),
+            m.binary({
+                name: "charging_protection",
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x0202, type: 0x10},
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Turn off the plug if the power is below 3W for half an hour",
+                access: "ALL",
+                zigbeeCommandOptions: {manufacturerCode},
+            }),
+            m.identify(),
+        ],
+    },
+    {
+        zigbeeModel: ["lumi.plug.aeu005"],
+        model: "SP-P05D",
+        vendor: "Aqara",
+        description: "Power plug H2 EU (RGB)",
+        extend: [
+            lumi.modernExtend.addManuSpecificLumiCluster(),
+            lumiIndicatorLight(),
+            lumiZigbeeOTA(),
+            lumiOnOff({deviceTemperature: false}),
+            lumiPowerOnBehavior(),
+            m.electricityMeter({cluster: "electrical", power: {divisor: 1, multiplier: 1}, voltage: false, current: false}),
+            lumiElectricityMeter({voltage: false}),
+            lumiOverloadProtection(),
+            lumiFlipIndicatorLight(),
+            lumiChildLock(),
+            m.binary({
+                name: "charging_protection",
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x0202, type: 0x10},
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Turn off the plug if the power is below 3W for half an hour",
+                access: "ALL",
+                zigbeeCommandOptions: {manufacturerCode},
+            }),
+            m.enumLookup({
+                name: "led_color_mode",
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x02df, type: 0x20},
+                lookup: {fixed: 0, power: 1, daily_energy: 2, monthly_energy: 3},
+                description: "Indicator light colour: fixed, or a gradient by current power, daily or monthly energy",
+                access: "ALL",
+                entityCategory: "config",
+                zigbeeCommandOptions: {manufacturerCode},
+            }),
+            m.numeric({
+                name: "led_max_power",
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x02e0, type: 0x39},
+                valueMin: 0,
+                valueMax: 3840,
+                unit: "W",
+                description: "Power at the top of the indicator colour gradient",
+                access: "ALL",
+                entityCategory: "config",
+                zigbeeCommandOptions: {manufacturerCode},
+            }),
+            m.numeric({
+                name: "led_max_energy",
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x02e1, type: 0x39},
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "kWh",
+                description: "Daily or monthly energy at the top of the indicator colour gradient",
+                access: "ALL",
+                entityCategory: "config",
+                zigbeeCommandOptions: {manufacturerCode},
+            }),
+            m.identify(),
+        ],
+    },
+    {
+        zigbeeModel: ["lumi.plug.aeu007"],
+        model: "SP-P06D",
+        vendor: "Aqara",
+        description: "Outdoor power plug H2 EU (RGB)",
+        extend: [
+            lumi.modernExtend.addManuSpecificLumiCluster(),
+            lumiIndicatorLight(),
+            lumiZigbeeOTA(),
+            lumiOnOff({deviceTemperature: false}),
+            lumiPowerOnBehavior(),
+            m.electricityMeter({cluster: "electrical", power: {divisor: 1, multiplier: 1}, voltage: false, current: false}),
+            lumiElectricityMeter({voltage: false}),
+            lumiOverloadProtection(),
+            lumiFlipIndicatorLight(),
+            lumiChildLock(),
+            m.binary({
+                name: "charging_protection",
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x0202, type: 0x10},
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Turn off the plug if the power is below 3W for half an hour",
+                access: "ALL",
+                zigbeeCommandOptions: {manufacturerCode},
+            }),
+            m.enumLookup({
+                name: "led_color_mode",
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x02df, type: 0x20},
+                lookup: {fixed: 0, power: 1, daily_energy: 2, monthly_energy: 3},
+                description: "Indicator light colour: fixed, or a gradient by current power, daily or monthly energy",
+                access: "ALL",
+                entityCategory: "config",
+                zigbeeCommandOptions: {manufacturerCode},
+            }),
+            m.numeric({
+                name: "led_max_power",
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x02e0, type: 0x39},
+                valueMin: 0,
+                valueMax: 3840,
+                unit: "W",
+                description: "Power at the top of the indicator colour gradient",
+                access: "ALL",
+                entityCategory: "config",
+                zigbeeCommandOptions: {manufacturerCode},
+            }),
+            m.numeric({
+                name: "led_max_energy",
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x02e1, type: 0x39},
+                valueMin: 0,
+                valueMax: 10000,
+                unit: "kWh",
+                description: "Daily or monthly energy at the top of the indicator colour gradient",
+                access: "ALL",
+                entityCategory: "config",
+                zigbeeCommandOptions: {manufacturerCode},
+            }),
+            m.identify(),
+        ],
+    },
+    {
         zigbeeModel: ["lumi.light.acn032", "lumi.light.acn031"],
         model: "CL-L02D",
         vendor: "Aqara",
@@ -5209,7 +5758,7 @@ export const definitions: DefinitionWithExtend[] = [
             lumiAction({actionLookup: {hold: 0, single: 1, double: 2, release: 255}}),
             lumiKnobRotation(),
             lumiElectricityMeter(),
-            lumiPower(),
+            lumiPower({reporting: false}),
             lumiZigbeeOTA(),
         ],
     },
@@ -5354,7 +5903,8 @@ export const definitions: DefinitionWithExtend[] = [
             m.electricityMeter({voltage: false, current: {divisor: 1, multiplier: 1}, configureReporting: false}),
             lumiLedIndicator(),
             lumiFlipIndicatorLight(),
-            lumiAction({endpointNames: ["left", "left_down", "right", "right_down"], actionLookup: {hold: 0, single: 1, double: 2, release: 255}}),
+            lumiAction({endpointNames: ["left", "right"], actionLookup: {single: 1}}),
+            lumiAction({endpointNames: ["left_down", "right_down"], actionLookup: {hold: 0, single: 1, double: 2, release: 255}}),
             lumiOnOff({powerOutageMemory: "enum", endpointNames: ["left", "right"]}),
             lumiOperationMode({description: "Decoupled mode for left switch", endpointName: "left"}),
             lumiOperationMode({description: "Decoupled mode for right switch", endpointName: "right"}),
@@ -5413,13 +5963,23 @@ export const definitions: DefinitionWithExtend[] = [
             m.light({
                 powerOnBehavior: false,
                 levelConfig: {
-                    features: ["execute_if_off", "on_transition_time", "off_transition_time", "on_level"],
+                    features: ["execute_if_off", "on_transition_time", "off_transition_time"],
                 },
             }),
-            lumiKnobRotation({withButtonState: false}),
+            lumiKnobRotation({withButtonState: true, pressedEndpoint: 72}),
             lumiOperationMode({description: "Decoupled mode for knob"}),
             lumiAction({actionLookup: {hold: 0, single: 1, double: 2, release: 255}}),
             lumiMultiClick(),
+            lumiSwitchMode(),
+            m.enumLookup<"manuSpecificLumi", ManuSpecificLumi>({
+                name: "event_mode",
+                lookup: {command: 0, event: 1},
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x0009, type: 0x20},
+                description: "Aqara command/event mode",
+                entityCategory: "config",
+                zigbeeCommandOptions: {manufacturerCode},
+            }),
             m.enumLookup<"manuSpecificLumi", ManuSpecificLumi>({
                 name: "sensitivity",
                 lookup: {low: 720, medium: 360, high: 180},
@@ -5630,19 +6190,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withDescription(
                     "ON: Enables thermostat mode, buttons send encrypted payloads, and the middle line is displayed. OFF: Disables thermostat mode, buttons send actions, and the middle line is hidden.",
                 ),
-            e
-                .climate()
-                .withSystemMode(["off", "heat", "cool", "auto"])
-                .withFanMode(["auto", "low", "medium", "high"])
-                .withSetpoint("occupied_heating_setpoint", 5, 30, 0.5)
-                .withLocalTemperature()
-                .withDescription(
-                    "Climate control (HVAC Mode & Target Temperature): Use when thermostat_mode is ON. Configure min/max temperature range in device-specific Settings.",
-                ),
             e.action(["W100_PMTSD_request"]).withDescription("PMTSD request sent by the W100 via the 08000844 sequence"),
-            e
-                .text("PMTSD_from_W100_Data", ea.STATE)
-                .withDescription('Latest PMTSD values sent by the W100 when manually changed, formatted as "YYYY-MM-DD HH:mm:ss_Px_Mx_Tx_Sx_Dx"'),
             e.battery(),
         ],
         options: [
@@ -5670,33 +6218,33 @@ export const definitions: DefinitionWithExtend[] = [
             // biome-ignore lint/suspicious/noExplicitAny: ignored using `--suppress`
             if (!device.meta.state) (device.meta as any).state = {};
 
-            // Send thermostat_mode = OFF. We construct a fake meta object as convertSet needs it.
-            // biome-ignore lint/suspicious/noExplicitAny: ignored using `--suppress`
-            const meta = {device, state: (device.meta as any).state, logger} as any;
-            try {
+            // Send thermostat_mode = OFF on a new device, it also detects the protocol. Not when the user enabled it: Z2M also
+            // runs configure after an OTA update, the subscription is then restored after the reboot (0x00EE).
+            if (device.meta.w100ThermostatMode !== "ON") {
+                // We construct a fake meta object as convertSet needs it.
                 // biome-ignore lint/suspicious/noExplicitAny: ignored using `--suppress`
-                await lumi.toZigbee.w100_mode.convertSet(endpoint, "thermostat_mode", "OFF", meta as any);
-            } catch (_error) {
-                // ignore
+                const meta = {device, state: (device.meta as any).state, logger} as any;
+                try {
+                    // biome-ignore lint/suspicious/noExplicitAny: ignored using `--suppress`
+                    await lumi.toZigbee.w100_mode.convertSet(endpoint, "thermostat_mode", "OFF", meta as any);
+                } catch (_error) {
+                    // ignore
+                }
             }
 
-            await reporting.bind(endpoint, coordinatorEndpoint, ["msTemperatureMeasurement"]);
-            await endpoint.configureReporting("msTemperatureMeasurement", [
-                {
-                    attribute: "measuredValue",
-                    minimumReportInterval: 10,
-                    maximumReportInterval: 3600,
-                    reportableChange: 100,
-                },
-            ]);
+            // 0x0174 and 0x00F7 are only reported when bound.
+            await reporting.bind(endpoint, coordinatorEndpoint, ["manuSpecificLumi"]);
+            await endpoint.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x0172], {manufacturerCode});
 
             logger.info("Aqara W100: configure completed", NS);
         },
         extend: [
             lumi.modernExtend.addManuSpecificLumiCluster(),
+            lumi.modernExtend.w100Thermostat(),
             lumiZigbeeOTA(),
-            m.temperature(),
-            m.humidity(),
+            // The W100 reports based on its own settings (e.g. temp_threshold), don't filter these.
+            m.temperature({reporting: {min: 1, max: 3600, change: 1}}),
+            m.humidity({reporting: {min: 1, max: 3600, change: 1}}),
             lumiExternalSensor(),
             m.deviceEndpoints({endpoints: {plus: 1, center: 2, minus: 3}}),
             lumiAction({
@@ -6087,15 +6635,7 @@ export const definitions: DefinitionWithExtend[] = [
                 access: "ALL",
                 zigbeeCommandOptions: {manufacturerCode},
             }),
-            m.enumLookup<"manuSpecificLumi", ManuSpecificLumi>({
-                name: "ntc_sensor_type",
-                lookup: {ntc_10k: 10, ntc_50k: 50, ntc_100k: 100, unknown: 10000},
-                cluster: "manuSpecificLumi",
-                attribute: {ID: 0x0315, type: Zcl.DataType.UINT32},
-                description: "NTC sensor type (k - KOhm)",
-                access: "ALL",
-                zigbeeCommandOptions: {manufacturerCode},
-            }),
+            lumi.lumiModernExtend.w500NtcSensor(),
             m.binary<"manuSpecificLumi", ManuSpecificLumi>({
                 name: "window_detection",
                 valueOn: ["ON", 1],
@@ -6436,6 +6976,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Aqara",
         description: "Presence sensor FP310",
         fromZigbee: [lumi.fromZigbee.lumi_specific],
+        version: "0.0.1",
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await endpoint.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x00ee], {manufacturerCode: manufacturerCode}); // Read OTA data; makes the device expose more attributes related to OTA
@@ -6443,6 +6984,15 @@ export const definitions: DefinitionWithExtend[] = [
             await endpoint.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x0142], {manufacturerCode: manufacturerCode}); // Read current presence
             await endpoint.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x0197], {manufacturerCode: manufacturerCode}); // Read current absence delay timer value
             await endpoint.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x019a], {manufacturerCode: manufacturerCode}); // Read detection range
+
+            // Configure reporting so presence (0x0142) updates autonomously. Without this the CN firmware can stop
+            // sending 0x0142 after idle while temp/humidity keep reporting (same class of bug as PS-S04D / #12383).
+            await reporting.bind(endpoint, coordinatorEndpoint, ["manuSpecificLumi"]);
+            await endpoint.configureReporting<"manuSpecificLumi", ManuSpecificLumi>(
+                "manuSpecificLumi",
+                [{attribute: {ID: 0x0142, type: Zcl.DataType.UINT8}, minimumReportInterval: 0, maximumReportInterval: 3600, reportableChange: 1}],
+                {manufacturerCode: manufacturerCode},
+            );
         },
         extend: [
             lumi.modernExtend.addManuSpecificLumiCluster(),
@@ -6646,5 +7196,81 @@ export const definitions: DefinitionWithExtend[] = [
             m.quirkCheckinInterval("1_HOUR"),
             lumi.lumiModernExtend.lumiZigbeeOTA(),
         ],
+    },
+    {
+        zigbeeModel: ["lumi.models.4447_8295"],
+        model: "FP400",
+        vendor: "Aqara",
+        description: "Presence multi-sensor FP400",
+        // A new patch version has Zigbee2MQTT configure sensors paired under an older one again.
+        version: "0.0.1",
+        extend: [
+            // Its own clusters 0xFC0A-0xFC0C and 0x0080 (see lib/lumi.ts).
+            lumi.lumiModernExtend.fp400AddClusters(),
+            // 1 is the room and 2 the light sensor; 3-10 carry the sensor's own zones.
+            m.deviceEndpoints({endpoints: {"1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9, "10": 10}}),
+            m.occupancy({endpointNames: ["1"]}),
+            m.illuminance({endpointNames: ["2"], reporting: false}),
+            ...lumi.lumiModernExtend.fp400Settings(),
+            ...lumi.lumiModernExtend.fp400Room(),
+            ...lumi.lumiModernExtend.fp400Areas(),
+            ...lumi.lumiModernExtend.fp400NativeZones(),
+            m.identify(),
+            lumi.lumiModernExtend.lumiZigbeeOTA(),
+            // Herdsman cannot parse Aqara's 0x8A/0x8B frames and answers each with a Default Response (UNSUP_COMMAND):
+            // 6,757 transmissions in 5 hours with two sensors tracking, one per position frame. The sensor sets Disable
+            // Default Response on every other frame it sends (2026-11-12 logs), so it never needs one.
+            m.skipDefaultResponse(),
+        ],
+    },
+    {
+        zigbeeModel: ["lumi.models.4447_6207"],
+        model: "LB-L18D",
+        vendor: "Aqara",
+        description: "Floor lamp T1",
+        whiteLabel: [{vendor: "Aqara", model: "LB-L18E"}],
+        extend: [
+            m.identify(),
+            // No hue/saturation attributes and triggerEffect is ignored
+            m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy"]}, effect: false}),
+            lumi.lumiModernExtend.lumiOffOnDuration(),
+            lumi.lumiModernExtend.lumiOnOffDuration(),
+            ...lumiLightScene(),
+            lumiLightSegments(18),
+            lumi.lumiModernExtend.lumiZigbeeOTA(),
+        ],
+    },
+    {
+        zigbeeModel: ["lumi.models.4447_6205"],
+        model: "LB-L13D",
+        vendor: "Aqara",
+        description: "Outdoor string lights H1",
+        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy"]}}), ...lumiLightScene()],
+    },
+    {
+        zigbeeModel: ["lumi.models.4447_6206"],
+        model: "LB-L15D",
+        vendor: "Aqara",
+        description: "Permanent outdoor lights H1",
+        whiteLabel: [
+            {vendor: "Aqara", model: "LB-L16D", description: "Permanent outdoor lights H1 (30 m)"},
+            {vendor: "Aqara", model: "LB-L17D", description: "Permanent outdoor lights H1 (45 m)"},
+        ],
+        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy"]}}), ...lumiLightScene()],
+    },
+    {
+        zigbeeModel: ["lumi.models.4447_6213"],
+        model: "LS-L08D",
+        vendor: "Aqara",
+        description: "LED downlight T2 RGB CCT",
+        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), lumi.lumiModernExtend.lumiZigbeeOTA()],
+        whiteLabel: [{vendor: "Aqara", model: "LS-L08E"}],
+    },
+    {
+        zigbeeModel: ["lumi.models.4447_6212"],
+        model: "LS-L05E",
+        vendor: "Aqara",
+        description: "LED strip T2",
+        extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), lumi.lumiModernExtend.lumiZigbeeOTA()],
     },
 ];

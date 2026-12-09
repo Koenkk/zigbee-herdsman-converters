@@ -1,3 +1,4 @@
+import {Zcl} from "zigbee-herdsman";
 import * as fz from "../converters/fromZigbee";
 import * as exposes from "../lib/exposes";
 import * as legacy from "../lib/legacy";
@@ -11,6 +12,45 @@ const te = tuya.exposes;
 
 const NAS_PS10B2_PRESENCE_TIME_MIN = 3; // seconds, per device spec
 const NAS_PS10B2_PRESENCE_TIME_MAX = 600; // seconds, per device spec
+
+interface NeoValveCluster {
+    attributes: {otaLedMode: number; directionSwap: number};
+    commands: never;
+    commandResponses: never;
+}
+
+const neoValveExtend = [
+    m.deviceAddCustomCluster("neoValve", {
+        name: "neoValve",
+        ID: 0xfe01,
+        manufacturerCode: 0x137f,
+        attributes: {
+            otaLedMode: {name: "otaLedMode", ID: 0x0002, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+            directionSwap: {name: "directionSwap", ID: 0x0003, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+        },
+        commands: {},
+        commandsResponse: {},
+    }),
+    m.onOff({powerOnBehavior: false}),
+    m.battery(),
+    m.enumLookup<"neoValve", NeoValveCluster>({
+        name: "ota_led_mode",
+        cluster: "neoValve",
+        attribute: "otaLedMode",
+        lookup: {off: 0, blink: 1},
+        description: "OTA LED indicator mode",
+        entityCategory: "config",
+    }),
+    m.binary<"neoValve", NeoValveCluster>({
+        name: "direction_swap",
+        cluster: "neoValve",
+        attribute: "directionSwap",
+        valueOn: ["ON", 1],
+        valueOff: ["OFF", 0],
+        description: "Swap valve open/close direction",
+        entityCategory: "config",
+    }),
+];
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -93,14 +133,24 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_nlrfgpny", "_TZE284_nlrfgpny", "_TZE204_nlrfgpny"]),
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_nlrfgpny", "_TZE284_nlrfgpny", "_TZE204_nlrfgpny", "_TZE2841000000_nlrfgpny"]),
         model: "NAS-AB06B2",
         vendor: "NEO",
         description: "Outdoor solar alarm",
-        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        extend: [
+            tuya.modernExtend.tuyaBase({
+                dp: true,
+                queryOnConfigure: true,
+                queryOnDeviceAnnounce: true,
+                queryIntervalSeconds: 21600,
+            }),
+        ],
         exposes: [
             e.enum("alarm_state", ea.STATE, ["alarm_sound", "alarm_light", "alarm_sound_light", "no_alarm"]).withDescription("Alarm status"),
-            e.binary("alarm_switch", ea.STATE_SET, "ON", "OFF").withDescription("Enable alarm"),
+            e.binary("alarm_switch", ea.STATE_SET, "ON", "OFF").withDescription("Enable alarm").withHomeAssistant({
+                type: "siren",
+                name: "Siren",
+            }),
             e.binary("tamper_alarm_switch", ea.STATE_SET, "ON", "OFF").withDescription("Enable tamper alarm"),
             e.binary("tamper_alarm", ea.STATE, "ON", "OFF").withDescription("Indicates whether the device is tampered"),
             e.enum("alarm_melody", ea.STATE_SET, ["melody_1", "melody_2", "melody_3"]).withDescription("Alarm sound effect"),
@@ -112,10 +162,21 @@ export const definitions: DefinitionWithExtend[] = [
                 .withValueStep(1)
                 .withUnit("min")
                 .withDescription("Alarm duration in minutes"),
-            e.binary("charging", ea.STATE, true, false).withDescription("Charging status"),
+            e.binary("charging", ea.STATE, true, false).withDescription("Wired USB-C charging status (solar charging not monitored by hardware)"),
             e.battery(),
         ],
         meta: {
+            overrideHaDiscoveryPayload: (payload) => {
+                if (typeof payload.command_topic === "string" && payload.command_topic.endsWith("/set/alarm_switch")) {
+                    payload.command_template = "{{ value }}";
+                    payload.state_value_template = "{{ value_json.alarm_switch | default('') }}";
+                    delete payload.value_template;
+                    payload.payload_on = "ON";
+                    payload.payload_off = "OFF";
+                    payload.support_duration = false;
+                    payload.support_volume_set = false;
+                }
+            },
             tuyaDatapoints: [
                 [
                     1,
@@ -138,7 +199,7 @@ export const definitions: DefinitionWithExtend[] = [
                 ],
                 [7, "alarm_time", tuya.valueConverter.raw],
                 [6, "charging", tuya.valueConverter.raw],
-                [15, "battery", tuya.valueConverter.raw],
+                [15, "battery", {from: (v: number) => (v === 0 ? 100 : v)}],
             ],
         },
     },
@@ -157,6 +218,7 @@ export const definitions: DefinitionWithExtend[] = [
         ]),
         model: "NAS-WV03B",
         vendor: "NEO",
+        ota: true,
         extend: [
             tuya.modernExtend.tuyaBase({
                 dp: true,
@@ -385,10 +447,11 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.temperature(), m.humidity(), m.battery()],
     },
     {
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE204_1youk3hj", "_TZE284_1youk3hj"]),
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE204_1youk3hj", "_TZE284_1youk3hj", "_TZE28C1000000_1youk3hj"]),
         model: "NAS-PS10B2",
         vendor: "NEO",
         description: "Human presence sensor",
+        whiteLabel: [tuya.whitelabel("RTX", "ZPS4", "Human presence sensor", ["_TZE28C1000000_1youk3hj"])],
         extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnDeviceAnnounce: true})],
         exposes: [
             e.presence(),
@@ -463,5 +526,19 @@ export const definitions: DefinitionWithExtend[] = [
                 ],
             ],
         },
+    },
+    {
+        zigbeeModel: ["NAS-WV10B6"],
+        model: "NAS-WV10B6",
+        vendor: "NEO",
+        description: "Smart water valve with temperature sensor",
+        extend: [...neoValveExtend, m.temperature()],
+    },
+    {
+        zigbeeModel: ["NAS-WV11B6"],
+        model: "NAS-WV11B6",
+        vendor: "NEO",
+        description: "Smart water valve",
+        extend: neoValveExtend,
     },
 ];

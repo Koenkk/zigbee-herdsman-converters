@@ -2,6 +2,7 @@ import {Zcl} from "zigbee-herdsman";
 import type {ClusterOrRawAttributeKeys, PartialClusterOrRawWriteAttributes} from "zigbee-herdsman/dist/controller/tstype";
 import * as fz from "../converters/fromZigbee";
 import * as tz from "../converters/toZigbee";
+import type {ThermostatProgrammingOperationMode} from "../lib/constants";
 import * as exposes from "../lib/exposes";
 import * as m from "../lib/modernExtend";
 import * as namron from "../lib/namron";
@@ -106,6 +107,15 @@ const attrDoorOffCmdOff = 0xf006;
 const attrSceneId = 0xf000;
 const attrGroupId = 0xf001;
 
+interface SlackyDiyThermostat {
+    attributes: {
+        sensorUsed: number;
+        extTempCalibration: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
 interface SlackyDiyScene {
     attributes: {
         customSceneId: number;
@@ -149,6 +159,44 @@ interface SlackyDiyRfPowerCfg {
     commands: never;
     commandResponses: never;
 }
+
+interface SlackyDiyLevel {
+    attributes: {
+        nightLevel: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
+const osThermostatAlarmNames: Record<number, string> = {
+    128: "unknown_fault",
+    129: "internal_sensor_open",
+    130: "internal_sensor_short",
+    131: "external_sensor_open",
+    132: "external_sensor_short",
+    133: "internal_sensor_timeout",
+    134: "external_sensor_timeout",
+    144: "internal_temperature_too_high",
+    145: "internal_temperature_too_low",
+    146: "external_temperature_too_high",
+    147: "external_temperature_too_low",
+};
+
+const osThermostatAlarmOrder = [
+    "unknown_fault",
+    "internal_sensor_open",
+    "internal_sensor_short",
+    "external_sensor_open",
+    "external_sensor_short",
+    "internal_sensor_timeout",
+    "external_sensor_timeout",
+    "internal_temperature_too_high",
+    "internal_temperature_too_low",
+    "external_temperature_too_high",
+    "external_temperature_too_low",
+];
+
+const osThermostatAlarmPending = new Map<string, Set<string>>();
 
 const fzLocal = {
     thermostat_custom_fw: {
@@ -251,6 +299,35 @@ const fzLocal = {
             return Object.fromEntries(daysOfWeekNums.map((d) => [`schedule_${daysOfWeek[d]}`, schedule]));
         },
     } satisfies Fz.Converter<"hvacThermostat", undefined, ["commandSetWeeklySchedule", "commandGetWeeklyScheduleRsp"]>,
+    thermostat_alarm: {
+        cluster: "genAlarms",
+        type: ["commandAlarm"],
+        convert: (model, msg, publish, options, meta) => {
+            const name = osThermostatAlarmNames[msg.data.alarmcode];
+            if (name === undefined) return;
+            const key = meta.device.ieeeAddr;
+            const pending = osThermostatAlarmPending.get(key) ?? new Set<string>();
+            pending.add(name);
+            osThermostatAlarmPending.set(key, pending);
+        },
+    } satisfies Fz.Converter<"genAlarms", undefined, ["commandAlarm"]>,
+    thermostat_alarm_count: {
+        cluster: "genAlarms",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            const count = msg.data.alarmCount;
+            if (count === undefined) return;
+            const key = meta.device.ieeeAddr;
+            const pending = osThermostatAlarmPending.get(key);
+            osThermostatAlarmPending.delete(key);
+            if (count === 0) {
+                return {fault: "none"};
+            }
+            if (pending !== undefined && pending.size === count) {
+                return {fault: osThermostatAlarmOrder.filter((n) => pending.has(n)).join(", ")};
+            }
+        },
+    } satisfies Fz.Converter<"genAlarms", undefined, ["attributeReport", "readResponse"]>,
     fancontrol_control: {
         cluster: "hvacFanCtrl",
         type: ["attributeReport", "readResponse"],
@@ -950,7 +1027,7 @@ const electricityMeterExtend = {
             e.numeric("battery_life", ea.STATE_GET).withUnit("%").withDescription("Battery Life"),
             e.binary("tamper", ea.STATE, true, false).withDescription("Tamper"),
             e.binary("battery_low", ea.STATE, true, false).withDescription("Battery Low"),
-            e.numeric("device_address_preset", ea.STATE_SET).withDescription("Device Address").withValueMin(1).withValueMax(9999999),
+            e.numeric("device_address_preset", ea.STATE_SET).withDescription("Device Address").withValueMin(1).withValueMax(99999999),
             e.text("device_password_preset", ea.STATE_SET).withDescription("Meter Password"),
             e.numeric("device_measurement_preset", ea.ALL).withDescription("Measurement Period").withValueMin(1).withValueMax(255),
         ];
@@ -1361,6 +1438,160 @@ const air_extend = {
     },
 };
 
+const osThermostat = (programmingOperationModes: ThermostatProgrammingOperationMode[], {alarms = true}: {alarms?: boolean} = {}): ModernExtend[] => [
+    m.deviceAddCustomCluster("hvacThermostat", {
+        name: "hvacThermostat",
+        ID: Zcl.Clusters.hvacThermostat.ID,
+        attributes: {
+            minSetpointDeadBand: {name: "minSetpointDeadBand", ID: 0x0019, type: Zcl.DataType.INT8, write: true, min: 5, max: 25},
+            sensorUsed: {name: "sensorUsed", ID: attrThermSensorUser, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+            extTempCalibration: {name: "extTempCalibration", ID: attrThermExtTemperatureCalibration, type: Zcl.DataType.INT8, write: true},
+        },
+        commands: {},
+        commandsResponse: {},
+    }),
+    m.deviceEndpoints({
+        endpoints: {"1": 1, "2": 2},
+        multiEndpointSkip: [
+            "local_temperature",
+            "outdoor_temperature",
+            "occupied_heating_setpoint",
+            "system_mode",
+            "running_state",
+            "programming_operation_mode",
+            "local_temperature_calibration",
+            "min_heat_setpoint_limit",
+            "max_heat_setpoint_limit",
+            "weekly_schedule",
+        ],
+    }),
+    m.thermostat({
+        localTemperatureCalibration: {values: {min: -9, max: 9, step: 0.1}},
+        setpointsLimit: {
+            minHeatSetpointLimit: {min: 5, max: 15, step: 0.1},
+            maxHeatSetpointLimit: {min: 20, max: 45, step: 0.1},
+        },
+        runningState: {values: ["idle", "heat"]},
+        setpoints: {values: {occupiedHeatingSetpoint: {min: 5, max: 45, step: 0.1}}},
+        systemMode: {values: ["off", "heat"]},
+        programmingOperationMode: {values: programmingOperationModes},
+        weeklySchedule: {values: ["heat"]},
+    }),
+    {
+        configure: [m.setupConfigureForReporting("hvacThermostat", "programingOperMode", {config: {min: 0, max: 3600, change: 0}})],
+        isModernExtend: true,
+    },
+    osThermostatScheduleText(true),
+    m.numeric({
+        name: "outdoor_temperature",
+        access: "STATE_GET",
+        cluster: "hvacThermostat",
+        attribute: "outdoorTemp",
+        reporting: {min: 0, max: 3600, change: 10},
+        unit: "°C",
+        scale: 100,
+        description: "Current temperature measured from the floor outer sensor",
+    }),
+    m.enumLookup({
+        name: "keypad_lockout",
+        lookup: {unlock: 0, lock_ex_on_off: 1, lock_full: 2},
+        cluster: "hvacUserInterfaceCfg",
+        attribute: "keypadLockout",
+        description: "Keypad lockout mode",
+        entityCategory: "config",
+    }),
+    m.enumLookup<"hvacThermostat", SlackyDiyThermostat>({
+        name: "sensor_used",
+        lookup: {in: 0, out: 1, all: 2},
+        cluster: "hvacThermostat",
+        attribute: "sensorUsed",
+        reporting: {min: 0, max: 3600, change: 1},
+        description: "Select temperature sensor to use",
+        entityCategory: "config",
+    }),
+    m.numeric({
+        name: "dead_band",
+        cluster: "hvacThermostat",
+        attribute: "minSetpointDeadBand",
+        unit: "°C",
+        scale: 10,
+        valueMin: 0.5,
+        valueMax: 2.5,
+        valueStep: 0.1,
+        description: "The delta between temperature to trigger activity",
+        entityCategory: "config",
+    }),
+    m.numeric<"hvacThermostat", SlackyDiyThermostat>({
+        name: "external_temperature_calibration",
+        cluster: "hvacThermostat",
+        attribute: "extTempCalibration",
+        unit: "°C",
+        scale: 10,
+        valueMin: -9,
+        valueMax: 9,
+        valueStep: 0.1,
+        description: "Offset to add/subtract to the external temperature",
+        entityCategory: "config",
+    }),
+    m.numeric({
+        name: "brightness",
+        cluster: "genLevelCtrl",
+        attribute: "currentLevel",
+        endpointNames: ["1", "2"],
+        reporting: {min: 5, max: 3600, change: 1},
+        valueMin: 0,
+        valueMax: 8,
+        description: ["Brightness level 6:00-22:00 (day)", "Brightness level 22:00-6:00 (night)"],
+        entityCategory: "config",
+        // `currentLevel` is not writable
+        tzConvertSet: async (entity, key, value, meta) => {
+            utils.assertNumber(value, key);
+            await entity.command("genLevelCtrl", "moveToLevelWithOnOff", {level: value, transtime: 0, optionsMask: 0, optionsOverride: 0});
+            return {state: {[key]: value}};
+        },
+    }),
+    ...(alarms ? osThermostatAlarms() : []),
+];
+
+const osThermostatAlarms = (): ModernExtend[] => [
+    {
+        exposes: [e.text("fault", ea.STATE).withDescription("Active thermostat faults (sensor errors or temperature range)")],
+        fromZigbee: [fzLocal.thermostat_alarm, fzLocal.thermostat_alarm_count],
+        isModernExtend: true,
+    },
+    m.numeric({
+        name: "alarm_count",
+        access: "STATE_GET",
+        cluster: "genAlarms",
+        attribute: "alarmCount",
+        description: "Number of active thermostat alarms",
+        entityCategory: "diagnostic",
+    }),
+];
+
+const osThermostatScheduleDays = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+const osThermostatScheduleText = (fetch = false): ModernExtend => {
+    const result: ModernExtend = {
+        exposes: osThermostatScheduleDays.map((day) =>
+            e.text(`schedule_${day}`, ea.STATE).withDescription(`${day.charAt(0).toUpperCase() + day.slice(1)}'s schedule`),
+        ),
+        fromZigbee: [fzLocal.thermostat_schedule],
+        isModernExtend: true,
+    };
+
+    if (fetch) {
+        result.configure = [
+            async (device) => {
+                const endpoint = device.getEndpoint(1);
+                await endpoint.command("hvacThermostat", "getWeeklySchedule", {daystoreturn: 0xff, modetoreturn: 1});
+            },
+        ];
+    }
+
+    return result;
+};
+
 export const definitions: DefinitionWithExtend[] = [
     {
         zigbeeModel: ["Tuya_CO2Sensor_r01"],
@@ -1396,7 +1627,7 @@ export const definitions: DefinitionWithExtend[] = [
                 reporting: ppmReporting,
                 unit: "ppm",
                 scale: 0.000001,
-                precision: 2,
+                precision: 3,
                 description: "Measured VOC value",
             }),
             m.temperature(),
@@ -3156,6 +3387,7 @@ export const definitions: DefinitionWithExtend[] = [
     {
         zigbeeModel: ["AirQ_Monitor_S01"],
         model: "AirQ_Monitor_S01",
+        version: "0.0.1",
         vendor: "Slacky-DIY",
         description: "Air quality monitor",
         configure: async (device, coordinatorEndpoint, logger) => {
@@ -7239,6 +7471,135 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Actions switch",
             }),
         ],
+        ota: true,
+    },
+    {
+        zigbeeModel: ["Ledron-YK-16-Mod"],
+        model: "Ledron-YK-16-Mod",
+        vendor: "Svetomaniya",
+        description: "Ledron remote control with new firmware",
+        extend: [
+            m.deviceAddCustomCluster("genLevelCtrl", {
+                name: "genLevelCtrl",
+                ID: 0x0008,
+                attributes: {
+                    minLevel: {
+                        name: "minLevel",
+                        ID: 0x0002,
+                        type: 0x20,
+                        write: true,
+                        max: 0xff,
+                    },
+                    maxLevel: {
+                        name: "maxLevel",
+                        ID: 0x0003,
+                        type: 0x20,
+                        write: true,
+                        max: 0xff,
+                    },
+                    nightLevel: {
+                        name: "nightLevel",
+                        ID: 0xf000,
+                        type: 0x20,
+                        write: true,
+                        max: 0xff,
+                    },
+                },
+                commands: {},
+                commandsResponse: {},
+            }),
+            m.deviceEndpoints({
+                endpoints: {
+                    "1": 1,
+                    "2": 2,
+                    "3": 3,
+                    "4": 4,
+                    "5": 5,
+                    "6": 6,
+                    "7": 7,
+                    "8": 8,
+                },
+            }),
+            m.battery({
+                percentageReportingConfig: {min: 3600, max: 14400, change: 0},
+            }),
+            m.commandsOnOff({
+                endpointNames: ["1", "2", "3", "4", "5", "6", "7", "8"],
+            }),
+            m.commandsLevelCtrl({
+                endpointNames: ["1", "2", "3", "4", "5", "6", "7", "8"],
+            }),
+            m.commandsColorCtrl({
+                endpointNames: ["1", "2", "3", "4", "5", "6", "7", "8"],
+            }),
+            m.numeric<"genLevelCtrl">({
+                name: "min_level",
+                endpointNames: ["1", "2", "3", "4", "5", "6", "7", "8"],
+                access: "ALL",
+                cluster: "genLevelCtrl",
+                attribute: "minLevel",
+                valueMin: 1,
+                valueMax: 255,
+                description: "Minimum level when decreasing",
+            }),
+            m.numeric<"genLevelCtrl">({
+                name: "max_level",
+                endpointNames: ["1", "2", "3", "4", "5", "6", "7", "8"],
+                access: "ALL",
+                cluster: "genLevelCtrl",
+                attribute: "maxLevel",
+                valueMin: 1,
+                valueMax: 255,
+                description: "Maximum level when increasing",
+            }),
+            m.numeric<"genLevelCtrl", SlackyDiyLevel>({
+                name: "night_level",
+                endpointNames: ["1", "2", "3", "4", "5", "6", "7", "8"],
+                access: "ALL",
+                cluster: "genLevelCtrl",
+                attribute: "nightLevel",
+                valueMin: 1,
+                valueMax: 20,
+                description: "Night level in %",
+            }),
+        ],
+        meta: {},
+        ota: true,
+    },
+    {
+        zigbeeModel: ["OS_Thermostat_r01", "OS_Thermostat_r02", "OS_Thermostat_r03", "OS_Thermostat_r05"],
+        model: "OS_Thermostat_r01",
+        vendor: "Slacky-DIY",
+        description: "Open source thermostat based on Tuya",
+        whiteLabel: [
+            {model: "OS_Thermostat_r02", fingerprint: [{modelID: "OS_Thermostat_r02"}]},
+            {model: "OS_Thermostat_r03", fingerprint: [{modelID: "OS_Thermostat_r03"}]},
+            {model: "OS_Thermostat_r05", fingerprint: [{modelID: "OS_Thermostat_r05"}]},
+        ],
+        extend: osThermostat(["setpoint", "schedule", "eco", "schedule_with_eco"]),
+        ota: true,
+    },
+    {
+        zigbeeModel: ["OS_Thermostat_rK1"],
+        model: "OS_Thermostat_rK1",
+        vendor: "Slacky-DIY",
+        description: "Open source thermostat with external relay based on Tuya",
+        extend: [
+            ...osThermostat(["setpoint", "schedule", "eco", "schedule_with_eco"]),
+            m.onOff({
+                powerOnBehavior: false,
+                endpointNames: ["1", "2"],
+                description: "External relay control (1) and its configuration (2)",
+            }),
+        ],
+        ota: true,
+    },
+    {
+        zigbeeModel: ["OS_Thermostat_r0b"],
+        model: "OS_Thermostat_r0b",
+        vendor: "Slacky-DIY",
+        description: "Open source thermostat based on Tuya",
+        extend: osThermostat(["setpoint", "schedule"], {alarms: false}),
         ota: true,
     },
 ];

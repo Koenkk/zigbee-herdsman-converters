@@ -1,14 +1,111 @@
+import {Zcl} from "zigbee-herdsman";
 import * as fz from "../converters/fromZigbee";
 import * as tz from "../converters/toZigbee";
 import * as exposes from "../lib/exposes";
 import * as legacy from "../lib/legacy";
+import {logger} from "../lib/logger";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
+import * as globalStore from "../lib/store";
 import * as tuya from "../lib/tuya";
-import type {DefinitionWithExtend} from "../lib/types";
+import type {DefinitionWithExtend, Fz, Tz, Zh} from "../lib/types";
+import * as utils from "../lib/utils";
 
+const NS = "zhc:lonsonho";
 const e = exposes.presets;
 const ea = exposes.access;
+
+// The QS-Zigbee-C03 (_TZ3210_ol1uhvza) ignores an intermediate target when its current position attribute is stale
+// and restores the old position after reporting STOP. Prime the start position before moving and write back the target once stopped.
+// https://github.com/Koenkk/zigbee-herdsman-converters/pull/13286
+// currentPositionLiftPercentage is read-only in the ZCL spec, so zigbee-herdsman rejects writes by name before sending them.
+// Write it by attribute ID instead. https://github.com/Koenkk/zigbee2mqtt/issues/33911
+const qsZigbeeC03PositionKey = "qs_zigbee_c03_position";
+const qsZigbeeC03PositionUnwritableKey = "qs_zigbee_c03_position_unwritable";
+
+const qsZigbeeC03WritePosition = async (endpoint: Zh.Endpoint, position: number, options: ReturnType<typeof utils.getOptions>) =>
+    await endpoint.write(
+        "closuresWindowCovering",
+        {[Zcl.Clusters.closuresWindowCovering.attributes.currentPositionLiftPercentage.ID]: {value: position, type: Zcl.DataType.UINT8}},
+        options,
+    );
+
+const qsZigbeeC03ClearPosition = (entity: Zh.Endpoint | Zh.Group) => {
+    for (const endpoint of utils.isGroup(entity) ? entity.members : [entity]) {
+        clearTimeout(globalStore.getValue(endpoint, qsZigbeeC03PositionKey)?.timer);
+        globalStore.clearValue(endpoint, qsZigbeeC03PositionKey);
+    }
+};
+
+const qsZigbeeC03Tz = {
+    cover_state: {
+        ...tz.cover_state,
+        convertSet: async (entity, key, value, meta) => {
+            qsZigbeeC03ClearPosition(entity);
+            return await tz.cover_state.convertSet(entity, key, value, meta);
+        },
+    } satisfies Tz.Converter,
+    cover_position_tilt: {
+        ...tz.cover_position_tilt,
+        convertSet: async (entity, key, value, meta) => {
+            qsZigbeeC03ClearPosition(entity);
+            const start = meta.state.position;
+            if (
+                meta.device?.manufacturerName === "_TZ3210_ol1uhvza" &&
+                key === "position" &&
+                utils.isEndpoint(entity) &&
+                utils.isNumber(value) &&
+                utils.isNumber(start) &&
+                value > 0 &&
+                value < 100
+            ) {
+                // Repeating the current target can result in a nearly full travel move.
+                if (value === start) return {state: {position: value}};
+                const invert = !(utils.getMetaValue(entity, meta.mapped, "coverInverted", "allEqual", false)
+                    ? !meta.options.invert_cover
+                    : meta.options.invert_cover);
+                const raw = (position: number) => (invert ? 100 - position : position);
+                if (!globalStore.getValue(entity, qsZigbeeC03PositionUnwritableKey)) {
+                    try {
+                        await qsZigbeeC03WritePosition(entity, raw(start), utils.getOptions(meta.mapped, entity));
+                        globalStore.putValue(entity, qsZigbeeC03PositionKey, {target: raw(value), moved: false});
+                    } catch (error) {
+                        // Priming is only a workaround, it must never block the move itself.
+                        if (error instanceof Zcl.StatusError) globalStore.putValue(entity, qsZigbeeC03PositionUnwritableKey, true);
+                        logger.debug(`Failed to prime position, moving without it: ${error}`, NS);
+                    }
+                }
+            }
+            try {
+                return await tz.cover_position_tilt.convertSet(entity, key, value, meta);
+            } catch (error) {
+                qsZigbeeC03ClearPosition(entity);
+                throw error;
+            }
+        },
+    } satisfies Tz.Converter,
+};
+
+const qsZigbeeC03Fz = {
+    cover_position_tilt: {
+        ...fz.cover_position_tilt,
+        convert: (model, msg, publish, options, meta) => {
+            const pending = globalStore.getValue(msg.endpoint, qsZigbeeC03PositionKey);
+            const moving = msg.data.tuyaMovingState;
+            if (pending && (moving === 0 || moving === 2)) {
+                pending.moved = true;
+            } else if (pending?.moved && moving === 1 && !pending.timer) {
+                pending.timer = setTimeout(() => {
+                    qsZigbeeC03ClearPosition(msg.endpoint);
+                    qsZigbeeC03WritePosition(msg.endpoint, pending.target, utils.getOptions(model, msg.endpoint)).catch((error) =>
+                        logger.warning(`Failed to correct position: ${error}`, NS),
+                    );
+                }, 1000);
+            }
+            return fz.cover_position_tilt.convert(model, msg, publish, options, meta);
+        },
+    } satisfies Fz.Converter<"closuresWindowCovering", tuya.TuyaClosuresWindowCovering, ["attributeReport", "readResponse"]>,
+};
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -238,8 +335,8 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Lonsonho",
         description: "Curtain/blind motor controller",
         extend: [tuya.clusters.addTuyaClosuresWindowCoveringCluster(), tuya.modernExtend.tuyaCoverSwitchType()],
-        fromZigbee: [fz.cover_position_tilt, tuya.fz.cover_options],
-        toZigbee: [tz.cover_state, tz.cover_position_tilt, tuya.tz.cover_calibration, tuya.tz.cover_reversal],
+        fromZigbee: [qsZigbeeC03Fz.cover_position_tilt, tuya.fz.cover_options],
+        toZigbee: [qsZigbeeC03Tz.cover_state, qsZigbeeC03Tz.cover_position_tilt, tuya.tz.cover_calibration, tuya.tz.cover_reversal],
         meta: {coverInverted: true},
         exposes: [
             e.cover_position(),

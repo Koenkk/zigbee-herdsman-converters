@@ -767,12 +767,16 @@ export const definitions: DefinitionWithExtend[] = [
         model: "EMIZB-132",
         vendor: "Develco",
         description: "Wattle AMS HAN power-meter sensor",
-        version: "0.0.1",
+        version: "0.0.2",
         ota: true,
         extend: [
             develcoModernExtend.addCustomDevelcoSeMeteringCluster(),
             develcoModernExtend.addCustomClusterManuSpecificDevelcoGenBasic(),
             develcoModernExtend.readGenBasicPrimaryVersions(),
+            m.quirkAddEndpointCluster({
+                endpointID: 2,
+                inputClusters: ["haElectricalMeasurement"],
+            }),
             m.numeric<"haElectricalMeasurement", undefined>({
                 name: "power",
                 cluster: "haElectricalMeasurement",
@@ -822,6 +826,7 @@ export const definitions: DefinitionWithExtend[] = [
         zigbeeModel: ["SMSZB-120", "GWA1512_SmokeSensor"],
         model: "SMSZB-120",
         vendor: "Develco",
+        version: "0.0.1",
         description: "Smoke detector with siren",
         whiteLabel: [
             {vendor: "Frient", model: "94430", description: "Smart Intelligent Smoke Alarm"},
@@ -832,7 +837,7 @@ export const definitions: DefinitionWithExtend[] = [
             develcoModernExtend.addCustomClusterManuSpecificDevelcoGenBasic(),
             develcoModernExtend.readGenBasicPrimaryVersions(),
             develcoModernExtend.faultStatus(),
-            develcoModernExtend.temperature({endpointNames: ["38"]}),
+            develcoModernExtend.temperature(),
             m.battery({
                 voltageToPercentage: {min: 2500, max: 3000},
                 percentage: true,
@@ -844,7 +849,6 @@ export const definitions: DefinitionWithExtend[] = [
             m.iasZoneAlarm({
                 zoneType: "smoke",
                 zoneAttributes: ["alarm_1", "battery_low", "supervision_reports", "restore_reports", "test"],
-                zoneStatusReporting: true,
             }),
             m.iasWarning({reversePayload: true, maxDuration: {min: 0, max: 600}}),
         ],
@@ -899,7 +903,7 @@ export const definitions: DefinitionWithExtend[] = [
             develcoModernExtend.addCustomClusterManuSpecificDevelcoGenBasic(),
             develcoModernExtend.readGenBasicPrimaryVersions(),
             develcoModernExtend.faultStatus(),
-            m.temperature({endpointNames: ["38"]}),
+            develcoModernExtend.temperature(),
             m.battery({
                 voltageToPercentage: {min: 2500, max: 3000},
                 percentage: true,
@@ -1128,6 +1132,31 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
+        zigbeeModel: ["ZHOT201", "ZHOT101 - ZigBee Occupancy, Temperature & Light Sensor"],
+        model: "ZHOT201",
+        vendor: "Develco",
+        description: "Motion, temperature and illuminance sensor",
+        fromZigbee: [
+            {
+                // Device sends a truncated (3 byte) zone status change notification which zigbee-herdsman can't parse
+                cluster: "ssIasZone",
+                type: ["raw"],
+                convert: (model, msg, publish, options, meta) => {
+                    const data = msg.data;
+                    if (data.length !== 6 || data[2] !== 0x00) return;
+                    const zoneStatus = data.readUInt16LE(3);
+                    return {tamper: (zoneStatus & 0x04) > 0, battery_low: (zoneStatus & 0x08) > 0};
+                },
+            } satisfies Fz.Converter<"ssIasZone", undefined, ["raw"]>,
+        ],
+        extend: [
+            m.occupancy({pirConfig: ["otu_delay", "uto_delay", "uto_threshold"]}),
+            m.temperature(),
+            m.illuminance(),
+            m.iasZoneAlarm({zoneType: "generic", zoneAttributes: ["tamper", "battery_low"]}),
+        ],
+    },
+    {
         whiteLabel: [{vendor: "Frient", model: "MOSZB-153", description: "Motion Sensor 2 Pet"}],
         zigbeeModel: ["MOSZB-153"],
         model: "MOSZB-153",
@@ -1319,7 +1348,7 @@ export const definitions: DefinitionWithExtend[] = [
             develcoModernExtend.addCustomClusterManuSpecificDevelcoGenBasic(),
             develcoModernExtend.addCustomClusterManuSpecificDevelcoAirQuality(),
             develcoModernExtend.readGenBasicPrimaryVersions(),
-            develcoModernExtend.voc(),
+            develcoModernExtend.voc({maxPpb: 60000}),
             develcoModernExtend.airQuality(),
             develcoModernExtend.temperature(),
             m.humidity(),

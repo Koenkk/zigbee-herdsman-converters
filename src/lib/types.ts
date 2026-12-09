@@ -137,6 +137,8 @@ export interface DefinitionMeta {
      */
     timeout?: number;
     tuyaSendCommand?: "sendData" | "dataRequest";
+    /** Keep color temperature in mireds in tuya.tz.led_control instead of scaling it to 0-254. */
+    tuyaColorTempInMireds?: boolean;
     /**
      * Set cover state based on tilt
      */
@@ -497,6 +499,7 @@ export type LevelConfigFeatures = (
     | "on_transition_time"
     | "off_transition_time"
     | "execute_if_off"
+    | "dim_to_warm"
     | "on_level"
     | "current_level_startup"
 )[];

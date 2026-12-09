@@ -15,7 +15,7 @@ import {getLabelFromName} from "./utils";
 
 export type Feature = Numeric | Binary | Enum | Composite | List | Text;
 export interface HomeAssistant {
-    type?: "infrared" | "button" | "valve" | "siren";
+    type?: "infrared" | "button" | "valve" | "siren" | "light";
     schema?: "emitter" | "receiver";
     entityCategory?: "config" | "diagnostic";
     deviceClass?: string;
@@ -412,6 +412,7 @@ export class Light extends Base {
             "on_transition_time",
             "off_transition_time",
             "execute_if_off",
+            "dim_to_warm",
             "on_level",
             "current_level_startup",
         ],
@@ -449,6 +450,13 @@ export class Light extends Base {
                 new Binary("execute_if_off", access.ALL, true, false).withDescription(
                     'this setting can affect the "on_level", "current_level_startup" or "brightness" setting',
                 ),
+            );
+        }
+        if (features.includes("dim_to_warm") && this.features.some((f) => f.name === "color_temp")) {
+            levelConfig = levelConfig.withFeature(
+                new Binary("dim_to_warm", access.ALL, true, false)
+                    .withLabel("Dim to warm")
+                    .withDescription("When enabled, a brightness change in color temperature mode also changes the color temperature"),
             );
         }
         if (features.includes("on_level")) {

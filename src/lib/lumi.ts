@@ -1,7 +1,10 @@
 import {Buffer} from "node:buffer";
 import {Zcl} from "zigbee-herdsman";
+import type {Cluster} from "zigbee-herdsman/dist/zspec/zcl/definition/tstype";
 import * as fz from "../converters/fromZigbee";
 import * as tz from "../converters/toZigbee";
+import * as libColor from "./color";
+import type {ThermostatFanMode, ThermostatSystemMode} from "./constants";
 import * as exposes from "./exposes";
 import {logger} from "./logger";
 import * as modernExtend from "./modernExtend";
@@ -11,12 +14,14 @@ import type {
     BatteryNonLinearVoltage,
     Configure,
     Definition,
+    DefinitionExposesFunction,
     Expose,
     Fz,
     KeyValue,
     KeyValueAny,
     KeyValueNumberString,
     ModernExtend,
+    OnEvent,
     Range,
     Tz,
     Zh,
@@ -29,9 +34,11 @@ import {
     batteryVoltageToPercentage,
     calibrateAndPrecisionRoundOptions,
     getFromLookup,
+    getFromLookupByValue,
     getKey,
     getOptions,
     hasAlreadyProcessedMessage,
+    isDummyDevice,
     isObject,
     isString,
     noOccupancySince,
@@ -49,6 +56,18 @@ const ea = exposes.access;
 const ZNCLBL01LM_RUNNING_STORE_KEY = "ZNCLBL01LM_running";
 const ZNCLBL01LM_TERMINAL_POSITION_STORE_KEY = "ZNCLBL01LM_terminal_position";
 const ZNCLBL01LM_TERMINAL_TARGET_POSITION_STORE_KEY = "ZNCLBL01LM_terminal_target_position";
+
+/**
+ * Aqara LLKZMK12LM firmware 33 (date code 20250917) and newer report energy (0x95) in kWh,
+ * older firmware (e.g. 27, date code 20230606) reports it in Wh.
+ * `dateCode` is checked too because it is re-read after an OTA update, `applicationVersion` only on interview.
+ * https://github.com/Koenkk/zigbee2mqtt/issues/22148
+ * https://github.com/Koenkk/zigbee2mqtt/issues/31471
+ */
+const llkzmk12lmReportsEnergyInKwh = (device: Zh.Device) => {
+    const dateCode = /^\d{8}/.exec(device.dateCode ?? "")?.[0];
+    return (device.applicationVersion ?? 0) >= 33 || (dateCode !== undefined && dateCode >= "20250917");
+};
 
 declare type Day = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
 
@@ -235,7 +254,8 @@ export const numericAttributes2Payload = async (
                 payload.voltage = value;
                 if (model.meta?.battery?.voltageToPercentage) {
                     assertNumber(value);
-                    payload.battery = batteryVoltageToPercentage(value, model.meta.battery.voltageToPercentage);
+                    const r = options?.battery_voltage_range;
+                    payload.battery = batteryVoltageToPercentage(value, isValidBatteryVoltageRange(r) ? r : model.meta.battery.voltageToPercentage);
                 }
                 break;
             case "2":
@@ -245,7 +265,9 @@ export const numericAttributes2Payload = async (
                 }
                 break;
             case "3":
-                if (["WXCJKG11LM", "WXCJKG12LM", "WXCJKG13LM", "MCCGQ14LM", "GZCGQ01LM", "JY-GZ-01AQ", "CTP-R01"].includes(model.model)) {
+                if (
+                    ["WXCJKG11LM", "WXCJKG12LM", "WXCJKG13LM", "MCCGQ13LM", "MCCGQ14LM", "GZCGQ01LM", "JY-GZ-01AQ", "CTP-R01"].includes(model.model)
+                ) {
                     // The temperature value is constant 25 °C and does not change, so we ignore it
                     // https://github.com/Koenkk/zigbee2mqtt/issues/11126
                     // https://github.com/Koenkk/zigbee-herdsman-converters/pull/3585
@@ -322,7 +344,7 @@ export const numericAttributes2Payload = async (
             case "13":
                 if (["ZNXDD01LM"].includes(model.model)) {
                     // We don't know what the value means for these devices.
-                } else if (["ZNCLBL01LM", "PS-S04D"].includes(model.model)) {
+                } else if (["ZNCLBL01LM", "PS-S04D", "TH-S04D"].includes(model.model)) {
                     // Overwrite version advertised by `genBasic` and `genOta` with correct version:
                     // https://github.com/Koenkk/zigbee2mqtt/issues/15745
                     assertNumber(value);
@@ -386,8 +408,11 @@ export const numericAttributes2Payload = async (
                     // https://github.com/Koenkk/zigbee2mqtt/issues/33001
                 } else if (["RTCGQ15LM"].includes(model.model)) {
                     payload.occupancy = value;
+                } else if (["TH-S04D"].includes(model.model)) {
+                    // Temperature x 100, already reported by msTemperatureMeasurement.
                 } else if (["PS-S04D"].includes(model.model)) {
-                    payload.presence = value === 1;
+                    // Not the live presence: it stays 0 while the device reports presence via 0x0142, which would
+                    // overwrite it whenever the 0x00F7 struct is read (fp300BatteryPoll). Presence comes from 0x0142.
                 } else if (["WSDCGQ01LM", "WSDCGQ11LM", "WSDCGQ12LM", "VOCKQJK11LM"].includes(model.model)) {
                     // https://github.com/Koenkk/zigbee2mqtt/issues/798
                     // Sometimes the sensor publishes non-realistic vales, filter these
@@ -514,7 +539,7 @@ export const numericAttributes2Payload = async (
                     // const color_temp_min = (value & 0xffff); // 2700
                     // const color_temp_max = (value >> 16) & 0xffff; // 6500
                 } else if (["PS-S04D"].includes(model.model)) {
-                    payload.pir_detection = value === 1;
+                    // Not the live PIR state (same as tag 100 above). PIR detection comes from 0x014D.
                 }
                 break;
             case "105":
@@ -553,9 +578,8 @@ export const numericAttributes2Payload = async (
             case "149":
                 assertNumber(value);
                 payload.energy = value; // 0x95
-                if (["LLKZMK12LM"].includes(model.model)) {
-                    assertNumber(payload.energy);
-                    payload.energy = payload.energy / 1000;
+                if (["LLKZMK12LM"].includes(model.model) && !llkzmk12lmReportsEnergyInKwh(meta.device)) {
+                    payload.energy = value / 1000;
                 }
                 // Consumption is deprecated
                 payload.consumption = payload.energy;
@@ -591,11 +615,17 @@ export const numericAttributes2Payload = async (
                     // We don't know what the value means for these devices.
                 }
                 break;
+            case "155":
+                if (["SP-EUC01"].includes(model.model)) {
+                    // Same value as attribute 0x0207 (519), but sent periodically in the 0x00F7 struct
+                    payload.consumer_connected = value === 1;
+                }
+                break;
             case "159":
                 if (["JT-BZ-01AQ/A"].includes(model.model)) {
                     payload.gas_sensitivity = getFromLookup(value, {1: "15%LEL", 2: "10%LEL"});
                 } else if (["MCCGQ13LM"].includes(model.model)) {
-                    payload.detection_distance = getFromLookup(value, {1: "10mm", 2: "20mm", 3: "30mm"});
+                    payload.detection_distance = getKey(p1DetectionDistanceLookup, value);
                 }
                 break;
             case "160":
@@ -990,7 +1020,11 @@ export const numericAttributes2Payload = async (
                 break;
             case "mode":
                 assertNumber(value);
-                payload.operation_mode = ["command", "event"][value];
+                if (model.model === "KD-R01D") {
+                    payload.event_mode = ["command", "event"][value];
+                } else {
+                    payload.operation_mode = ["command", "event"][value];
+                }
                 break;
             case "modelId":
                 // We ignore it, but we add it here to not shown an unknown key in the log
@@ -1825,7 +1859,7 @@ export const trv = {
  * Converts RGB (0-255) to CIE xy color space
  * Used for Aqara RGB devices that require xy format
  */
-function lumiRgbToXY(r: number, g: number, b: number): {x: number; y: number} {
+export function lumiRgbToXY(r: number, g: number, b: number): {x: number; y: number} {
     let red = r / 255.0;
     let green = g / 255.0;
     let blue = b / 255.0;
@@ -2059,6 +2093,1049 @@ export const manufacturerCode = 0x115f; // TODO: from Zcl
 const manufacturerOptions = {
     lumi: {manufacturerCode: manufacturerCode, disableDefaultResponse: true},
 };
+const p1DetectionDistanceLookup = {"10mm": 1, "20mm": 2, "30mm": 3} as const;
+const isValidBatteryVoltageRange = (r: unknown): r is BatteryLinearVoltage =>
+    isObject(r) && typeof r.min === "number" && typeof r.max === "number" && r.min < r.max;
+
+/** Closest point inside the gamut of the plug indicator light (measured: sRGB primaries), it stays dark for colours outside it. */
+function clampToIndicatorGamut(xy: {x: number; y: number}): {x: number; y: number} {
+    const gamut = [
+        {x: 0.64, y: 0.33},
+        {x: 0.3, y: 0.6},
+        {x: 0.15, y: 0.06},
+    ];
+    let closest = xy;
+    let closestDistance = Number.POSITIVE_INFINITY;
+    for (const [i, p] of gamut.entries()) {
+        const q = gamut[(i + 1) % gamut.length];
+        const dx = q.x - p.x;
+        const dy = q.y - p.y;
+        // Only edges the colour is outside of, none means it is inside the gamut
+        if (dx * (xy.y - p.y) - dy * (xy.x - p.x) >= 0) continue;
+        const t = Math.min(1, Math.max(0, ((xy.x - p.x) * dx + (xy.y - p.y) * dy) / (dx * dx + dy * dy)));
+        const c = {x: precisionRound(p.x + t * dx, 4), y: precisionRound(p.y + t * dy, 4)};
+        const distance = (c.x - xy.x) ** 2 + (c.y - xy.y) ** 2;
+        if (distance < closestDistance) {
+            closest = c;
+            closestDistance = distance;
+        }
+    }
+    return closest;
+}
+
+/** `fz.brightness` and `fz.color_colortemp` only postfix their properties with the endpoint name (`_led`) for `meta.multiEndpoint`. */
+const withMultiEndpoint = (model: Definition): Definition => ({...model, meta: {...model.meta, multiEndpoint: true}});
+
+// Aqara FP400 (lumi.models.4447_8295) ---------------------------------------------------------------------------------
+// The FP400 keeps its radar settings in three manufacturer clusters (0xFC0A configuration, 0xFC0B people and zones,
+// 0xFC0C positions) and its sensitivity in 0x0080. Their ids are shared with the sensor's Matter firmware, whose names
+// are used here. Endpoint 1 is the room, 2 the light sensor and 3-10 the sensor's own detection zones. The sensor also
+// sends manufacturer-specific global commands that herdsman cannot parse, so they arrive as raw frames: 0x8A carries
+// attribute records laid out as in Report Attributes, 0x8B events (learning result, movement, positions).
+
+export interface AqaraFp400Config {
+    attributes: {
+        installationMode: number;
+        sideInstallation: number;
+        installationHeight: number;
+        installationHeightMin: number;
+        installationHeightMax: number;
+        installationStatus: number;
+        installationAngle: number;
+        zones: unknown[];
+        entryExitRegion: Buffer;
+        interferenceRegion: Buffer;
+        monitoringRegion: Buffer;
+        humanCountEnabled: number;
+        aiHighPrecision: number;
+        aiAdaptiveSensitivity: number;
+        aiEntryExitRecognition: number;
+        aiInterferenceRecognition: number;
+        coordinateReverse: number;
+        detectionDirection: number;
+        proximityDistance: number;
+    };
+    commands: {
+        startLearning: Record<string, never>;
+        appendZone: {zone: {elmType: number; elmVal: unknown}[]};
+        updateZone: {zone: {elmType: number; elmVal: unknown}[]};
+        removeZone: {zoneId: number};
+    };
+    commandResponses: {appendZoneResponse: {status: number}; updateZoneResponse: {status: number}; removeZoneResponse: {status: number}};
+}
+export interface AqaraFp400Radar {
+    attributes: {childEndpointList: number[]; zoneId: number; humanCount: number};
+    commands: never;
+    commandResponses: never;
+}
+export interface AqaraFp400Location {
+    attributes: {activityState: number};
+    commands: {subscribeLocationData: {timeout: number}};
+    commandResponses: never;
+}
+export interface AqaraFp400Sensitivity {
+    attributes: {presenceSensitivity: number};
+    commands: never;
+    commandResponses: never;
+}
+
+type Fp400ClusterName = "aqaraFp400Config" | "aqaraFp400Radar" | "aqaraFp400Location" | "aqaraFp400Sensitivity";
+
+const fp400Clusters: Record<Fp400ClusterName, Cluster> = {
+    aqaraFp400Config: {
+        name: "aqaraFp400Config",
+        ID: 0xfc0a,
+        manufacturerCode,
+        attributes: {
+            installationMode: {name: "installationMode", ID: 0x0000, type: Zcl.DataType.ENUM8, write: true, max: 2},
+            sideInstallation: {name: "sideInstallation", ID: 0x0002, type: Zcl.DataType.ENUM8, write: true, max: 3},
+            installationHeight: {name: "installationHeight", ID: 0x0004, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+            installationHeightMin: {name: "installationHeightMin", ID: 0x0005, type: Zcl.DataType.UINT16},
+            installationHeightMax: {name: "installationHeightMax", ID: 0x0006, type: Zcl.DataType.UINT16},
+            installationStatus: {name: "installationStatus", ID: 0x0007, type: Zcl.DataType.ENUM8},
+            installationAngle: {name: "installationAngle", ID: 0x0008, type: Zcl.DataType.UINT8},
+            zones: {name: "zones", ID: 0x0010, type: Zcl.DataType.ARRAY},
+            entryExitRegion: {name: "entryExitRegion", ID: 0x0012, type: Zcl.DataType.OCTET_STR, write: true},
+            interferenceRegion: {name: "interferenceRegion", ID: 0x0013, type: Zcl.DataType.OCTET_STR, write: true},
+            monitoringRegion: {name: "monitoringRegion", ID: 0x0014, type: Zcl.DataType.OCTET_STR, write: true},
+            humanCountEnabled: {name: "humanCountEnabled", ID: 0x0023, type: Zcl.DataType.BOOLEAN, write: true},
+            aiHighPrecision: {name: "aiHighPrecision", ID: 0x0029, type: Zcl.DataType.BOOLEAN, write: true},
+            aiAdaptiveSensitivity: {name: "aiAdaptiveSensitivity", ID: 0x002a, type: Zcl.DataType.BOOLEAN, write: true},
+            aiEntryExitRecognition: {name: "aiEntryExitRecognition", ID: 0x002b, type: Zcl.DataType.BOOLEAN, write: true},
+            aiInterferenceRecognition: {name: "aiInterferenceRecognition", ID: 0x002c, type: Zcl.DataType.BOOLEAN, write: true},
+            coordinateReverse: {name: "coordinateReverse", ID: 0x002d, type: Zcl.DataType.ENUM8, write: true, max: 2},
+            detectionDirection: {name: "detectionDirection", ID: 0x002e, type: Zcl.DataType.ENUM8, write: true, max: 1},
+            proximityDistance: {name: "proximityDistance", ID: 0x002f, type: Zcl.DataType.ENUM8, write: true, max: 2},
+        },
+        commands: {
+            startLearning: {name: "startLearning", ID: 0x03, parameters: []},
+            appendZone: {name: "appendZone", ID: 0x04, response: 0x05, parameters: [{name: "zone", type: Zcl.DataType.STRUCT}]},
+            updateZone: {name: "updateZone", ID: 0x06, response: 0x07, parameters: [{name: "zone", type: Zcl.DataType.STRUCT}]},
+            removeZone: {name: "removeZone", ID: 0x08, response: 0x09, parameters: [{name: "zoneId", type: Zcl.DataType.UINT8}]},
+        },
+        commandsResponse: {
+            appendZoneResponse: {name: "appendZoneResponse", ID: 0x05, parameters: [{name: "status", type: Zcl.DataType.ENUM8}]},
+            updateZoneResponse: {name: "updateZoneResponse", ID: 0x07, parameters: [{name: "status", type: Zcl.DataType.ENUM8}]},
+            removeZoneResponse: {name: "removeZoneResponse", ID: 0x09, parameters: [{name: "status", type: Zcl.DataType.ENUM8}]},
+        },
+    },
+    aqaraFp400Radar: {
+        name: "aqaraFp400Radar",
+        ID: 0xfc0b,
+        manufacturerCode,
+        attributes: {
+            childEndpointList: {name: "childEndpointList", ID: 0x0000, type: Zcl.DataType.ARRAY},
+            zoneId: {name: "zoneId", ID: 0x0001, type: Zcl.DataType.UINT8},
+            humanCount: {name: "humanCount", ID: 0x0002, type: Zcl.DataType.UINT16},
+        },
+        commands: {},
+        commandsResponse: {},
+    },
+    aqaraFp400Location: {
+        name: "aqaraFp400Location",
+        ID: 0xfc0c,
+        manufacturerCode,
+        attributes: {
+            activityState: {name: "activityState", ID: 0x0007, type: Zcl.DataType.ENUM8},
+        },
+        commands: {
+            subscribeLocationData: {name: "subscribeLocationData", ID: 0x00, parameters: [{name: "timeout", type: Zcl.DataType.UINT16}]},
+        },
+        commandsResponse: {},
+    },
+    aqaraFp400Sensitivity: {
+        name: "aqaraFp400Sensitivity",
+        ID: 0x0080,
+        attributes: {presenceSensitivity: {name: "presenceSensitivity", ID: 0x0000, type: Zcl.DataType.UINT8, write: true, max: 2}},
+        commands: {},
+        commandsResponse: {},
+    },
+};
+
+// Sizes of the ZCL types that appear in FP400 structures and attribute records.
+const fp400TypeSizes: Record<number, number> = {
+    [Zcl.DataType.BOOLEAN]: 1,
+    [Zcl.DataType.BITMAP8]: 1,
+    [Zcl.DataType.UINT8]: 1,
+    [Zcl.DataType.UINT16]: 2,
+    [Zcl.DataType.INT8]: 1,
+    [Zcl.DataType.INT16]: 2,
+    [Zcl.DataType.ENUM8]: 1,
+};
+function fp400ReadValue(buffer: Buffer, offset: number, type: number): number {
+    switch (type) {
+        case Zcl.DataType.UINT16:
+            return buffer.readUInt16LE(offset);
+        case Zcl.DataType.INT16:
+            return buffer.readInt16LE(offset);
+        case Zcl.DataType.INT8:
+            return buffer.readInt8(offset);
+        default:
+            return buffer.readUInt8(offset);
+    }
+}
+
+/**
+ * Splits a raw FP400 frame (manufacturer-specific global command from the sensor, manufacturer 0x115F) into its
+ * command id and payload; anything else is undefined.
+ */
+function fp400ParseFrame(data: unknown): {command: number; payload: Buffer} | undefined {
+    if (!Buffer.isBuffer(data) || data.length < 5) return;
+    const frameControl = data[0];
+    // Global frame type, manufacturer specific, server to client.
+    if ((frameControl & 0x03) !== 0 || (frameControl & 0x0c) !== 0x0c || data.readUInt16LE(1) !== manufacturerCode) return;
+    return {command: data[4], payload: data.subarray(5)};
+}
+
+// The attribute records the sensor sends with 0x8A, as captured from an Aqara hub; anything else is not trusted.
+const fp400SyncAttributes: Record<string, Record<number, {type: number; name: string}>> = {
+    msOccupancySensing: {0: {type: Zcl.DataType.BITMAP8, name: "occupancy"}},
+    msIlluminanceMeasurement: {0: {type: Zcl.DataType.UINT16, name: "measuredValue"}},
+    aqaraFp400Radar: {2: {type: Zcl.DataType.UINT16, name: "humanCount"}},
+    aqaraFp400Location: {7: {type: Zcl.DataType.ENUM8, name: "activityState"}},
+};
+
+/** Decodes an 0x8A attribute-sync frame into attribute values by name; undefined unless every record is known and complete. */
+function fp400DecodeAttributeSync(cluster: string | number, data: unknown): KeyValue | undefined {
+    const frame = fp400ParseFrame(data);
+    const schema = fp400SyncAttributes[cluster];
+    if (frame?.command !== 0x8a || !schema || frame.payload.length === 0) return;
+    const values: KeyValue = {};
+    let offset = 0;
+    while (offset < frame.payload.length) {
+        if (offset + 3 > frame.payload.length) return;
+        const attribute = schema[frame.payload.readUInt16LE(offset)];
+        const type = frame.payload[offset + 2];
+        if (!attribute || attribute.type !== type || offset + 3 + fp400TypeSizes[type] > frame.payload.length) return;
+        values[attribute.name] = fp400ReadValue(frame.payload, offset + 3, type);
+        offset += 3 + fp400TypeSizes[type];
+    }
+    return values;
+}
+
+/**
+ * Decodes a position event (0xFC0C, 0x8B event 0): `4C <count u16>`, then per target a structure of typed fields of
+ * which 0 is the id, 1 and 2 are x and y (cm) and 8 is the native zone (0 when in none). Ember coordinators deliver only
+ * the first 80 bytes of a frame (zigbee-herdsman#1886), so targets whose position did not arrive are left out.
+ */
+function fp400DecodeTargets(data: unknown): {id: number; x: number; y: number; zone?: number}[] | undefined {
+    const frame = fp400ParseFrame(data);
+    const payload = frame?.payload;
+    if (frame?.command !== 0x8b || payload.length < 5 || payload.readUInt16LE(0) !== 0 || payload[2] !== Zcl.DataType.STRUCT) return;
+    const targets = [];
+    let offset = 5;
+    for (let i = 0; i < payload.readUInt16LE(3) && offset + 2 <= payload.length; i++) {
+        const fields = payload.readUInt16LE(offset);
+        const values: number[] = [];
+        offset += 2;
+        while (values.length < fields && offset < payload.length) {
+            const size = fp400TypeSizes[payload[offset]];
+            if (size === undefined) return;
+            if (offset + 1 + size > payload.length) break;
+            values.push(fp400ReadValue(payload, offset + 1, payload[offset]));
+            offset += 1 + size;
+        }
+        if (values.length >= 3) targets.push({id: values[0], x: values[1], y: values[2], zone: values[8]});
+        if (values.length < fields) break;
+    }
+    return targets;
+}
+
+/**
+ * Restricts an extend to endpoint 1: endpoints 3-10 repeat some of its clusters for the zones. Its fromZigbee converters
+ * ignore the zone endpoints, and its configure sees endpoint 1 only. zhc reads an attribute at configure on every endpoint
+ * with its cluster, which on firmware 63 meant five room attributes read on eight zone endpoints, some of them timing out
+ * (endpoints 8 and 9 on a new sensor, 2026-11-12).
+ */
+function fp400FromRoom(extend: ModernExtend): ModernExtend {
+    const converters: ModernExtend["fromZigbee"] = extend.fromZigbee?.map((converter) => {
+        const roomConvert: typeof converter.convert = (...args) => {
+            const [, msg] = args;
+            if (msg.endpoint.ID !== 1) return undefined;
+            return converter.convert(...args);
+        };
+        return {...converter, convert: roomConvert};
+    });
+    const configure: Configure[] | undefined = extend.configure?.map(
+        (step) =>
+            (device, ...rest) =>
+                step(fp400RoomView(device), ...rest),
+    );
+    return {...extend, fromZigbee: converters, configure};
+}
+
+/** The device with endpoint 1 as its only endpoint, for configure steps that look for endpoints by cluster. */
+function fp400RoomView(device: Zh.Device): Zh.Device {
+    return new Proxy(device, {
+        get(target, property) {
+            if (property === "endpoints") return target.endpoints.filter((endpoint) => endpoint.ID === 1);
+            const value = Reflect.get(target, property);
+            // Methods run on the device itself, whose private fields a proxy cannot reach. The constructor stays as it is:
+            // zhc tells devices from endpoints by its name.
+            return typeof value === "function" && property !== "constructor" ? value.bind(target) : value;
+        },
+    });
+}
+
+const FP400_ZONE_ENDPOINTS = [3, 4, 5, 6, 7, 8, 9, 10];
+// Named after the Matter enum; only 0, 1, 6 and 7 have been seen over Zigbee.
+const fp400MovementEvents = ["enter", "leave", "left_in", "right_out", "right_in", "left_out", "approach", "away"];
+
+const fp400OccupancyReporting = (maximumReportInterval: number) => [
+    {attribute: "occupancy" as const, minimumReportInterval: 0, maximumReportInterval, reportableChange: 0},
+];
+const fp400LightReporting = (maximumReportInterval: number) => [
+    {attribute: "measuredValue" as const, minimumReportInterval: 10, maximumReportInterval, reportableChange: 5},
+];
+
+/**
+ * The zone endpoints that carry a zone, as endpoint 1 lists them (0xFC0B childEndpointList); undefined when unknown. The
+ * other zone endpoints answer too, with a zone id of their own, so the zone id does not tell.
+ */
+async function fp400ReadZoneEndpoints(device: Zh.Device): Promise<number[] | undefined> {
+    try {
+        const {childEndpointList} = await device
+            .getEndpoint(1)
+            .read<"aqaraFp400Radar", AqaraFp400Radar>("aqaraFp400Radar", ["childEndpointList"], {manufacturerCode});
+        if (Array.isArray(childEndpointList)) return FP400_ZONE_ENDPOINTS.filter((id) => childEndpointList.includes(id));
+    } catch (error) {
+        logger.debug(`FP400 '${device.ieeeAddr}': reading which endpoints carry zones failed (${error})`, NS);
+    }
+    return undefined;
+}
+
+/**
+ * The sensor's reporting table holds five entries. Room presence takes the first (`m.occupancy` on endpoint 1), the light
+ * sensor the next and the zones on `zones` what is left; whatever gets no entry is polled. A zone endpoint that no longer
+ * carries a zone gives its entry back first: a maximum interval of 0xFFFF stops a report. With `zones` unknown, the zones'
+ * entries are left as they are.
+ */
+async function fp400ShareReporting(device: Zh.Device, coordinatorEndpoint: Zh.Endpoint, zones: number[] | undefined) {
+    const before: number[] = (device.meta?.fp400ReportedEndpoints ?? []).filter((id: number) => FP400_ZONE_ENDPOINTS.includes(id));
+    for (const id of zones ? before.filter((id) => !zones.includes(id)) : []) {
+        try {
+            await device.getEndpoint(id).configureReporting("msOccupancySensing", fp400OccupancyReporting(0xffff));
+        } catch (error) {
+            logger.debug(`FP400 '${device.ieeeAddr}': freeing the reporting entry of endpoint ${id} failed (${error})`, NS);
+        }
+    }
+    const reported = zones ? [] : [...before];
+    const report = async (id: number, configure: (endpoint: Zh.Endpoint) => Promise<void>) => {
+        try {
+            await configure(device.getEndpoint(id));
+            reported.push(id);
+        } catch (error) {
+            logger.debug(`FP400 '${device.ieeeAddr}': endpoint ${id} is polled instead of reported (${error})`, NS);
+        }
+    };
+    await report(2, async (light) => {
+        await light.bind("msIlluminanceMeasurement", coordinatorEndpoint);
+        await light.configureReporting("msIlluminanceMeasurement", fp400LightReporting(3600));
+    });
+    for (const id of zones ?? []) {
+        await report(id, async (zone) => {
+            await zone.bind("msOccupancySensing", coordinatorEndpoint);
+            await zone.configureReporting("msOccupancySensing", fp400OccupancyReporting(3600));
+        });
+    }
+    device.meta.fp400ReportedEndpoints = reported;
+    if (zones) device.meta.fp400ReportingZones = zones;
+    device.save();
+}
+
+const fp400ConfigureReporting: Configure = async (device, coordinatorEndpoint) => {
+    await fp400ShareReporting(device, coordinatorEndpoint, await fp400ReadZoneEndpoints(device));
+};
+
+/** The coordinator endpoint the sensor reports to: room presence is bound to it when the sensor is configured. */
+function fp400CoordinatorEndpoint(device: Zh.Device): Zh.Endpoint | undefined {
+    for (const endpoint of device.endpoints) {
+        for (const {target} of endpoint.binds) {
+            if ("getDevice" in target && target.getDevice()?.type === "Coordinator") return target;
+        }
+    }
+    return undefined;
+}
+
+/* ── The sensor's own settings ───────────────────────────────────────────────────────────────────────────────────── */
+
+type Fp400SettingAttribute = keyof AqaraFp400Config["attributes"] | keyof AqaraFp400Sensitivity["attributes"];
+
+interface Fp400SettingSpec {
+    name: string;
+    cluster: "aqaraFp400Config" | "aqaraFp400Sensitivity";
+    attribute: Fp400SettingAttribute;
+    description: string;
+    /** An enumeration, by MQTT value. */
+    values?: Record<string, number>;
+    /** A number: lowest and highest value, and unit. */
+    range?: [number, number, string];
+}
+
+const fp400SettingSpecs: Fp400SettingSpec[] = [
+    {
+        name: "installation_mode",
+        cluster: "aqaraFp400Config",
+        attribute: "installationMode",
+        values: {unknown: 0, wall: 1, ceiling: 2},
+        description: "Whether the sensor hangs on a wall or on the ceiling",
+    },
+    {
+        name: "side_installation",
+        cluster: "aqaraFp400Config",
+        attribute: "sideInstallation",
+        values: {unknown: 0, wall: 1, left_corner: 2, right_corner: 3},
+        description: "On a wall, whether the sensor sits flat on it or across a corner, seen from the room",
+    },
+    {
+        name: "installation_height",
+        cluster: "aqaraFp400Config",
+        attribute: "installationHeight",
+        range: [0, 65535, "mm"],
+        description: "Height of the sensor above the floor; installation_height_min and _max give the range it accepts",
+    },
+    {
+        name: "human_count_enabled",
+        cluster: "aqaraFp400Config",
+        attribute: "humanCountEnabled",
+        description: "Count the people in the room (human_count)",
+    },
+    {
+        name: "ai_high_precision",
+        cluster: "aqaraFp400Config",
+        attribute: "aiHighPrecision",
+        description: "Recognise people with the AI model's higher-precision mode",
+    },
+    {
+        name: "ai_adaptive_sensitivity",
+        cluster: "aqaraFp400Config",
+        attribute: "aiAdaptiveSensitivity",
+        description: "Let the AI model adjust the detection sensitivity to the room",
+    },
+    {
+        name: "ai_entry_exit_recognition",
+        cluster: "aqaraFp400Config",
+        attribute: "aiEntryExitRecognition",
+        description: "Let the AI model find the room's doorways",
+    },
+    {
+        name: "ai_interference_recognition",
+        cluster: "aqaraFp400Config",
+        attribute: "aiInterferenceRecognition",
+        description: "Let the AI model find sources of false movement such as fans",
+    },
+    {
+        name: "coordinate_reverse",
+        cluster: "aqaraFp400Config",
+        attribute: "coordinateReverse",
+        values: {disabled: 0, enabled: 1, auto: 2},
+        description: "Swap left and right in the target positions; auto leaves it to the sensor",
+    },
+    {
+        name: "detection_direction",
+        cluster: "aqaraFp400Config",
+        attribute: "detectionDirection",
+        values: {omnidirectional: 0, left_right: 1},
+        description: "Which movements the sensor reports as actions: left_right adds left_in, left_out, right_in and right_out",
+    },
+    {
+        name: "proximity_distance",
+        cluster: "aqaraFp400Config",
+        attribute: "proximityDistance",
+        values: {far: 0, medium: 1, near: 2},
+        description: "How close someone has to come before the sensor reports them approaching",
+    },
+    {
+        name: "presence_sensitivity",
+        cluster: "aqaraFp400Sensitivity",
+        attribute: "presenceSensitivity",
+        values: {low: 0, medium: 1, high: 2},
+        description: "How readily the sensor takes movement for presence",
+    },
+];
+
+/** The settings, read from endpoint 1 only. */
+function fp400Settings(): ModernExtend[] {
+    const common = {reporting: false, entityCategory: "config"} as const;
+    const extend = (spec: Fp400SettingSpec): ModernExtend => {
+        const base = {
+            name: spec.name,
+            cluster: spec.cluster,
+            attribute: spec.attribute,
+            description: spec.description,
+            ...(spec.cluster === "aqaraFp400Config" ? {zigbeeCommandOptions: {manufacturerCode}} : {}),
+            ...common,
+        };
+        if (spec.values) return modernExtend.enumLookup<string, AqaraFp400Config | AqaraFp400Sensitivity>({...base, lookup: spec.values});
+        if (spec.range) {
+            const [valueMin, valueMax, unit] = spec.range;
+            return modernExtend.numeric<string, AqaraFp400Config | AqaraFp400Sensitivity>({...base, valueMin, valueMax, unit});
+        }
+        return modernExtend.binary<string, AqaraFp400Config | AqaraFp400Sensitivity>({...base, valueOn: ["ON", 1], valueOff: ["OFF", 0]});
+    };
+    return [
+        ...fp400SettingSpecs.map((spec) => fp400FromRoom(extend(spec))),
+        fp400FromRoom(
+            modernExtend.numeric<"msOccupancySensing", undefined>({
+                name: "absence_timeout",
+                cluster: "msOccupancySensing",
+                // Not in the ZCL definition of the cluster.
+                attribute: {ID: 0x0003, type: Zcl.DataType.UINT16},
+                // The sensor reports a minimum of 10 s (absence_timeout_bounds), yet takes 0 like the Aqara app sends.
+                valueMin: 0,
+                valueMax: 300,
+                valueStep: 1,
+                unit: "s",
+                description: "Seconds without any detection before the room is reported empty",
+                ...common,
+            }),
+        ),
+    ];
+}
+
+/**
+ * Room-level additions: the sensor's tilt reading and limits, people count and activity, the absence-timeout bounds,
+ * attribute-sync frames, the pairing initialisation, and polling what is not reported.
+ */
+function fp400Room(): ModernExtend[] {
+    const diagnostic = {zigbeeCommandOptions: {manufacturerCode}, access: "STATE_GET", reporting: false, entityCategory: "diagnostic"} as const;
+    return [
+        modernExtend.enumLookup<"aqaraFp400Config", AqaraFp400Config>({
+            name: "installation_status",
+            lookup: {
+                level_facing_up: 0,
+                level_tilted_facing_up: 1,
+                level_reverse_tilted_facing_up: 2,
+                side_facing_forward: 3,
+                side_reverse_facing_forward: 4,
+                top_facing_down: 5,
+                tilted_facing_down: 6,
+                reverse_tilted_facing_down: 7,
+                invalid: 8,
+            },
+            cluster: "aqaraFp400Config",
+            attribute: "installationStatus",
+            description: "Orientation measured by the sensor's tilt sensor",
+            ...diagnostic,
+        }),
+        modernExtend.numeric<"aqaraFp400Config", AqaraFp400Config>({
+            name: "installation_angle",
+            cluster: "aqaraFp400Config",
+            attribute: "installationAngle",
+            unit: "°",
+            description: "Tilt from horizontal measured by the sensor",
+            ...diagnostic,
+        }),
+        modernExtend.numeric<"aqaraFp400Config", AqaraFp400Config>({
+            name: "installation_height_min",
+            cluster: "aqaraFp400Config",
+            attribute: "installationHeightMin",
+            unit: "mm",
+            description: "Lowest mounting height the sensor accepts (0: it gives no limit)",
+            ...diagnostic,
+        }),
+        modernExtend.numeric<"aqaraFp400Config", AqaraFp400Config>({
+            name: "installation_height_max",
+            cluster: "aqaraFp400Config",
+            attribute: "installationHeightMax",
+            unit: "mm",
+            description: "Highest mounting height the sensor accepts (0: it gives no limit)",
+            ...diagnostic,
+        }),
+        // Both clusters repeat on the zone endpoints, with the zones' own values.
+        fp400FromRoom(
+            modernExtend.numeric<"aqaraFp400Radar", AqaraFp400Radar>({
+                name: "human_count",
+                cluster: "aqaraFp400Radar",
+                attribute: "humanCount",
+                description: "People in the room as the radar counts them; a pet can count too",
+                zigbeeCommandOptions: {manufacturerCode},
+                access: "STATE_GET",
+                reporting: false,
+            }),
+        ),
+        fp400FromRoom(
+            modernExtend.enumLookup<"aqaraFp400Location", AqaraFp400Location>({
+                name: "activity_state",
+                // 0 comes with an empty room: 1,224 of 1,358 times on firmware 63 (2026-11-11), the rest in transitions.
+                lookup: {none: 0, active: 1, still: 2},
+                cluster: "aqaraFp400Location",
+                attribute: "activityState",
+                description: "Whether people in the room are moving; none when nobody is there",
+                zigbeeCommandOptions: {manufacturerCode},
+                access: "STATE_GET",
+                reporting: false,
+            }),
+        ),
+        // People count and activity come with the sensor's own sync frames now and then; the light only when it got a
+        // reporting entry (fp400ConfigureReporting).
+        modernExtend.poll({
+            key: "fp400_room",
+            defaultIntervalSeconds: 60,
+            poll: async (device) => {
+                const room = device.getEndpoint(1);
+                const reads: Promise<unknown>[] = [
+                    room.read<"aqaraFp400Radar", AqaraFp400Radar>("aqaraFp400Radar", ["humanCount"], {manufacturerCode}),
+                    room.read<"aqaraFp400Location", AqaraFp400Location>("aqaraFp400Location", ["activityState"], {manufacturerCode}),
+                ];
+                if (!(device.meta?.fp400ReportedEndpoints ?? []).includes(2)) {
+                    reads.push(device.getEndpoint(2).read("msIlluminanceMeasurement", ["measuredValue"]));
+                }
+                const failed = (await Promise.allSettled(reads)).filter((result) => result.status === "rejected");
+                if (failed.length) logger.debug(`FP400 '${device.ieeeAddr}': ${failed.length} of ${reads.length} polled reads failed`, NS);
+            },
+        }),
+        {
+            isModernExtend: true,
+            exposes: [
+                e
+                    .composite("absence_timeout_bounds", "absence_timeout_bounds", ea.STATE_GET)
+                    .withFeature(e.numeric("minimum", ea.STATE).withUnit("s"))
+                    .withFeature(e.numeric("maximum", ea.STATE).withUnit("s"))
+                    .withFeature(e.numeric("default", ea.STATE).withUnit("s"))
+                    .withCategory("diagnostic")
+                    .withDescription("Absence timeout limits the sensor reports; it accepts 0 even though it reports a minimum of 10 s"),
+            ],
+            fromZigbee: [
+                {
+                    cluster: "msOccupancySensing",
+                    type: ["attributeReport", "readResponse"],
+                    convert: (model, msg, publish, options, meta) => {
+                        const bounds = msg.data[4];
+                        if (msg.endpoint.ID !== 1 || !Array.isArray(bounds) || bounds.length < 3) return;
+                        const [minimum, maximum, fallback] = (bounds as {elmVal: unknown}[]).map((field) => field?.elmVal);
+                        return {absence_timeout_bounds: {minimum, maximum, default: fallback}};
+                    },
+                } satisfies Fz.Converter<"msOccupancySensing", undefined, ["attributeReport", "readResponse"]>,
+            ],
+            toZigbee: [
+                {
+                    key: ["absence_timeout_bounds"],
+                    convertGet: async (entity, key, meta) => {
+                        await meta.device.getEndpoint(1).read("msOccupancySensing", [4]);
+                    },
+                },
+            ],
+        },
+        {
+            isModernExtend: true,
+            // The sensor also sends occupancy, light, people count and activity as 0x8A frames. They are handed to the
+            // definition's ordinary attribute-report converters, from the endpoint they came from.
+            fromZigbee: Object.keys(fp400SyncAttributes).map((cluster) => ({
+                cluster,
+                type: ["raw"],
+                convert: async (model, msg, publish, options, meta) => {
+                    const data = fp400DecodeAttributeSync(cluster, msg.data);
+                    if (!data) return;
+                    const report = {...msg, type: "attributeReport" as const, data};
+                    const state: KeyValue = {};
+                    for (const converter of model.fromZigbee) {
+                        if (converter.cluster !== cluster || ![converter.type].flat().includes("attributeReport")) continue;
+                        Object.assign(state, await converter.convert(model, report, publish, options, meta));
+                    }
+                    return state;
+                },
+            })),
+        },
+        fp400FromRoom({
+            isModernExtend: true,
+            options: [
+                e
+                    .binary("tracking", ea.SET, true, false)
+                    .withDescription(
+                        "Ask the sensor for the positions of the people it tracks and publish them, at most once a second (default false)",
+                    ),
+            ],
+            exposes: [
+                e
+                    .list(
+                        "targets",
+                        ea.STATE,
+                        e
+                            .composite("target", "target", ea.STATE)
+                            .withFeature(e.numeric("id", ea.STATE))
+                            .withFeature(e.numeric("x", ea.STATE).withUnit("cm").withDescription("Sideways from the sensor, negative to its left"))
+                            .withFeature(e.numeric("y", ea.STATE).withUnit("cm").withDescription("Distance ahead of the sensor"))
+                            .withFeature(e.numeric("zone", ea.STATE).withDescription("Native zone the target is in, 0 when in none")),
+                    )
+                    .withDescription("Positions of the people (and pets) the sensor tracks, while the tracking option is on"),
+            ],
+            fromZigbee: [
+                {
+                    cluster: "aqaraFp400Location",
+                    type: ["raw"],
+                    convert: (model, msg, publish, options, meta) => {
+                        if (options.tracking !== true) return;
+                        const targets = fp400DecodeTargets(msg.data);
+                        if (!targets) return;
+                        // About 7 reports a second arrive: publish one a second at most, and a new number of targets at once.
+                        const last = globalStore.getValue(msg.device.ieeeAddr, "fp400_targets");
+                        const now = Date.now();
+                        if (last?.count === targets.length && now - last.time < 1000) return;
+                        globalStore.putValue(msg.device.ieeeAddr, "fp400_targets", {time: now, count: targets.length});
+                        return {targets};
+                    },
+                } satisfies Fz.Converter<"aqaraFp400Location", AqaraFp400Location, ["raw"]>,
+            ],
+        }),
+        // Movement events (0x8B event 0); zone endpoints send them for their zone, published as <movement>_<endpoint>.
+        {
+            isModernExtend: true,
+            exposes: [
+                e.action([
+                    ...fp400MovementEvents,
+                    ...FP400_ZONE_ENDPOINTS.flatMap((endpoint) => fp400MovementEvents.map((movement) => `${movement}_${endpoint}`)),
+                ]),
+            ],
+            fromZigbee: [
+                {
+                    cluster: "aqaraFp400Radar",
+                    type: ["raw"],
+                    convert: (model, msg, publish, options, meta) => {
+                        const frame = fp400ParseFrame(msg.data);
+                        if (frame?.command !== 0x8b || frame.payload.length < 3 || frame.payload.length > 4 || frame.payload.readUInt16LE(0) !== 0)
+                            return;
+                        const endpoint = msg.endpoint.ID;
+                        if (endpoint !== 1 && !FP400_ZONE_ENDPOINTS.includes(endpoint)) return;
+                        const movement = fp400MovementEvents[frame.payload[frame.payload.length - 1]];
+                        if (movement) return {action: endpoint === 1 ? movement : `${movement}_${endpoint}`};
+                    },
+                } satisfies Fz.Converter<"aqaraFp400Radar", AqaraFp400Radar, ["raw"]>,
+            ],
+        },
+        // The sensor sends positions only while subscribed to them, for at most 3 minutes per subscription.
+        modernExtend.poll({
+            key: "fp400_tracking",
+            optionKey: "tracking",
+            defaultIntervalSeconds: 60,
+            poll: async (device, options) => {
+                if (options.tracking !== true) return;
+                await device
+                    .getEndpoint(1)
+                    .command<"aqaraFp400Location", "subscribeLocationData", AqaraFp400Location>(
+                        "aqaraFp400Location",
+                        "subscribeLocationData",
+                        {timeout: 180},
+                        {manufacturerCode},
+                    );
+            },
+        }),
+        {
+            isModernExtend: true,
+            configure: [
+                async (device, coordinatorEndpoint, definition) => {
+                    // The Aqara hub writes this when pairing; afterwards the sensor reports people count and installation
+                    // status by itself. Its meaning is not documented. The polls keep working when it fails.
+                    try {
+                        await device
+                            .getEndpoint(1)
+                            .write(0xfcc0, {160: {value: 1, type: Zcl.DataType.UINT8}}, {manufacturerCode, disableDefaultResponse: false});
+                    } catch (error) {
+                        logger.debug(`FP400 '${device.ieeeAddr}': pairing initialisation failed (${error})`, NS);
+                    }
+                    await fp400ConfigureReporting(device, coordinatorEndpoint, definition);
+                },
+            ],
+        },
+    ];
+}
+
+/**
+ * The entry/exit, interference and monitoring areas, as 80 hexadecimal characters: 20 rows (0 nearest the sensor) of 16
+ * columns of 50 cm cells, one bit per cell, most significant bit first. The monitoring mask marks the cells left out.
+ */
+function fp400Areas(): ModernExtend[] {
+    const regions = [
+        {
+            name: "entry_exit_mask_hex",
+            attribute: "entryExitRegion",
+            description: "Entrances and exits: targets are picked up and dropped faster here",
+        },
+        {
+            name: "interference_mask_hex",
+            attribute: "interferenceRegion",
+            description: "Interference sources (a fan, a curtain): movement here is ignored",
+        },
+        {name: "edge_mask_hex", attribute: "monitoringRegion", description: "Cells outside the monitored area: everything here is ignored"},
+    ] as const;
+    return [
+        ...regions.map(
+            ({name, attribute, description}): ModernExtend => ({
+                isModernExtend: true,
+                exposes: [
+                    e.text(name, ea.ALL).withCategory("config").withDescription(`${description} (80 hexadecimal characters, one bit per cell)`),
+                ],
+                fromZigbee: [
+                    {
+                        cluster: "aqaraFp400Config",
+                        type: ["attributeReport", "readResponse"],
+                        convert: (model, msg, publish, options, meta) => {
+                            const value = msg.data[attribute];
+                            if (msg.endpoint.ID === 1 && Buffer.isBuffer(value)) return {[name]: value.toString("hex").padEnd(80, "0")};
+                        },
+                    } satisfies Fz.Converter<"aqaraFp400Config", AqaraFp400Config, ["attributeReport", "readResponse"]>,
+                ],
+                toZigbee: [
+                    {
+                        key: [name],
+                        convertSet: async (entity, key, value, meta) => {
+                            if (typeof value !== "string" || !/^[0-9a-fA-F]{80}$/.test(value))
+                                throw new Error(`${key} must be 80 hexadecimal characters`);
+                            const payload: Partial<AqaraFp400Config["attributes"]> = {[attribute]: Buffer.from(value, "hex")};
+                            await meta.device
+                                .getEndpoint(1)
+                                .write<"aqaraFp400Config", AqaraFp400Config>("aqaraFp400Config", payload, {manufacturerCode});
+                            return {state: {[key]: value.toLowerCase()}};
+                        },
+                        convertGet: async (entity, key, meta) => {
+                            await meta.device
+                                .getEndpoint(1)
+                                .read<"aqaraFp400Config", AqaraFp400Config>("aqaraFp400Config", [attribute], {manufacturerCode});
+                        },
+                    },
+                ],
+            }),
+        ),
+        {
+            isModernExtend: true,
+            exposes: [
+                e
+                    .enum("spatial_learning", ea.SET, ["start"])
+                    .withCategory("config")
+                    .withDescription("Have the sensor learn the empty room; keep everyone out"),
+            ],
+            toZigbee: [
+                {
+                    key: ["spatial_learning"],
+                    convertSet: async (entity, key, value, meta) => {
+                        await meta.device
+                            .getEndpoint(1)
+                            .command<"aqaraFp400Config", "startLearning", AqaraFp400Config>(
+                                "aqaraFp400Config",
+                                "startLearning",
+                                {},
+                                {manufacturerCode},
+                            );
+                    },
+                },
+            ],
+        },
+    ];
+}
+
+/** The zone list (0xFC0A attribute 0x0010) in the fields native_zone takes; undefined unless every record is a whole zone. */
+function fp400DecodeZones(value: unknown): KeyValue[] | undefined {
+    if (!Array.isArray(value)) return;
+    const zones: KeyValue[] = [];
+    for (const record of value) {
+        if (!Array.isArray(record) || record.length < 4) return;
+        const [id, type, cells, enabled] = record as {elmType: number; elmVal: unknown}[];
+        if (
+            id?.elmType !== Zcl.DataType.UINT8 ||
+            type?.elmType !== Zcl.DataType.ENUM8 ||
+            cells?.elmType !== Zcl.DataType.OCTET_STR ||
+            enabled?.elmType !== Zcl.DataType.BOOLEAN ||
+            !Buffer.isBuffer(cells.elmVal) ||
+            cells.elmVal.length !== 40
+        ) {
+            return;
+        }
+        zones.push({zone_id: id.elmVal as number, mask_hex: cells.elmVal.toString("hex"), enabled: Boolean(enabled.elmVal)});
+    }
+    return zones;
+}
+
+/**
+ * The sensor's own detection zones, on endpoints 3-10 (zone_id_N tells which zone an endpoint carries). The zones the
+ * sensor has report their occupancy in the reporting entries room presence and the light leave (fp400ShareReporting);
+ * everything else is polled, also on endpoints without a zone, which answer too. Configure reads are left out. The zone
+ * list (native_zones) is read on the first poll, after each native_zone or native_zone_remove, on refresh, and when the
+ * poll finds zones created or removed in the Aqara app. From two zones on, the list takes more than one frame, and Ember
+ * coordinators pass on only the first (Koenkk/zigbee-herdsman#1886): there the read fails and the list is not published.
+ */
+function fp400NativeZones(): ModernExtend[] {
+    const endpointNames = ["3", "4", "5", "6", "7", "8", "9", "10"];
+    const zoneCommand = async (endpoint: Zh.Endpoint, command: "appendZone" | "updateZone" | "removeZone", payload: KeyValueAny) => {
+        const reply = await endpoint.command<"aqaraFp400Config", typeof command, AqaraFp400Config>("aqaraFp400Config", command, payload as never, {
+            manufacturerCode,
+        });
+        return reply?.status;
+    };
+    const readZones = async (device: Zh.Device) => {
+        await device.getEndpoint(1).read<"aqaraFp400Config", AqaraFp400Config>("aqaraFp400Config", ["zones"], {manufacturerCode});
+    };
+    // For the reads after a zone change: the change is made by then, so a failed read is only logged.
+    const listZones = async (device: Zh.Device) => {
+        try {
+            await readZones(device);
+            return true;
+        } catch (error) {
+            logger.debug(`FP400 '${device.ieeeAddr}': reading the zone list failed (${error})`, NS);
+            return false;
+        }
+    };
+    const extend: ModernExtend = {
+        isModernExtend: true,
+        exposes: [
+            e
+                .list(
+                    "native_zones",
+                    ea.STATE_GET,
+                    e
+                        .composite("zone", "zone", ea.STATE)
+                        .withFeature(e.numeric("zone_id", ea.STATE))
+                        .withFeature(e.text("mask_hex", ea.STATE))
+                        .withFeature(e.binary("enabled", ea.STATE, true, false)),
+                )
+                .withDescription("Zones the sensor has, also those made in the Aqara app, as native_zone takes them"),
+            e
+                .composite("native_zone", "native_zone", ea.SET)
+                .withFeature(e.numeric("zone_id", ea.SET).withValueMin(1).withValueMax(8))
+                .withFeature(e.text("mask_hex", ea.SET).withDescription("Cells of the zone as 80 hexadecimal characters, as in the area masks"))
+                .withFeature(e.binary("enabled", ea.SET, true, false))
+                .withCategory("config")
+                .withDescription("Create a zone, or change one the sensor has"),
+            e.numeric("native_zone_remove", ea.SET).withValueMin(1).withValueMax(8).withCategory("config").withDescription("Remove a zone"),
+        ],
+        fromZigbee: [
+            {
+                cluster: "aqaraFp400Config",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options, meta) => {
+                    if (msg.endpoint.ID !== 1 || msg.data.zones === undefined) return;
+                    // A cut list would read as zones gone: only a whole one is published.
+                    const zones = fp400DecodeZones(msg.data.zones);
+                    if (zones) return {native_zones: zones};
+                },
+            } satisfies Fz.Converter<"aqaraFp400Config", AqaraFp400Config, ["attributeReport", "readResponse"]>,
+        ],
+        toZigbee: [
+            {
+                key: ["native_zones"],
+                convertGet: async (entity, key, meta) => {
+                    await readZones(meta.device);
+                },
+            },
+            {
+                key: ["native_zone_remove"],
+                convertSet: async (entity, key, value, meta) => {
+                    const status = await zoneCommand(meta.device.getEndpoint(1), "removeZone", {zoneId: toNumber(value, key)});
+                    if (status !== 0) throw new Error(`Removing zone ${value} failed (status ${status})`);
+                    await listZones(meta.device);
+                },
+            },
+            {
+                key: ["native_zone"],
+                convertSet: async (entity, key, value, meta) => {
+                    const endpoint = meta.device.getEndpoint(1);
+                    const {zone_id: zoneId, mask_hex: maskHex, enabled = true} = value as KeyValueAny;
+                    const cells = Buffer.from(String(maskHex), "hex");
+                    if (cells.length !== 40) throw new Error("mask_hex must be 80 hexadecimal characters");
+                    // The sensor rejects the zone type unless it is tagged enum8.
+                    const zone = [
+                        {elmType: Zcl.DataType.UINT8, elmVal: toNumber(zoneId, "zone_id")},
+                        {elmType: Zcl.DataType.ENUM8, elmVal: 0},
+                        {elmType: Zcl.DataType.OCTET_STR, elmVal: cells},
+                        {elmType: Zcl.DataType.BOOLEAN, elmVal: enabled ? 1 : 0},
+                    ];
+                    let status = await zoneCommand(endpoint, "updateZone", {zone});
+                    if (status !== 0) status = await zoneCommand(endpoint, "appendZone", {zone});
+                    if (status !== 0) throw new Error(`Setting zone ${zoneId} failed (status ${status})`);
+                    await listZones(meta.device);
+                },
+            },
+        ],
+    };
+    const noConfigure = (extend: ModernExtend): ModernExtend => ({...extend, configure: []});
+    return [
+        extend,
+        noConfigure(
+            modernExtend.numeric<"aqaraFp400Radar", AqaraFp400Radar>({
+                name: "zone_id",
+                cluster: "aqaraFp400Radar",
+                attribute: "zoneId",
+                description: "Zone carried by this endpoint",
+                zigbeeCommandOptions: {manufacturerCode},
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
+                endpointNames,
+            }),
+        ),
+        modernExtend.occupancy({endpointNames, reporting: false}),
+        noConfigure(
+            modernExtend.numeric<"aqaraFp400Radar", AqaraFp400Radar>({
+                name: "human_count",
+                cluster: "aqaraFp400Radar",
+                attribute: "humanCount",
+                description: "People the sensor counts in this zone",
+                zigbeeCommandOptions: {manufacturerCode},
+                access: "STATE_GET",
+                endpointNames,
+            }),
+        ),
+        ...endpointNames.map((endpointName) =>
+            noConfigure(
+                modernExtend.enumLookup<"aqaraFp400Sensitivity", AqaraFp400Sensitivity>({
+                    name: "presence_sensitivity",
+                    lookup: {low: 0, medium: 1, high: 2},
+                    cluster: "aqaraFp400Sensitivity",
+                    attribute: "presenceSensitivity",
+                    description: "Presence detection sensitivity in this zone",
+                    entityCategory: "config",
+                    endpointName,
+                }),
+            ),
+        ),
+        noConfigure(
+            modernExtend.numeric<"msOccupancySensing", undefined>({
+                name: "absence_timeout",
+                cluster: "msOccupancySensing",
+                attribute: {ID: 0x0003, type: Zcl.DataType.UINT16},
+                valueMin: 0,
+                valueMax: 300,
+                unit: "s",
+                description: "Seconds without any detection before this zone is reported empty",
+                entityCategory: "config",
+                endpointNames,
+            }),
+        ),
+        modernExtend.poll({
+            key: "fp400_zones",
+            defaultIntervalSeconds: 60,
+            poll: async (device) => {
+                // Zones created or removed since the reporting entries were shared out, here or in the Aqara app.
+                const zones = await fp400ReadZoneEndpoints(device);
+                if (zones && zones.join() !== device.meta?.fp400ReportingZones?.join()) {
+                    const coordinatorEndpoint = fp400CoordinatorEndpoint(device);
+                    if (coordinatorEndpoint) await fp400ShareReporting(device, coordinatorEndpoint, zones);
+                    else logger.debug(`FP400 '${device.ieeeAddr}': no binding to the coordinator, the zones are polled`, NS);
+                }
+                // The zone list on the first poll, and again once zones were created or removed; a read that fails is
+                // not repeated every minute.
+                if (zones && zones.join() !== globalStore.getValue(device.ieeeAddr, "fp400_listed_zones")) {
+                    globalStore.putValue(device.ieeeAddr, "fp400_listed_zones", zones.join());
+                    await listZones(device);
+                }
+                const reported: number[] = device.meta?.fp400ReportedEndpoints ?? [];
+                for (const name of endpointNames) {
+                    const endpoint = device.getEndpoint(Number(name));
+                    const reads: Promise<unknown>[] = [
+                        endpoint.read<"aqaraFp400Radar", AqaraFp400Radar>("aqaraFp400Radar", ["zoneId", "humanCount"], {manufacturerCode}),
+                    ];
+                    if (!reported.includes(endpoint.ID)) reads.push(endpoint.read("msOccupancySensing", ["occupancy"]));
+                    await Promise.allSettled(reads);
+                }
+            },
+        }),
+    ];
+}
+
+export const fp400 = {
+    clusters: fp400Clusters,
+    parseFrame: fp400ParseFrame,
+    decodeTargets: fp400DecodeTargets,
+    decodeAttributeSync: fp400DecodeAttributeSync,
+};
 
 export const lumiModernExtend = {
     addManuSpecificLumiCluster: () =>
@@ -2079,6 +3156,15 @@ export const lumiModernExtend = {
             commands: {},
             commandsResponse: {},
         }),
+    /** Registers the FP400's clusters 0xFC0A, 0xFC0B, 0xFC0C and 0x0080; must come before the FP400 extends that use them. */
+    fp400AddClusters: (): ModernExtend => {
+        const extend = Object.values(fp400Clusters).map((cluster) => modernExtend.deviceAddCustomCluster(cluster.name, cluster));
+        return {onEvent: extend.flatMap((e) => e.onEvent), configure: extend.flatMap((e) => e.configure), isModernExtend: true};
+    },
+    fp400Settings,
+    fp400Room,
+    fp400Areas,
+    fp400NativeZones,
     lumiLight: (
         args?: Omit<modernExtend.LightArgs, "colorTemp"> & {
             colorTemp?: true;
@@ -2111,6 +3197,7 @@ export const lumiModernExtend = {
             result.exposes.push(e.power_outage_memory().withAccess(ea.STATE_SET));
         } else if (args.powerOutageMemory === "enum") {
             const extend = lumiModernExtend.lumiPowerOnBehavior({lookup: {on: 0, previous: 1, off: 2}});
+            result.fromZigbee.push(...extend.fromZigbee);
             result.toZigbee.push(...extend.toZigbee);
             result.exposes.push(...extend.exposes);
         }
@@ -2478,6 +3565,7 @@ export const lumiModernExtend = {
             result.exposes.push(...extend.exposes);
         } else if (args.powerOutageMemory === "enum") {
             const extend = lumiModernExtend.lumiPowerOnBehavior();
+            result.fromZigbee.push(...extend.fromZigbee);
             result.toZigbee.push(...extend.toZigbee);
             result.exposes.push(...extend.exposes);
         }
@@ -2665,10 +3753,122 @@ export const lumiModernExtend = {
             entityCategory: "diagnostic",
             ...args,
         }),
+    lumiP1Battery: (): ModernExtend => ({
+        isModernExtend: true,
+        meta: {battery: {voltageToPercentage: {min: 2850, max: 3000}}},
+        options: [
+            e
+                .composite("battery_voltage_range", "battery_voltage_range", ea.SET)
+                .withDescription(
+                    "Custom battery voltage range in mV (0% to 100%). " +
+                        "Both min and max are required (min < max). " +
+                        "Default: 2850-3000 (standard CR123A). " +
+                        "Takes effect on next report.",
+                )
+                .withFeature(e.numeric("min", ea.SET).withUnit("mV").withDescription("0% voltage threshold in mV. Default: 2850"))
+                .withFeature(
+                    e.numeric("max", ea.SET).withUnit("mV").withDescription("100% voltage threshold in mV (sensor max ~3700 mV). Default: 3000"),
+                ),
+        ],
+        fromZigbee: [
+            {
+                cluster: "genPowerCfg",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options) => {
+                    const payload: KeyValueAny = {};
+                    if (msg.data.batteryVoltage !== undefined && msg.data.batteryVoltage < 255) {
+                        payload.voltage = msg.data.batteryVoltage * 100;
+                        if (model.meta?.battery?.voltageToPercentage) {
+                            const r = options?.battery_voltage_range;
+                            payload.battery = batteryVoltageToPercentage(
+                                payload.voltage,
+                                isValidBatteryVoltageRange(r) ? r : model.meta.battery.voltageToPercentage,
+                            );
+                        }
+                    }
+                    return payload;
+                },
+            } satisfies Fz.Converter<"genPowerCfg", undefined, ["attributeReport", "readResponse"]>,
+        ],
+        onEvent: [
+            (event) => {
+                if (event.type !== "deviceOptionsChanged") return;
+                const r = event.data.options?.battery_voltage_range as Partial<BatteryLinearVoltage> | undefined;
+                if (r != null && !isValidBatteryVoltageRange(r)) {
+                    logger.warning(
+                        `MCCGQ13LM: invalid battery_voltage_range [${r?.min}, ${r?.max}] (both min and max are required, min must be < max). Using default.`,
+                        NS,
+                    );
+                }
+            },
+        ],
+        exposes: [e.battery(), e.battery_voltage()],
+    }),
+    lumiP1DetectionDistance: (): ModernExtend => ({
+        isModernExtend: true,
+        exposes: [
+            e
+                .enum("detection_distance", ea.STATE_SET, Object.keys(p1DetectionDistanceLookup))
+                .withDescription(
+                    'The sensor will be considered "off" within the set distance. ' +
+                        'Press the device button right before changing this value (this press triggers an "action: single" event).',
+                ),
+        ],
+        fromZigbee: [
+            {
+                cluster: "manuSpecificLumi",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    if (msg.data[268] !== undefined) {
+                        const value = msg.data[268];
+                        if (value === 1 || value === 2 || value === 3) {
+                            return {detection_distance: getKey(p1DetectionDistanceLookup, value)};
+                        }
+                    }
+                },
+            } satisfies Fz.Converter<"manuSpecificLumi", ManuSpecificLumi, ["attributeReport", "readResponse"]>,
+        ],
+        toZigbee: [
+            {
+                key: ["detection_distance"],
+                convertSet: async (entity, key, value, meta) => {
+                    assertString(value, "detection_distance");
+                    value = value.toLowerCase();
+                    await entity.write<"manuSpecificLumi", ManuSpecificLumi>(
+                        "manuSpecificLumi",
+                        {268: {value: getFromLookup(value, p1DetectionDistanceLookup), type: 0x20}},
+                        {manufacturerCode},
+                    );
+                    await entity.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x010c], {manufacturerCode});
+                },
+                convertGet: async (entity, key, meta) => {
+                    await entity.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x010c], {manufacturerCode});
+                },
+            } satisfies Tz.Converter,
+        ],
+    }),
+    lumiP1Action: (): ModernExtend => ({
+        isModernExtend: true,
+        exposes: [e.action(["single"])],
+        fromZigbee: [
+            {
+                cluster: "genBasic",
+                type: ["attributeReport"],
+                convert: (model, msg) => {
+                    if (hasAlreadyProcessedMessage(msg, model)) return;
+                    if (msg.data.modelId === "lumi.magnet.ac01") {
+                        return {action: "single"};
+                    }
+                },
+            } satisfies Fz.Converter<"genBasic", undefined, ["attributeReport"]>,
+        ],
+    }),
     lumiAqaraH2EuShutterSwitchAction: (): ModernExtend => {
+        const buttonMap: {[key: number]: string} = {3: "top_wireless_button", 4: "bottom_wireless_button"};
+        const actionMap: {[key: number]: string} = {0: "hold", 1: "single", 2: "double", 255: "release"};
         return {
             isModernExtend: true,
-            exposes: [e.action(["button_3_single", "button_4_single"])],
+            exposes: [e.action(Object.values(actionMap).flatMap((action) => Object.values(buttonMap).map((button) => `${action}_${button}`)))],
             fromZigbee: [
                 {
                     cluster: "genMultistateInput",
@@ -2676,11 +3876,10 @@ export const lumiModernExtend = {
                     convert: (model, msg, publish, options, meta) => {
                         const endpoint = msg.endpoint.ID;
                         const value = msg.data.presentValue;
-                        // Don't map any other actions/endpoint, create ghost events
-                        // https://github.com/Koenkk/zigbee2mqtt/issues/32059
-                        const buttonMap: {[key: number]: string} = {3: "button_3", 4: "button_4"};
-                        if (endpoint in buttonMap && value === 1) {
-                            return {action: `${buttonMap[endpoint]}_single`};
+                        // Only the wireless buttons emit actions. Periodic stale reports are disabled in configure.
+                        // https://github.com/Koenkk/zigbee2mqtt/issues/33045
+                        if (endpoint in buttonMap && typeof value === "number" && value in actionMap) {
+                            return {action: `${actionMap[value]}_${buttonMap[endpoint]}`};
                         }
                         return null;
                     },
@@ -3058,6 +4257,78 @@ export const lumiModernExtend = {
             reporting: false,
             ...args,
         }),
+    /**
+     * Indicator light of plugs that share endpoint 1 between the relay and an RGB light, exposed as light `led`.
+     * On/off writes the LED attribute 0x0203, brightness and colour never use genOnOff or level 0, which switch the relay.
+     * Put it before `lumiOnOff`: the first converter matching `state` wins and must be this one for `state_led`.
+     */
+    lumiIndicatorLight: (): ModernExtend => ({
+        isModernExtend: true,
+        // Names endpoint 1 "led" for the _led properties; without meta.multiEndpoint the relay and meter properties keep their names
+        endpoint: (device) => ({led: 1}),
+        exposes: [e.light_brightness_colorxy().withEndpoint("led")],
+        fromZigbee: [
+            {
+                cluster: "manuSpecificLumi",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options, meta) => {
+                    if (msg.data[0x0203] !== undefined) {
+                        return {state_led: msg.data[0x0203] === 1 ? "ON" : "OFF"};
+                    }
+                },
+            },
+            {
+                ...fz.brightness,
+                convert: (model, msg, publish, options, meta) => fz.brightness.convert(withMultiEndpoint(model), msg, publish, options, meta),
+            },
+            {
+                ...fz.color_colortemp,
+                convert: (model, msg, publish, options, meta) => fz.color_colortemp.convert(withMultiEndpoint(model), msg, publish, options, meta),
+            },
+        ],
+        toZigbee: [
+            {
+                key: ["state"],
+                endpoints: ["led"],
+                convertSet: async (entity, key, value, meta) => {
+                    assertString(value, key);
+                    const command = value.toUpperCase();
+                    const on = command === "TOGGLE" ? meta.state.state_led !== "ON" : command === "ON";
+                    await entity.write<"manuSpecificLumi", ManuSpecificLumi>(
+                        "manuSpecificLumi",
+                        {[0x0203]: {value: on ? 1 : 0, type: 0x10}},
+                        {manufacturerCode},
+                    );
+                    return {state: {state: on ? "ON" : "OFF"}};
+                },
+                convertGet: async (entity, key, meta) => {
+                    await entity.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x0203], {manufacturerCode});
+                },
+            },
+            {
+                key: ["brightness"],
+                endpoints: ["led"],
+                convertSet: async (entity, key, value, meta) => {
+                    assertNumber(value, key);
+                    const level = Math.min(254, Math.max(1, Math.round(value)));
+                    await entity.command("genLevelCtrl", "moveToLevel", {level, transtime: 0}, getOptions(meta.mapped, entity));
+                    return {state: {brightness: level}};
+                },
+                convertGet: async (entity, key, meta) => {
+                    await entity.read("genLevelCtrl", ["currentLevel"]);
+                },
+            },
+            {
+                ...tz.light_color,
+                endpoints: ["led"],
+                convertSet: async (entity, key, value, meta) => {
+                    const color = libColor.Color.fromConverterArg(value);
+                    const xy = color.isXY() ? color.xy : color.isRGB() ? color.rgb.gammaCorrected().toXY() : color.hsv.toXY();
+                    return await tz.light_color.convertSet(entity, key, clampToIndicatorGamut(xy), meta);
+                },
+            },
+        ],
+    }),
     lumiPreventReset: (): ModernExtend => {
         const converter: Fz.Converter<"genBasic", undefined, ["attributeReport"]> = {
             cluster: "genBasic",
@@ -3268,8 +4539,8 @@ export const lumiModernExtend = {
 
         return {exposes, fromZigbee, isModernExtend: true};
     },
-    lumiKnobRotation: (args?: {withButtonState: boolean}): ModernExtend => {
-        const withButtonState = args?.withButtonState || true;
+    lumiKnobRotation: (args?: {withButtonState?: boolean; pressedEndpoint?: number}): ModernExtend => {
+        const withButtonState = args?.withButtonState ?? true;
         const exposes: Expose[] = [
             e.action(["start_rotating", "rotation", "stop_rotating"]),
             e.numeric("action_rotation_angle", ea.STATE).withUnit("*").withDescription("Rotation angle").withCategory("diagnostic"),
@@ -3294,10 +4565,17 @@ export const lumiModernExtend = {
                 convert: (model, msg, publish, options, meta) => {
                     if (msg.data[570] !== undefined) {
                         const act: KeyValueNumberString = {1: "start_rotating", 2: "rotation", 3: "stop_rotating"};
-                        const state: KeyValueNumberString = {0: "released", 128: "pressed"};
                         return {
                             action: act[(msg.data[570] as number) & ~128],
-                            action_rotation_button_state: state[(msg.data[570] as number) & 128],
+                            ...(withButtonState
+                                ? {
+                                      action_rotation_button_state:
+                                          (args?.pressedEndpoint !== undefined && msg.endpoint.ID === args.pressedEndpoint) ||
+                                          ((msg.data[570] as number) & 128) !== 0
+                                              ? "pressed"
+                                              : "released",
+                                  }
+                                : {}),
                             action_rotation_angle: msg.data[558],
                             action_rotation_angle_speed: msg.data[560],
                             action_rotation_percent: msg.data[563],
@@ -3719,6 +4997,137 @@ export const lumiModernExtend = {
         };
         return {fromZigbee: [converter], isModernExtend: true};
     },
+    /** Aqara W100 (TH-S04D) thermostat: climate exposes and options depending on the protocol, restore and wake-up requests. */
+    w100Thermostat: (): ModernExtend => {
+        const exposes: DefinitionExposesFunction = (device, options) => {
+            const ha = !isDummyDevice(device) && w100IsHa(device, options);
+            const [min, max] = w100SetpointRange(options);
+            let climate = e
+                .climate()
+                .withSystemMode(w100AllowedModes(options))
+                // PMTSD only supports whole degrees.
+                .withSetpoint("occupied_heating_setpoint", min, max, ha ? w100SetpointStep(options) : 1)
+                .withLocalTemperature()
+                .withDescription(
+                    "Climate control (HVAC Mode & Target Temperature): Use when thermostat_mode is ON. Configure min/max temperature range in device-specific Settings.",
+                );
+            const fanModes = w100AllowedFanModes(options);
+            if (fanModes.length) climate = climate.withFanMode(fanModes);
+            const result: Expose[] = [climate];
+            if (!ha) {
+                result.push(
+                    e
+                        .text("PMTSD_from_W100_Data", ea.STATE)
+                        .withDescription(
+                            'Latest PMTSD values sent by the W100 when manually changed, formatted as "YYYY-MM-DD HH:mm:ss_Px_Mx_Tx_Sx_Dx"',
+                        ),
+                );
+            }
+            return result;
+        };
+        const options = [
+            e
+                .enum("thermostat_protocol", ea.SET, ["auto", "legacy", "ha"])
+                .withDescription(
+                    "Thermostat protocol: auto (default, detected from the firmware), legacy (PMTSD, older firmware) or ha (0x0174, newer firmware).",
+                ),
+            e
+                .numeric("setpoint_step", ea.SET)
+                .withValueMin(0.1)
+                .withValueMax(1)
+                .withValueStep(0.1)
+                .withUnit("°C")
+                .withDescription("Target temperature step (default: 0.5°C). Only supported by newer firmware."),
+            e
+                .list("system_modes", ea.SET, e.enum("system_mode", ea.SET, w100SystemModes))
+                .withLengthMin(1)
+                .withDescription(
+                    "Modes offered by the thermostat (default: all). Firmware without this setting still offers them, they are then reverted.",
+                ),
+            e
+                .list("fan_modes", ea.SET, e.enum("fan_mode", ea.SET, [...w100FanModeNames, "none"]))
+                .withLengthMin(1)
+                .withDescription(
+                    "Fan modes offered by the thermostat (default: all), 'none' for no fan. Firmware without this setting still offers them, they are then reverted.",
+                ),
+        ];
+        const onEvent: OnEvent.Handler = async (event) => {
+            if (event.type === "deviceAnnounce" || event.type === "deviceJoined" || event.type === "deviceNetworkAddressChanged") {
+                const {device, options, state, deviceExposesChanged} = event.data;
+                // Detect a firmware update, unless the protocol is forced.
+                if (event.type === "deviceAnnounce" && !["legacy", "ha"].includes(options?.thermostat_protocol as string)) {
+                    try {
+                        const ha = await w100DetectHa(device.getEndpoint(1));
+                        if (ha !== (device.meta.w100HaMode !== undefined)) {
+                            device.meta.w100HaMode = ha ? (device.meta.w100ThermostatMode ?? state.thermostat_mode ?? "OFF") : undefined;
+                            device.save();
+                            deviceExposesChanged();
+                        }
+                    } catch (error) {
+                        logger.debug(`Aqara W100: protocol detection of '${device.ieeeAddr}' failed (${(error as Error).message})`, NS);
+                    }
+                }
+                await w100Restore(device, options, state);
+            } else if (event.type === "deviceInterview" && event.data.status === "successful") {
+                // Messages received during an interview (e.g. after an OTA update) are dropped, read the mode again.
+                await event.data.device
+                    .getEndpoint(1)
+                    .read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x0172], {manufacturerCode})
+                    .catch((error) => logger.debug(`Aqara W100: failed to read the thermostat mode (${error})`, NS));
+            } else if (event.type === "deviceOptionsChanged") {
+                const {device, from, to, state, deviceExposesChanged} = event.data;
+                const changed = (key: string) => JSON.stringify(from?.[key]) !== JSON.stringify(to?.[key]);
+                const keys = ["thermostat_protocol", "setpoint_step", "min_target_temp", "max_target_temp", "system_modes", "fan_modes"];
+                if (!keys.some(changed)) return;
+                deviceExposesChanged();
+                if (device.meta.w100HaMode === "ON" && w100IsHa(device, to)) {
+                    await w100Subscribe(device.getEndpoint(1), device, {...w100Defaults, ...state} as W100State, to).catch((error) =>
+                        logger.warning(`Aqara W100: failed to apply the options of '${device.ieeeAddr}' (${error})`, NS),
+                    );
+                }
+            }
+        };
+        // The W100 sends a genBasic modelId report when it reconnects without device announce.
+        const reconnect = {
+            cluster: "genBasic",
+            type: ["attributeReport"],
+            convert: async (model, msg, publish, options, meta) => {
+                if (msg.data.modelId !== undefined) await w100Restore(msg.device, options, meta.state);
+            },
+        } satisfies Fz.Converter<"genBasic", undefined, ["attributeReport"]>;
+        // A temperature/humidity report means the W100 is awake.
+        const wake = (["msTemperatureMeasurement", "msRelativeHumidity"] as const).map(
+            (cluster) =>
+                ({
+                    cluster,
+                    type: ["attributeReport"],
+                    convert: (model, msg, publish, options, meta) => {
+                        globalStore.putValue(msg.device, "w100_last_report", Date.now());
+                        w100OnWake(msg.endpoint, meta.state).catch((error) => logger.debug(`Aqara W100: wake-up requests failed (${error})`, NS));
+                    },
+                }) satisfies Fz.Converter<typeof cluster, undefined, ["attributeReport"]>,
+        );
+        // A W100 can rejoin without any event (only a link key request) and then reports nothing: restore it when silent.
+        const watchdog = modernExtend.poll({
+            key: "w100_watchdog",
+            defaultIntervalSeconds: 30 * 60,
+            poll: async (device) => {
+                const lastReport = globalStore.getValue(device, "w100_last_report") as number | undefined;
+                if (lastReport !== undefined && Date.now() - lastReport < 2 * 3600 * 1000) return;
+                globalStore.putValue(device, "w100_last_report", Date.now());
+                if (lastReport === undefined) return;
+                logger.warning(`Aqara W100: '${device.ieeeAddr}' reported nothing for 2 hours, restoring it`, NS);
+                await w100Restore(device, undefined);
+            },
+        });
+        return {
+            exposes: [exposes],
+            options,
+            onEvent: [onEvent, ...(watchdog.onEvent ?? [])],
+            fromZigbee: [reconnect, ...wake],
+            isModernExtend: true,
+        };
+    },
     lumiExternalSensor: (): ModernExtend => {
         return {
             isModernExtend: true,
@@ -3747,13 +5156,6 @@ export const lumiModernExtend = {
                 {
                     key: ["sensor", "external_temperature", "external_humidity"],
                     convertSet: async (entity, key, value, meta) => {
-                        const lumiHeader = (counter: number, length: number, action: number) => {
-                            const header = [0xaa, 0x71, length + 3, 0x44, counter];
-                            const integrity = 512 - header.reduce((sum, elem) => sum + elem, 0);
-                            return [...header, integrity, action, 0x41, length];
-                        };
-                        const fictiveSensor = Buffer.from("00158d00019d1b98", "hex");
-
                         switch (key) {
                             case "sensor": {
                                 assertEndpoint(entity);
@@ -3766,7 +5168,7 @@ export const lumiModernExtend = {
                                         ...timestamp,
                                         0x15,
                                         ...device,
-                                        ...fictiveSensor,
+                                        ...w100FictiveSensor,
                                         0x00,
                                         0x02,
                                         0x00,
@@ -3798,7 +5200,7 @@ export const lumiModernExtend = {
                                         ...timestamp,
                                         0x14,
                                         ...device,
-                                        ...fictiveSensor,
+                                        ...w100FictiveSensor,
                                         0x00,
                                         0x01,
                                         0x00,
@@ -3827,19 +5229,9 @@ export const lumiModernExtend = {
                                         0x63,
                                     ];
 
-                                    const val1 = [...lumiHeader(0x12, params1.length, 0x02), ...params1];
-                                    const val2 = [...lumiHeader(0x13, params2.length, 0x02), ...params2];
-
-                                    await entity.write<"manuSpecificLumi", ManuSpecificLumi>(
-                                        "manuSpecificLumi",
-                                        {65522: {value: val1, type: 0x41}},
-                                        {manufacturerCode: manufacturerCode},
-                                    );
-                                    await entity.write<"manuSpecificLumi", ManuSpecificLumi>(
-                                        "manuSpecificLumi",
-                                        {65522: {value: val2, type: 0x41}},
-                                        {manufacturerCode: manufacturerCode},
-                                    );
+                                    // The W100 expects an incrementing frame counter.
+                                    await w100WriteFrame(entity, 0x44, w100NextCounter(entity.getDevice()), 0x02, params1);
+                                    await w100WriteFrame(entity, 0x44, w100NextCounter(entity.getDevice()), 0x02, params2);
                                 } else if (value === "internal") {
                                     const params1 = [
                                         ...timestamp,
@@ -3876,19 +5268,9 @@ export const lumiModernExtend = {
                                         0x00,
                                     ];
 
-                                    const val1 = [...lumiHeader(0x12, params1.length, 0x04), ...params1];
-                                    const val2 = [...lumiHeader(0x13, params2.length, 0x04), ...params2];
-
-                                    await entity.write<"manuSpecificLumi", ManuSpecificLumi>(
-                                        "manuSpecificLumi",
-                                        {65522: {value: val1, type: 0x41}},
-                                        {manufacturerCode: manufacturerCode},
-                                    );
-                                    await entity.write<"manuSpecificLumi", ManuSpecificLumi>(
-                                        "manuSpecificLumi",
-                                        {65522: {value: val2, type: 0x41}},
-                                        {manufacturerCode: manufacturerCode},
-                                    );
+                                    // The W100 expects an incrementing frame counter.
+                                    await w100WriteFrame(entity, 0x44, w100NextCounter(entity.getDevice()), 0x04, params1);
+                                    await w100WriteFrame(entity, 0x44, w100NextCounter(entity.getDevice()), 0x04, params2);
                                 }
 
                                 await entity.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x172], {
@@ -3897,37 +5279,10 @@ export const lumiModernExtend = {
                                 break;
                             }
                             case "external_temperature":
-                                if (meta.state.sensor === "external") {
-                                    const temperatureBuf = Buffer.alloc(4);
-                                    const number = toNumber(value);
-                                    temperatureBuf.writeFloatBE(Math.round(number * 100));
-
-                                    const params = [...fictiveSensor, 0x00, 0x01, 0x00, 0x55, ...temperatureBuf];
-                                    const data = [...lumiHeader(0x12, params.length, 0x05), ...params];
-
-                                    await entity.write<"manuSpecificLumi", ManuSpecificLumi>(
-                                        "manuSpecificLumi",
-                                        {65522: {value: data, type: 0x41}},
-                                        {manufacturerCode: manufacturerCode},
-                                    );
-                                    return {state: {external_temperature: value}};
-                                }
-                                break;
                             case "external_humidity":
                                 if (meta.state.sensor === "external") {
-                                    const humidityBuf = Buffer.alloc(4);
-                                    const number = toNumber(value);
-                                    humidityBuf.writeFloatBE(Math.round(number * 100));
-
-                                    const params = [...fictiveSensor, 0x00, 0x02, 0x00, 0x55, ...humidityBuf];
-                                    const data = [...lumiHeader(0x12, params.length, 0x05), ...params];
-
-                                    await entity.write<"manuSpecificLumi", ManuSpecificLumi>(
-                                        "manuSpecificLumi",
-                                        {65522: {value: data, type: 0x41}},
-                                        {manufacturerCode: manufacturerCode},
-                                    );
-                                    return {state: {external_humidity: value}};
+                                    await w100WriteExternal(entity, key, toNumber(value, key));
+                                    return {state: {[key]: value}};
                                 }
                                 break;
                             default: // Unknown key
@@ -3963,6 +5318,7 @@ export const lumiModernExtend = {
             ],
         } satisfies ModernExtend;
     },
+    w500NtcSensor: (): ModernExtend => createW500NtcSensor(),
     w600ExternalTempSensor: (): ModernExtend => createW600ExternalTempSensor(),
     w600Heartbeat: (): ModernExtend => createW600Heartbeat(),
     w600Thermostat: (): ModernExtend => createW600Thermostat(),
@@ -4423,6 +5779,7 @@ const W600_ATTR_SYSTEM_MODE = 0x0271;
 const W600_ATTR_SCHEDULE = 0x027d;
 const W600_ATTR_PRESET = 0x0311;
 const W600_ATTR_PRESET_TEMPERATURE_TABLE = 0x0317;
+const W600_ATTR_EXTERNAL_SENSOR_STATUS = 0x027e;
 const W600_ATTR_SENSOR_SOURCE = 0x0280;
 const W600_ATTR_SENSOR_BINDING = 0xfff2;
 const W600_ATTR_HEARTBEAT = 0x00f7;
@@ -4441,6 +5798,21 @@ const W600_SENSOR_BINDING_MARKER = Buffer.from([0x00, 0x01, 0x00, 0x55]);
 const W600_EXTERNAL_TEMP_SENSOR_DESCRIPTOR = Buffer.from([
     0x15, 0x0a, 0x01, 0x00, 0x00, 0x01, 0x06, 0xe6, 0xb8, 0xa9, 0xe5, 0xba, 0xa6, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x07, 0x65,
 ]);
+
+// Experimental sample policy, not a measured firmware timeout. No periodic resend.
+const W600_EXTERNAL_TEMP_SENSOR_FRESHNESS_MS = 60_000;
+const W600_EXTERNAL_SENSOR_CHANNELS = {
+    temperature: {slot: 0x14, marker: W600_SENSOR_BINDING_MARKER, descriptor: W600_EXTERNAL_TEMP_SENSOR_DESCRIPTOR},
+    availability: {
+        slot: 0x17,
+        marker: Buffer.from("080007fd", "hex"),
+        descriptor: Buffer.from("150a0109e8aebee5a487e59ca8000000000001010365", "hex"),
+    },
+};
+type W600ExternalSensorChannel = keyof typeof W600_EXTERNAL_SENSOR_CHANNELS;
+type W600ExternalTemperatureSample = {centiDegrees: number; receivedAt: number};
+type W600ExternalSensorActivation = {sample?: W600ExternalTemperatureSample; availabilitySent: boolean; requests: Map<string, number>};
+type W600ExternalSensorContext = {tail: Promise<unknown>; generation: number; activation?: W600ExternalSensorActivation};
 
 const W600_PRESET_ORDER = ["home", "away", "sleep", "vacation", "wind_down"] as const;
 type W600PresetName = (typeof W600_PRESET_ORDER)[number];
@@ -4633,6 +6005,9 @@ function getW600SensorSelectionFromState(value: unknown) {
 }
 
 function parseW600ExternalTemperatureInput(value: unknown, key: string) {
+    if (typeof value !== "number" && (typeof value !== "string" || value.trim() === "")) {
+        throw new Error(`${key} must be a number`);
+    }
     const numeric = Number(value);
 
     if (!Number.isFinite(numeric)) {
@@ -4870,36 +6245,51 @@ function getW600TimestampBuffer() {
     return timestamp;
 }
 
-function buildW600ExternalTempSensorBindPayload(entity: Zh.Endpoint) {
-    const payload = Buffer.concat([
-        getW600TimestampBuffer(),
-        Buffer.from([0x14]),
-        getW600DeviceBuffer(entity),
-        W600_EXTERNAL_TEMP_SENSOR,
-        W600_SENSOR_BINDING_MARKER,
-        W600_EXTERNAL_TEMP_SENSOR_DESCRIPTOR,
-    ]);
-
-    return buildW600SensorPayload(entity, 0x02, payload);
+function getW600ExternalSensorRequestChannel(value: unknown): W600ExternalSensorChannel | undefined {
+    if (!Buffer.isBuffer(value) || value.length !== 21) return;
+    if (value[0] !== 0xaa || value[1] !== 0x71 || value[2] !== 15 || value[3] !== 0x84 || value[6] !== 6 || value[7] !== 0x41) return;
+    if (value[8] !== 12 && value[8] !== 15) return;
+    if ((value.subarray(0, 6).reduce((sum, byte) => sum + byte, 0) & 0xff) !== 0) return;
+    if (!value.subarray(9, 17).equals(W600_EXTERNAL_TEMP_SENSOR)) return;
+    return (Object.keys(W600_EXTERNAL_SENSOR_CHANNELS) as W600ExternalSensorChannel[]).find((channel) =>
+        value.subarray(17).equals(W600_EXTERNAL_SENSOR_CHANNELS[channel].marker),
+    );
 }
 
-function buildW600ExternalTempSensorUnbindPayload(entity: Zh.Endpoint) {
-    const payload = Buffer.concat([getW600TimestampBuffer(), Buffer.from([0x14]), getW600DeviceBuffer(entity), Buffer.alloc(12)]);
-
-    return buildW600SensorPayload(entity, 0x04, payload);
+function writeW600ExternalSensorPayload(entity: Zh.Endpoint, action: number, body: Buffer) {
+    return writeW600LumiAttribute(entity, W600_ATTR_SENSOR_BINDING, buildW600SensorPayload(entity, action, body), Zcl.DataType.OCTET_STR);
 }
 
-function buildW600ExternalTemperaturePayload(entity: Zh.Endpoint, centiDegrees: number) {
-    const temperatureBuffer = Buffer.alloc(4);
-    temperatureBuffer.writeFloatBE(centiDegrees, 0);
+async function writeW600ExternalSensorBinding(entity: Zh.Endpoint, unbind: boolean) {
+    const time = getW600TimestampBuffer();
+    const device = getW600DeviceBuffer(entity);
+    for (const channel of Object.values(W600_EXTERNAL_SENSOR_CHANNELS)) {
+        const body = Buffer.concat([
+            time,
+            Buffer.from([channel.slot]),
+            device,
+            ...(unbind ? [Buffer.alloc(12)] : [W600_EXTERNAL_TEMP_SENSOR, channel.marker, channel.descriptor]),
+        ]);
+        await writeW600ExternalSensorPayload(entity, unbind ? 4 : 2, body);
+    }
+}
 
-    return buildW600SensorPayload(entity, 0x05, Buffer.concat([W600_EXTERNAL_TEMP_SENSOR, W600_SENSOR_BINDING_MARKER, temperatureBuffer]));
+function writeW600ExternalSensorSample(entity: Zh.Endpoint, channel: W600ExternalSensorChannel, centiDegrees: number) {
+    const value = Buffer.alloc(4);
+    if (channel === "temperature") value.writeFloatBE(centiDegrees);
+    else value.writeUInt32BE(1);
+    return writeW600ExternalSensorPayload(
+        entity,
+        5,
+        Buffer.concat([W600_EXTERNAL_TEMP_SENSOR, W600_EXTERNAL_SENSOR_CHANNELS[channel].marker, value]),
+    );
 }
 
 function createW600Heartbeat(): ModernExtend {
     return {
         exposes: [
             e.battery().withDescription("Battery percentage"),
+            e.battery_voltage().withHomeAssistant({icon: "mdi:current-dc"}),
             e.valve_alarm().withDescription("Indicates whether temperature control abnormal notification has reported an active alert"),
             e.binary("window_open", ea.STATE, true, false).withDescription("Indicates whether open window detection has reported an open window"),
         ],
@@ -4924,6 +6314,10 @@ function createW600Heartbeat(): ModernExtend {
 
                     if (typeof heartbeat[0x18] === "number" && Number.isFinite(heartbeat[0x18])) {
                         result.battery = Math.max(0, Math.min(100, heartbeat[0x18] as number));
+                    }
+
+                    if (typeof heartbeat[0x17] === "number" && heartbeat[0x17] > 0) {
+                        result.voltage = heartbeat[0x17];
                     }
 
                     if (Buffer.isBuffer(heartbeat[0x9c])) {
@@ -5521,8 +6915,241 @@ function matchesW600WeeklyScheduleOtaRequest(data: KeyValue | undefined, require
     return !requireFileVersion || getNumericW600OtaRequestField(data, "fileVersion") === W600_WEEKLY_SCHEDULE_FILE_VERSION;
 }
 
+const W500_ATTR_NTC_R25 = 0x0315;
+const W500_ATTR_NTC_BETA = 0x0316;
+const W500_NTC_PRESET_BETA = 3950;
+const W500_NTC_PRESETS: Record<string, number> = {ntc_10k: 10, ntc_50k: 50, ntc_100k: 100};
+const W500_NTC_R25_MIN = 1;
+const W500_NTC_R25_MAX = 999;
+const W500_NTC_BETA_MIN = 1000;
+const W500_NTC_BETA_MAX = 9999;
+
+/**
+ * NTC floor sensor parameters of the Aqara W500 (firmware 0.0.0_1030).
+ *
+ * - 0x0315 (uint32) is the sensor resistance at 25 °C. It is written in kOhm, but after a power cycle
+ *   the device reports the stored value in Ohm (e.g. 10 is read back as 10000).
+ * - 0x0316 only accepts float32, but the firmware uses the 2 least significant bytes of the written value
+ *   as an uint16 beta (writing 3950.0 = 0x4576E000 results in a beta of 0xE000 = 57344). After a power cycle
+ *   the device reports the beta it actually uses as a whole number.
+ *
+ * The temperature is calculated as 1 / (1 / 298.15 + ln(R / R25) / beta) - 273.15.
+ */
+export const w500Ntc = {
+    encodeBeta: (beta: number): number => {
+        // Of all float32 values ending with the requested 16 bits, take the one closest to the requested beta,
+        // that way the value is still reasonable in case a future firmware parses the float properly.
+        // Whole numbers are skipped since those are indistinguishable from the value reported after a power cycle.
+        const buffer = Buffer.alloc(4);
+        let result: number | undefined;
+        for (let high = 0x3f80; high <= 0x47ff; high++) {
+            buffer.writeUInt16BE(high, 0);
+            buffer.writeUInt16BE(beta, 2);
+            const candidate = buffer.readFloatBE(0);
+            if (Number.isInteger(candidate)) continue;
+            if (result === undefined || Math.abs(candidate - beta) < Math.abs(result - beta)) result = candidate;
+        }
+        return result;
+    },
+    decodeBeta: (value: number): number => {
+        if (Number.isInteger(value)) return value;
+        const buffer = Buffer.alloc(4);
+        buffer.writeFloatBE(value, 0);
+        return buffer.readUInt16BE(2);
+    },
+    decodeR25: (value: number): number => (value >= 1000 ? value / 1000 : value),
+    sensorType: (r25: unknown, beta: unknown): string => {
+        const preset = Object.keys(W500_NTC_PRESETS).find((key) => W500_NTC_PRESETS[key] === r25);
+        return preset && (beta == null || beta === W500_NTC_PRESET_BETA) ? preset : "custom";
+    },
+};
+
+function createW500NtcSensor(): ModernExtend {
+    const sensorTypes = [...Object.keys(W500_NTC_PRESETS), "custom"];
+    const parse = (value: unknown, property: string, min: number, max: number) => {
+        const number = toNumber(value, property);
+        if (!Number.isInteger(number) || number < min || number > max) {
+            throw new Error(`${property} must be a whole number between ${min} and ${max}, got '${value}'`);
+        }
+        return number;
+    };
+    const parseR25 = (value: unknown) => parse(value, "ntc_r25", W500_NTC_R25_MIN, W500_NTC_R25_MAX);
+    const parseBeta = (value: unknown) => parse(value, "ntc_beta", W500_NTC_BETA_MIN, W500_NTC_BETA_MAX);
+    const writeR25 = (entity: Zh.Endpoint | Zh.Group, r25: number) =>
+        entity.write(W600_LUMI_CLUSTER, {[W500_ATTR_NTC_R25]: {value: r25, type: Zcl.DataType.UINT32}}, {manufacturerCode});
+    const writeBeta = (entity: Zh.Endpoint | Zh.Group, beta: number) =>
+        entity.write(
+            W600_LUMI_CLUSTER,
+            {[W500_ATTR_NTC_BETA]: {value: w500Ntc.encodeBeta(beta), type: Zcl.DataType.SINGLE_PREC}},
+            {manufacturerCode},
+        );
+    const convertGet: Tz.Converter["convertGet"] = async (entity) => {
+        await entity.read(W600_LUMI_CLUSTER, [W500_ATTR_NTC_R25, W500_ATTR_NTC_BETA] as never, {manufacturerCode});
+    };
+
+    return {
+        exposes: [
+            e
+                .enum("ntc_sensor_type", ea.ALL, sensorTypes)
+                .withDescription(
+                    `NTC sensor type (k - kOhm), the presets use a beta of ${W500_NTC_PRESET_BETA}. ` +
+                        "For other sensors set 'ntc_r25' and 'ntc_beta', the type then becomes custom",
+                ),
+            e
+                .numeric("ntc_r25", ea.ALL)
+                .withUnit("kΩ")
+                .withValueMin(W500_NTC_R25_MIN)
+                .withValueMax(W500_NTC_R25_MAX)
+                .withValueStep(1)
+                .withDescription("Resistance of the NTC sensor at 25 °C (R25) as a whole number of kOhm, e.g. 2 for a 2 kOhm sensor")
+                .withCategory("config"),
+            e
+                .numeric("ntc_beta", ea.ALL)
+                .withUnit("K")
+                .withValueMin(W500_NTC_BETA_MIN)
+                .withValueMax(W500_NTC_BETA_MAX)
+                .withValueStep(1)
+                .withDescription("Beta (B) value of the NTC sensor as stated in its datasheet, e.g. 3950")
+                .withCategory("config"),
+        ],
+        fromZigbee: [
+            {
+                cluster: W600_LUMI_CLUSTER,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options, meta) => {
+                    const result: KeyValue = {};
+                    const r25 = msg.data[W500_ATTR_NTC_R25];
+                    const beta = msg.data[W500_ATTR_NTC_BETA];
+                    if (typeof r25 === "number") result.ntc_r25 = w500Ntc.decodeR25(r25);
+                    if (typeof beta === "number") result.ntc_beta = w500Ntc.decodeBeta(beta);
+                    if (Object.keys(result).length === 0) return;
+                    result.ntc_sensor_type = w500Ntc.sensorType(result.ntc_r25 ?? meta?.state?.ntc_r25, result.ntc_beta ?? meta?.state?.ntc_beta);
+                    return result;
+                },
+            } satisfies Fz.Converter<"manuSpecificLumi", ManuSpecificLumi, ["attributeReport", "readResponse"]>,
+        ],
+        toZigbee: [
+            {
+                key: ["ntc_sensor_type"],
+                convertSet: async (entity, key, value, meta) => {
+                    assertString(value, key);
+                    if (!sensorTypes.includes(value)) throw new Error(`ntc_sensor_type must be one of: ${sensorTypes.join(", ")}, got '${value}'`);
+                    const custom = value === "custom";
+                    const r25 = custom ? (meta.message.ntc_r25 ?? meta.state.ntc_r25) : W500_NTC_PRESETS[value];
+                    const beta = custom ? (meta.message.ntc_beta ?? meta.state.ntc_beta) : W500_NTC_PRESET_BETA;
+                    if (r25 == null || beta == null) throw new Error("Set 'ntc_r25' and 'ntc_beta' to use a custom NTC sensor");
+                    const state = {ntc_r25: parseR25(r25), ntc_beta: parseBeta(beta)};
+                    await writeR25(entity, state.ntc_r25);
+                    await writeBeta(entity, state.ntc_beta);
+                    return {state: {ntc_sensor_type: w500Ntc.sensorType(state.ntc_r25, state.ntc_beta), ...state}};
+                },
+                convertGet,
+            },
+            {
+                key: ["ntc_r25"],
+                convertSet: async (entity, key, value, meta) => {
+                    const r25 = parseR25(value);
+                    await writeR25(entity, r25);
+                    return {state: {ntc_r25: r25, ntc_sensor_type: w500Ntc.sensorType(r25, meta.message.ntc_beta ?? meta.state.ntc_beta)}};
+                },
+                convertGet,
+            },
+            {
+                key: ["ntc_beta"],
+                convertSet: async (entity, key, value, meta) => {
+                    const beta = parseBeta(value);
+                    await writeBeta(entity, beta);
+                    return {state: {ntc_beta: beta, ntc_sensor_type: w500Ntc.sensorType(meta.message.ntc_r25 ?? meta.state.ntc_r25, beta)}};
+                },
+                convertGet,
+            },
+        ],
+        isModernExtend: true,
+    };
+}
+
 function createW600ExternalTempSensor(): ModernExtend {
-    const readSensorState = async (entity: Zh.Endpoint) => {
+    const contexts = new Map<string, W600ExternalSensorContext>();
+    const context = (entity: Zh.Endpoint) => {
+        const key = entity.deviceIeeeAddress;
+        let value = contexts.get(key);
+        if (!value) {
+            value = {tail: Promise.resolve(), generation: 0};
+            contexts.set(key, value);
+        }
+        return value;
+    };
+    const clear = (ctx: W600ExternalSensorContext) => {
+        ctx.generation++;
+        ctx.activation = undefined;
+    };
+    const enqueue = <T>(ctx: W600ExternalSensorContext, action: () => Promise<T>): Promise<T> => {
+        const result = ctx.tail.then(action);
+        ctx.tail = result.catch((): void => {});
+        return result;
+    };
+    const convertSet: Tz.Converter["convertSet"] = async (entity, key, value, meta) => {
+        assertEndpoint(entity);
+        if (entity.ID !== 1) throw new Error("W600 external temperature is only supported on endpoint 1");
+        // Single converter for both keys, so a combined command is executed once.
+        const message = {...meta.message, [key]: value};
+        const requested = message.sensor != null ? parseW600SensorSelection(message.sensor, "sensor") : undefined;
+        const hasInput = message.external_temperature_input != null;
+        const centiDegrees = hasInput
+            ? parseW600ExternalTemperatureInput(message.external_temperature_input, "external_temperature_input")
+            : undefined;
+        const current = getW600SensorSelectionFromState(meta.state?.sensor);
+        if (hasInput && (requested ?? current) !== "external") {
+            throw new Error("external_temperature_input can only be used when sensor is external");
+        }
+        const receivedAt = Date.now();
+        const ctx = context(entity);
+        if (requested != null) clear(ctx);
+        const generation = ctx.generation;
+        return await enqueue(ctx, async () => {
+            if (ctx.generation !== generation) return;
+            const requireFreshInput = () => {
+                if (hasInput && (Date.now() - receivedAt > W600_EXTERNAL_TEMP_SENSOR_FRESHNESS_MS || Date.now() < receivedAt)) {
+                    throw new Error("W600 external temperature sample expired while waiting to send; provide a fresh sample");
+                }
+            };
+            requireFreshInput();
+            const refresh = key === "sensor" || current !== "external" || requested === "external" || !ctx.activation;
+            if (requested === "internal") {
+                await writeW600LumiAttribute(entity, W600_ATTR_SENSOR_SOURCE, 0);
+                await writeW600ExternalSensorBinding(entity, true);
+                return {state: {sensor: "internal"}};
+            }
+            let activation = ctx.activation;
+            if (refresh) {
+                activation = {availabilitySent: false, requests: new Map()};
+                if (ctx.generation === generation) ctx.activation = activation;
+                try {
+                    await writeW600ExternalSensorBinding(entity, false);
+                    await writeW600LumiAttribute(entity, W600_ATTR_SENSOR_SOURCE, 1);
+                } catch (error) {
+                    if (ctx.activation === activation) clear(ctx);
+                    throw error;
+                }
+                logger.debug("W600 external temperature armed", W600_NS);
+            }
+            if (hasInput) {
+                requireFreshInput();
+                await writeW600ExternalSensorSample(entity, "temperature", centiDegrees);
+                if (ctx.generation === generation && ctx.activation === activation) {
+                    activation.sample = {centiDegrees, receivedAt};
+                    if (!activation.availabilitySent && Date.now() - receivedAt <= W600_EXTERNAL_TEMP_SENSOR_FRESHNESS_MS) {
+                        await writeW600ExternalSensorSample(entity, "availability", centiDegrees);
+                        activation.availabilitySent = true;
+                    }
+                }
+            }
+            return {state: {...(refresh ? {sensor: "external"} : {}), ...(hasInput ? {external_temperature_input: centiDegrees / 100} : {})}};
+        });
+    };
+    const convertGet: Tz.Converter["convertGet"] = async (entity) => {
+        assertEndpoint(entity);
+        if (entity.ID !== 1) throw new Error("W600 external temperature is only supported on endpoint 1");
         await readW600LumiAttribute(entity, W600_ATTR_SENSOR_SOURCE);
     };
 
@@ -5540,105 +7167,93 @@ function createW600ExternalTempSensor(): ModernExtend {
                 .withValueStep(0.01)
                 .withDescription("Manual external temperature forwarded to the W600 when temperature source is external")
                 .withCategory("config"),
+            e
+                .binary("external_temperature_problem", ea.STATE_GET, true, false)
+                .withDescription("Thermostat fell back to its internal sensor after 75 minutes without a fresh external temperature")
+                .withCategory("diagnostic")
+                .withHomeAssistant({deviceClass: "problem", name: "External temperature status"}),
         ],
         fromZigbee: [
             {
                 cluster: W600_LUMI_CLUSTER,
                 type: ["attributeReport", "readResponse"],
-                convert: (model, msg) => {
+                convert: async (model, msg) => {
+                    if (msg.endpoint.ID !== 1) return;
+                    const source = msg.data[W600_ATTR_SENSOR_SOURCE];
                     const result: KeyValue = {};
-
-                    if (msg.data[W600_ATTR_SENSOR_SOURCE] === 0 || msg.data[W600_ATTR_SENSOR_SOURCE] === 1) {
-                        result.sensor = msg.data[W600_ATTR_SENSOR_SOURCE] === 1 ? "external" : "internal";
+                    const ctx = context(msg.endpoint);
+                    if (source === 0 || source === 1) {
+                        result.sensor = source === 1 ? "external" : "internal";
+                        if (source === 0) clear(ctx);
                     }
-
-                    return Object.keys(result).length > 0 ? result : undefined;
+                    const status = msg.data[W600_ATTR_EXTERNAL_SENSOR_STATUS];
+                    if (typeof status === "number") result.external_temperature_problem = status === 2;
+                    const value = msg.data[W600_ATTR_SENSOR_BINDING];
+                    const channel = getW600ExternalSensorRequestChannel(value);
+                    const activation = ctx.activation;
+                    if (channel && activation && Buffer.isBuffer(value)) {
+                        const now = Date.now();
+                        for (const [key, time] of activation.requests) {
+                            if (now - time > W600_EXTERNAL_TEMP_SENSOR_FRESHNESS_MS) activation.requests.delete(key);
+                        }
+                        // Include ZCL TSN: APS/NWK retransmissions retain it, independent requests may reuse the body counter.
+                        const identity = `${msg.meta.zclTransactionSequenceNumber}:${value.toString("hex")}`;
+                        if (!activation.requests.has(identity)) {
+                            activation.requests.set(identity, now);
+                            if (activation.requests.size > 256) activation.requests.delete(activation.requests.keys().next().value);
+                            await enqueue(ctx, async () => {
+                                const cached = activation.sample;
+                                if (
+                                    ctx.activation !== activation ||
+                                    !cached ||
+                                    Date.now() - cached.receivedAt > W600_EXTERNAL_TEMP_SENSOR_FRESHNESS_MS ||
+                                    Date.now() < cached.receivedAt
+                                ) {
+                                    activation.requests.delete(identity);
+                                    return;
+                                }
+                                try {
+                                    await writeW600ExternalSensorSample(msg.endpoint, channel, cached.centiDegrees);
+                                } catch (error) {
+                                    activation.requests.delete(identity);
+                                    throw error;
+                                }
+                            });
+                        }
+                    }
+                    return Object.keys(result).length ? result : undefined;
                 },
             } satisfies Fz.Converter<"manuSpecificLumi", ManuSpecificLumi, ["attributeReport", "readResponse"]>,
         ],
         toZigbee: [
+            {key: ["sensor", "external_temperature_input"], convertSet, convertGet},
             {
-                key: ["sensor"],
-                convertSet: async (entity, key, value) => {
-                    assertEndpoint(entity);
-                    const sensor = parseW600SensorSelection(value, key);
-
-                    if (sensor === "external") {
-                        await writeW600LumiAttribute(
-                            entity,
-                            W600_ATTR_SENSOR_BINDING,
-                            buildW600ExternalTempSensorBindPayload(entity),
-                            Zcl.DataType.OCTET_STR,
-                        );
-                        await writeW600LumiAttribute(entity, W600_ATTR_SENSOR_SOURCE, 1);
-
-                        return {state: {sensor: "external"}};
-                    }
-
-                    await writeW600LumiAttribute(entity, W600_ATTR_SENSOR_SOURCE, 0);
-                    await writeW600LumiAttribute(
-                        entity,
-                        W600_ATTR_SENSOR_BINDING,
-                        buildW600ExternalTempSensorUnbindPayload(entity),
-                        Zcl.DataType.OCTET_STR,
-                    );
-
-                    return {state: {sensor: "internal"}};
-                },
+                key: ["external_temperature_problem"],
                 convertGet: async (entity) => {
                     assertEndpoint(entity);
-                    await readSensorState(entity);
-                },
-            },
-            {
-                key: ["external_temperature_input"],
-                convertSet: async (entity, key, value, meta) => {
-                    assertEndpoint(entity);
-                    const requestedSensor = meta.message?.sensor != null ? parseW600SensorSelection(meta.message.sensor, "sensor") : undefined;
-                    const currentSensor = getW600SensorSelectionFromState(meta.state?.sensor);
-                    const sensor = requestedSensor ?? currentSensor;
-
-                    if (sensor !== "external") {
-                        throw new Error("external_temperature_input can only be used when sensor is external");
-                    }
-
-                    const shouldRefreshBinding = currentSensor !== "external" || requestedSensor === "external";
-
-                    if (shouldRefreshBinding) {
-                        await writeW600LumiAttribute(
-                            entity,
-                            W600_ATTR_SENSOR_BINDING,
-                            buildW600ExternalTempSensorBindPayload(entity),
-                            Zcl.DataType.OCTET_STR,
-                        );
-                        await writeW600LumiAttribute(entity, W600_ATTR_SENSOR_SOURCE, 1);
-                    }
-
-                    const centiDegrees = parseW600ExternalTemperatureInput(value, key);
-                    await writeW600LumiAttribute(
-                        entity,
-                        W600_ATTR_SENSOR_BINDING,
-                        buildW600ExternalTemperaturePayload(entity, centiDegrees),
-                        Zcl.DataType.OCTET_STR,
-                    );
-
-                    return {
-                        state: {
-                            external_temperature_input: centiDegrees / 100,
-                            ...(shouldRefreshBinding ? {sensor: "external"} : {}),
-                        },
-                    };
-                },
-                convertGet: async (entity) => {
-                    assertEndpoint(entity);
-                    await readSensorState(entity);
+                    await readW600LumiAttribute(entity, W600_ATTR_EXTERNAL_SENSOR_STATUS);
                 },
             },
         ],
         configure: [
             async (device) => {
                 const endpoint = device.getEndpoint(1);
-                await safeW600Read(endpoint, W600_LUMI_CLUSTER, [W600_ATTR_SENSOR_SOURCE], {manufacturerCode});
+                await safeW600Read(endpoint, W600_LUMI_CLUSTER, [W600_ATTR_SENSOR_SOURCE, W600_ATTR_EXTERNAL_SENSOR_STATUS], {manufacturerCode});
+            },
+        ],
+        onEvent: [
+            (event) => {
+                if (
+                    event.type === "stop" ||
+                    event.type === "start" ||
+                    event.type === "deviceAnnounce" ||
+                    event.type === "deviceJoined" ||
+                    (event.type === "deviceInterview" && event.data.status === "started")
+                ) {
+                    const key = event.type === "stop" ? event.data.ieeeAddr : event.data.device.ieeeAddr;
+                    const ctx = contexts.get(key);
+                    if (ctx) clear(ctx);
+                }
             },
         ],
         isModernExtend: true,
@@ -5676,7 +7291,8 @@ function createW600Thermostat(): ModernExtend {
             .withUnit("°C")
             .withLabel("Internal sensor temperature")
             .withDescription("Temperature measured by the thermostat's internal sensor")
-            .withCategory("diagnostic"),
+            .withCategory("diagnostic")
+            .withHomeAssistant({deviceClass: "temperature", name: "Internal sensor temperature"}),
     );
 
     const thermostatConverter = {
@@ -5704,9 +7320,13 @@ function createW600Thermostat(): ModernExtend {
         options: tz.thermostat_occupied_heating_setpoint.options,
         convertSet: async (entity: Zh.Endpoint | Zh.Group, key: string, value: unknown, meta: Tz.Meta) => {
             assertEndpoint(entity);
+            // Writing a target while off starts the valve, so skip it on explicit off and otherwise enable heating first.
+            if (meta.message.system_mode === "off") return;
+            const wake = meta.state?.system_mode === "off";
+            const heatResult = wake ? await systemModeConverter.convertSet(entity, "system_mode", "heat", meta) : undefined;
             const result = await tz.thermostat_occupied_heating_setpoint.convertSet(entity, key, value, meta);
             const resultState = result && "state" in result ? result.state : undefined;
-            const shouldUseHold = getRequestedW600ScheduleEnabled(meta) !== false;
+            const shouldUseHold = !wake && getRequestedW600ScheduleEnabled(meta) !== false;
 
             if (shouldUseHold) {
                 await entity.write(W600_THERMOSTAT_CLUSTER, {tempSetpointHold: 1});
@@ -5716,6 +7336,7 @@ function createW600Thermostat(): ModernExtend {
 
             return {
                 state: {
+                    ...heatResult?.state,
                     ...(resultState ?? {}),
                     ...(shouldUseHold ? {system_mode: "auto", schedule: "ON", override_active: true} : {}),
                     preset: "none",
@@ -6496,54 +8117,250 @@ export function w100EnsureDefaults(meta: Fz.Meta | Tz.Meta): W100State {
     return normalized;
 }
 
-async function w100SendPMTSD(entity: Zh.Endpoint | Zh.Group, pmtsd: W100Pmtsd, meta: Fz.Meta | Tz.Meta) {
-    const {p, m, t, s, d} = pmtsd;
-    const pmtsdStr = `P${p}_M${m}_T${t}_S${s}_D${d}`;
-    const pmtsdBytes = Array.from(pmtsdStr).map((c) => c.charCodeAt(0));
-    const pmtsdLen = pmtsdBytes.length;
+const w100HubMac = [0x54, 0xef, 0x44, 0x80, 0x71, 0x1a];
+const w100PmtsdMarker = Buffer.from([0x08, 0x00, 0x08, 0x44]);
+const w100PmtsdModes = ["cool", "heat", "auto"];
+const w100PmtsdFanModes = ["auto", "low", "medium", "high"];
 
-    const fixedHeader = [
-        0xaa,
-        0x71,
-        0x1f,
-        0x44,
-        0x00,
-        0x00,
-        0x05,
-        0x41,
-        0x1c,
-        0x00,
-        0x00,
-        0x54,
-        0xef,
-        0x44,
-        0x80,
-        0x71,
-        0x1a,
-        0x08,
-        0x00,
-        0x08,
-        0x44,
-        pmtsdLen,
-    ];
+async function w100WriteFrame(entity: Zh.Endpoint | Zh.Group, type: number, counter: number, action: number, payload: number[]) {
+    const header = [0xaa, 0x71, payload.length + 3, type, counter];
+    const checksum = -header.reduce((sum, b) => sum + b, 0) & 0xff;
+    const value = Buffer.from([...header, checksum, action, 0x41, payload.length, ...payload]);
+    await entity.write(64704, {65522: {value, type: 0x41}}, {manufacturerCode: 4447, disableDefaultResponse: true});
+}
 
-    const counter = Math.floor(Math.random() * 256);
-    fixedHeader[4] = counter;
+/**
+ * Kept in the device meta, saved with the database (every 5 minutes, no extra write) so that it continues after a restart.
+ * After a restart, skip the values that may have been sent after the last save.
+ */
+function w100NextCounter(device: Zh.Device): number {
+    const skip = globalStore.getValue(device, "w100_counter_loaded") ? 0 : 10;
+    globalStore.putValue(device, "w100_counter_loaded", true);
+    const counter = (((device.meta.w100Counter as number | undefined) ?? 0) + 1 + skip) & 0xff;
+    device.meta.w100Counter = counter;
+    return counter;
+}
 
-    const fullPayload = [...fixedHeader, ...pmtsdBytes];
+/**
+ * Last values sent to or received from the W100. Every frame contains all values, building it from the state would
+ * resend stale values when two commands arrive before the state is updated.
+ */
+function w100GetPmtsd(meta: Fz.Meta | Tz.Meta): W100Pmtsd {
+    const state = w100EnsureDefaults(meta);
+    const stored = meta.device.meta.w100Pmtsd as W100Pmtsd | undefined;
+    if (stored) return {...stored};
+    return {
+        p: state.system_mode === "off" ? 1 : 0,
+        m: Math.max(0, w100PmtsdModes.indexOf(state.system_mode)),
+        t: Number(state.occupied_heating_setpoint),
+        s: Math.max(0, w100PmtsdFanModes.indexOf(state.fan_mode)),
+        d: Number(state.unused),
+    };
+}
 
-    const checksum = fullPayload.reduce((sum, b) => sum + b, 0) & 0xff;
-    fixedHeader[5] = checksum;
+function w100PmtsdToState(pmtsd: W100Pmtsd) {
+    return {
+        system_mode: pmtsd.p === 1 ? "off" : w100PmtsdModes[pmtsd.m],
+        occupied_heating_setpoint: pmtsd.t,
+        fan_mode: w100PmtsdFanModes[pmtsd.s],
+        unused: String(pmtsd.d),
+    };
+}
 
-    await entity.write(64704, {65522: {value: Buffer.from(fullPayload), type: 65}}, {manufacturerCode: 4447, disableDefaultResponse: true});
+async function w100SendPMTSD(entity: Zh.Endpoint | Zh.Group, pmtsd: W100Pmtsd, device: Zh.Device) {
+    device.meta.w100Pmtsd = pmtsd;
+    const data = Buffer.from(`P${pmtsd.p}_M${pmtsd.m}_T${pmtsd.t}_S${pmtsd.s}_D${pmtsd.d}`);
+    const payload = [0x00, 0x00, ...w100HubMac, ...w100PmtsdMarker, data.length, ...data];
+    await w100WriteFrame(entity, 0x44, w100NextCounter(device), 0x05, payload);
+}
 
-    logger.info(`Aqara W100: PMTSD frame sent: ${pmtsdStr}`, NS);
+/**
+ * Newer firmware replaces PMTSD by 0x0174: TLV `[tag][ZCL type][value]`, writing it subscribes the W100 to the thermostat.
+ * Tags: 1 = mode, 2 = setpoint, 3 = fan mode, 4/5 = min/max heat setpoint, 6/7 = min/max cool setpoint.
+ */
+const w100Modes = {off: 0, auto: 1, cool: 3, heat: 4};
+const w100FanModes = {low: 1, medium: 2, high: 3, auto: 5};
 
-    if (meta.device) {
-        if (!meta.device.meta) meta.device.meta = {};
-        meta.device.meta.lastPMTSDSend = Date.now();
+const w100Enum = (tag: number, value: number) => [tag, Zcl.DataType.ENUM8, value];
+const w100Temperature = (tag: number, value: number) => {
+    const raw = Math.round(value * 100);
+    return [tag, Zcl.DataType.INT16, raw & 0xff, (raw >> 8) & 0xff];
+};
+
+async function w100WriteThermostat(entity: Zh.Endpoint | Zh.Group, tlv: number[]) {
+    await entity.write<"manuSpecificLumi", ManuSpecificLumi>(
+        "manuSpecificLumi",
+        {372: {value: Buffer.from(tlv), type: Zcl.DataType.OCTET_STR}},
+        {manufacturerCode},
+    );
+}
+
+function w100SetpointRange(options: KeyValue | undefined): Range {
+    return [Number(options?.min_target_temp ?? w100Defaults.min_target_temp), Number(options?.max_target_temp ?? w100Defaults.max_target_temp)];
+}
+
+const w100SystemModes: ThermostatSystemMode[] = ["off", "heat", "cool", "auto"];
+const w100FanModeNames: ThermostatFanMode[] = ["auto", "low", "medium", "high"];
+
+/** Modes allowed by the system_modes option, all when not set. */
+function w100AllowedModes(options: KeyValue | undefined): ThermostatSystemMode[] {
+    const selected = options?.system_modes;
+    const modes = Array.isArray(selected) ? w100SystemModes.filter((m) => selected.includes(m)) : [];
+    return modes.length ? modes : w100SystemModes;
+}
+
+/** Fan modes allowed by the fan_modes option, all when not set, none with 'none'. */
+function w100AllowedFanModes(options: KeyValue | undefined): ThermostatFanMode[] {
+    const selected = options?.fan_modes;
+    if (!Array.isArray(selected)) return w100FanModeNames;
+    if (selected.includes("none")) return [];
+    const modes = w100FanModeNames.filter((m) => selected.includes(m));
+    return modes.length ? modes : w100FanModeNames;
+}
+
+/** Tags 8/9: bit n is set when the (fan) mode of value n is allowed. */
+const w100Bitmap = (modes: string[], lookup: KeyValue) => modes.reduce((bitmap, mode) => bitmap | (1 << (lookup[mode] as number)), 0);
+
+function w100SetpointStep(options: KeyValue | undefined): number {
+    const step = precisionRound(Number(options?.setpoint_step), 1);
+    return step >= 0.1 && step <= 1 ? step : 0.5;
+}
+
+/** Newer firmware uses 0x0174, the thermostat_protocol option can force the protocol. */
+function w100IsHa(device: Zh.Device, options: KeyValue | undefined): boolean {
+    if (options?.thermostat_protocol === "legacy") return false;
+    if (options?.thermostat_protocol === "ha") return true;
+    return device.meta?.w100HaMode !== undefined;
+}
+
+/** Older firmware doesn't support 0x0175 and uses PMTSD. */
+async function w100DetectHa(entity: Zh.Endpoint | Zh.Group): Promise<boolean> {
+    try {
+        await entity.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x0175], {manufacturerCode});
+        return true;
+    } catch (error) {
+        if (!(error as Error).message.includes("UNSUPPORTED_ATTRIBUTE")) throw error;
+        return false;
     }
 }
+
+/** PMTSD: subscribes the W100 to the thermostat or unsubscribes it. */
+async function w100WriteLegacyMode(entity: Zh.Endpoint | Zh.Group, device: Zh.Device, on: boolean) {
+    const payload = [0x68, 0x91, Math.floor(Math.random() * 256), Math.floor(Math.random() * 256), 0x18];
+    payload.push(...Buffer.from(device.ieeeAddr.substring(2), "hex"));
+    if (on) payload.push(0x00, 0x00, ...w100HubMac, ...Buffer.from("08000844150a0109e7a9bae8b083e58a9f000000000001012a40", "hex"));
+    else payload.push(...Buffer.alloc(12));
+    await w100WriteFrame(entity, 0x44, w100NextCounter(device), on ? 0x02 : 0x04, payload);
+}
+
+/** The W100 forgets this when it reboots. */
+async function w100Subscribe(entity: Zh.Endpoint | Zh.Group, device: Zh.Device, state: W100State, options: KeyValue | undefined) {
+    // A PMTSD subscription survives the firmware update, clear it once.
+    if (!device.meta.w100PmtsdCleared) {
+        await w100WriteLegacyMode(entity, device, false);
+        device.meta.w100PmtsdCleared = true;
+        device.save();
+    }
+    const [min, max] = w100SetpointRange(options);
+    const step = w100SetpointStep(options);
+    await entity.write<"manuSpecificLumi", ManuSpecificLumi>(
+        "manuSpecificLumi",
+        {373: {value: Math.round(step * 100), type: Zcl.DataType.UINT16}},
+        {manufacturerCode},
+    );
+    await w100WriteThermostat(entity, [
+        ...w100Enum(1, getFromLookup(state.system_mode, w100Modes)),
+        ...w100Temperature(2, Math.round(Number(state.occupied_heating_setpoint) / step) * step),
+        ...w100Enum(3, getFromLookup(state.fan_mode, w100FanModes)),
+        ...w100Temperature(4, min),
+        ...w100Temperature(5, max),
+        ...w100Temperature(6, min),
+        ...w100Temperature(7, max),
+        // Allowed modes and fan modes, ignored by firmware without them.
+        8,
+        Zcl.DataType.BITMAP8,
+        w100Bitmap(w100AllowedModes(options), w100Modes),
+        9,
+        Zcl.DataType.BITMAP8,
+        w100Bitmap(w100AllowedFanModes(options), w100FanModes),
+    ]);
+}
+
+/**
+ * After a rejoin or a reboot the W100 loses its bindings and reporting configuration (it then reports nothing on its
+ * own) and, with 0x0174, the subscription: send them again. The thermostat mode set by the user is used, the state can
+ * be changed by a 0x0172 report sent before.
+ */
+async function w100Restore(device: Zh.Device, options: KeyValue | undefined, state?: KeyValue) {
+    // A reconnection can trigger it several times.
+    if (Date.now() - (globalStore.getValue(device, "w100_last_restore", 0) as number) < 10000) return;
+    globalStore.putValue(device, "w100_last_restore", Date.now());
+    const endpoint = device.getEndpoint(1);
+    try {
+        for (const b of endpoint.binds) await endpoint.bind(b.cluster.name, b.target);
+        for (const r of endpoint.configuredReportings) {
+            const {minimumReportInterval, maximumReportInterval, reportableChange} = r;
+            const item = {attribute: {ID: r.attribute.ID, type: r.attribute.type}, minimumReportInterval, maximumReportInterval, reportableChange};
+            const code = r.attribute.manufacturerCode;
+            await endpoint.configureReporting(r.cluster.ID, [item], code === undefined ? undefined : {manufacturerCode: code});
+        }
+        // Without state (watchdog): only the bindings and reporting configuration.
+        if (state && device.meta.w100HaMode === "ON" && w100IsHa(device, options)) {
+            await w100Subscribe(endpoint, device, {...w100Defaults, ...state} as W100State, options);
+        }
+        await endpoint.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x0172], {manufacturerCode});
+    } catch (error) {
+        logger.warning(`Aqara W100: failed to restore '${device.ieeeAddr}' (${(error as Error).message})`, NS);
+    }
+}
+
+/** IEEE address of the virtual sensor whose values are sent to the W100 when `sensor` is external. */
+const w100FictiveSensor = Buffer.from("00158d00019d1b98", "hex");
+type W100ExternalKey = "external_temperature" | "external_humidity";
+
+/** When the W100 sleeps the write fails: the last value of each is sent when it wakes up (w100OnWake). */
+async function w100WriteExternal(entity: Zh.Endpoint | Zh.Group, key: W100ExternalKey, value: number) {
+    assertEndpoint(entity);
+    const device = entity.getDevice();
+    const pending = globalStore.getValue(device, "w100_pending_external", {}) as Partial<Record<W100ExternalKey, number>>;
+    const raw = Buffer.alloc(4);
+    raw.writeFloatBE(Math.round(value * 100));
+    const params = [...w100FictiveSensor, 0x00, key === "external_temperature" ? 0x01 : 0x02, 0x00, 0x55, ...raw];
+    try {
+        await w100WriteFrame(entity, 0x44, w100NextCounter(device), 0x05, params);
+        delete pending[key];
+    } catch (error) {
+        pending[key] = value;
+        logger.debug(`Aqara W100: ${key} will be sent when '${device.ieeeAddr}' wakes up (${(error as Error).message})`, NS);
+    }
+    globalStore.putValue(device, "w100_pending_external", pending);
+}
+
+/**
+ * Requests that need the W100 awake (sleepy end device), sent on a temperature/humidity report: the pending external
+ * values, and a read of 0x00F7 (battery) when it was not received for 4 hours, some W100 never send it.
+ */
+async function w100OnWake(endpoint: Zh.Endpoint, state: KeyValue) {
+    const device = endpoint.getDevice();
+    const pending = globalStore.getValue(device, "w100_pending_external", {}) as Partial<Record<W100ExternalKey, number>>;
+    for (const [key, value] of Object.entries(pending) as [W100ExternalKey, number][]) {
+        if (state.sensor === "external") await w100WriteExternal(endpoint, key, value);
+        else delete pending[key];
+    }
+    const now = Date.now();
+    if (now - (globalStore.getValue(device, "w100_struct_received", 0) as number) >= 4 * 3600 * 1000) {
+        // Read again in an hour without answer.
+        globalStore.putValue(device, "w100_struct_received", now - 3 * 3600 * 1000);
+        await endpoint.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x00f7], {manufacturerCode});
+    }
+}
+
+/** (Fan) modes not allowed by the system_modes / fan_modes options go back to the previous value. */
+const w100Fallback = (allowed: string[], previous: unknown) => (allowed.includes(previous as string) ? (previous as string) : allowed[0]);
+
+/** Keys of the PMTSD protocol and the bogus 'state' of older versions, never updated with 0x0174. */
+const w100StaleKeys = ["PW", "MW", "TW", "SW", "DW", "PMTSD_from_W100_Data", "state"];
+
 export const fromZigbee = {
     // lumi generic
     lumi_basic: {
@@ -7875,161 +9692,105 @@ export const fromZigbee = {
         cluster: "manuSpecificLumi",
         type: ["attributeReport", "readResponse"],
         convert: async (model, msg, publish, options, meta) => {
-            const result: KeyValue = {};
-            if (msg.data[65522]) {
-                const base = w100EnsureDefaults(meta);
-                Object.assign(result, base);
-                const attr = msg.data[65522] as Buffer;
+            const result: KeyValueAny = {};
+            const {device} = meta;
+            if (msg.type === "attributeReport") globalStore.putValue(device, "w100_last_report", Date.now());
 
-                if (!attr || !Buffer.isBuffer(attr)) {
-                    // defaults assigned
-                } else {
-                    const endsWith = Buffer.from([0x08, 0x00, 0x08, 0x44]);
-                    const endsWithData = Buffer.from([0x08, 0x44]);
+            if (msg.data[0x0172] !== undefined) {
+                result.thermostat_mode = (msg.data[0x0172] as number) & 1 ? "ON" : "OFF";
+            }
 
-                    if (attr.length >= 4 && attr.slice(-4).equals(endsWith)) {
-                        logger.info(`Aqara W100: PMTSD request detected from device ${meta.device.ieeeAddr}`, NS);
-                        let modeValue = 0;
-                        if (base.system_mode === "off") {
-                            modeValue = (meta.device.meta.lastActiveMode as number) ?? 0;
-                        } else {
-                            const modeMap: KeyValue = {cool: 0, heat: 1, auto: 2};
-                            modeValue = (modeMap[base.system_mode] as number) ?? 0;
-                        }
+            if (msg.data[0x00f7] !== undefined) {
+                globalStore.putValue(device, "w100_struct_received", Date.now());
+                // Older versions published a bogus 'state' from tag 100 (temperature).
+                if (meta.state.state != null) result.state = null;
+            }
 
-                        const convertToNumber = (key: string, value: unknown) => {
-                            if (typeof value !== "string") return value;
-                            if (key === "fan_mode") {
-                                const speedMap: KeyValue = {auto: 0, low: 1, medium: 2, high: 3};
-                                return (speedMap[value.toLowerCase()] as number) ?? 0;
-                            }
-                            if (key === "unused") return Number.parseInt(value, 10);
-                            return value;
-                        };
+            // Reported on power on.
+            if (msg.type === "attributeReport" && msg.data[0x00ee] !== undefined) await w100Restore(device, options, meta.state);
 
-                        const pmtsdValues: W100Pmtsd = {
-                            p: base.system_mode === "off" ? 1 : 0,
-                            m: modeValue,
-                            t:
-                                typeof base.occupied_heating_setpoint === "string"
-                                    ? Number.parseFloat(base.occupied_heating_setpoint)
-                                    : base.occupied_heating_setpoint,
-                            s: (convertToNumber("fan_mode", base.fan_mode) as number) ?? 0,
-                            d: (convertToNumber("unused", base.unused) as number) ?? 0,
-                        };
-
-                        try {
-                            const endpoint = meta.device.getEndpoint(1);
-                            await w100SendPMTSD(endpoint, pmtsdValues, meta);
-                        } catch (error) {
-                            logger.error(`Aqara W100: Failed to send PMTSD frame: ${(error as Error).message}`, NS);
-                        }
-                        result.action = "W100_PMTSD_request";
+            const thermostat = msg.data[0x0174];
+            if (Buffer.isBuffer(thermostat)) {
+                // Firmware updated without reconfigure.
+                if (device.meta.w100HaMode === undefined) {
+                    device.meta.w100HaMode = meta.state.thermostat_mode ?? "ON";
+                    device.save();
+                    meta.deviceExposesChanged();
+                }
+                for (let i = 0; i + 2 < thermostat.length; i += thermostat[i + 1] === Zcl.DataType.INT16 ? 4 : 3) {
+                    if (thermostat[i] === 1) result.system_mode = getFromLookupByValue(thermostat[i + 2], w100Modes);
+                    else if (thermostat[i] === 2) result.occupied_heating_setpoint = thermostat.readInt16LE(i + 2) / 100;
+                    else if (thermostat[i] === 3) result.fan_mode = getFromLookupByValue(thermostat[i + 2], w100FanModes);
+                }
+                // Firmware without tags 8/9 still offers all (fan) modes: revert the ones not allowed.
+                const revert: number[] = [];
+                const modes = w100AllowedModes(options);
+                if (result.system_mode !== undefined && !modes.includes(result.system_mode)) {
+                    result.system_mode = w100Fallback(modes, meta.state.system_mode);
+                    revert.push(...w100Enum(1, w100Modes[result.system_mode as keyof typeof w100Modes]));
+                    // The W100 then reports the setpoint of the previous mode.
+                    delete result.occupied_heating_setpoint;
+                }
+                const fanModes = w100AllowedFanModes(options);
+                if (result.fan_mode !== undefined && !fanModes.includes(result.fan_mode)) {
+                    if (fanModes.length) {
+                        result.fan_mode = w100Fallback(fanModes, meta.state.fan_mode);
+                        revert.push(...w100Enum(3, w100FanModes[result.fan_mode as keyof typeof w100FanModes]));
                     } else {
-                        const idx = attr.indexOf(endsWithData);
-                        if (idx !== -1 && idx + 2 < attr.length) {
-                            const payloadLen = attr[idx + 2];
-                            const payloadStart = idx + 3;
-                            const payloadEnd = payloadStart + payloadLen;
-
-                            if (payloadEnd <= attr.length) {
-                                const payloadBytes = attr.slice(payloadStart, payloadEnd);
-                                let payloadAscii: string;
-                                try {
-                                    payloadAscii = payloadBytes.toString("ascii");
-                                } catch {
-                                    return;
-                                }
-
-                                const stateUpdate: KeyValue = {};
-                                const partsForCombined: string[] = [];
-                                const pairs = payloadAscii.split("_");
-                                const pmtsd: KeyValueAny = {
-                                    p: base.system_mode === "off" ? 1 : 0,
-                                    // biome-ignore lint/suspicious/noExplicitAny: ignored using `--suppress`
-                                    m: (meta.device.meta as any)?.lastActiveMode ?? 0,
-                                    t: 15,
-                                    s: 0,
-                                    d: 0,
-                                };
-                                if (base.system_mode !== "off") {
-                                    const modeMap: KeyValue = {cool: 0, heat: 1, auto: 2};
-                                    pmtsd.m = (modeMap[base.system_mode] as number) ?? 0;
-                                }
-
-                                pairs.forEach((pair) => {
-                                    if (pair.length >= 2) {
-                                        const key = pair[0].toLowerCase();
-                                        const value = pair.slice(1);
-                                        let newKey: string;
-                                        let stateKey: string | undefined;
-                                        let displayValue: string | number = value;
-                                        let processedValue: string | number = value;
-
-                                        switch (key) {
-                                            case "p":
-                                                newKey = "PW";
-                                                processedValue = Number.parseInt(value, 10);
-                                                pmtsd.p = processedValue;
-                                                break;
-                                            case "m":
-                                                newKey = "MW";
-                                                processedValue = Number.parseInt(value, 10);
-                                                pmtsd.m = processedValue;
-                                                break;
-                                            case "t":
-                                                newKey = "TW";
-                                                stateKey = "occupied_heating_setpoint";
-                                                processedValue = Number.parseFloat(value);
-                                                pmtsd.t = processedValue;
-                                                displayValue = processedValue;
-                                                break;
-                                            case "s":
-                                                newKey = "SW";
-                                                stateKey = "fan_mode";
-                                                processedValue = Number.parseInt(value, 10);
-                                                pmtsd.s = processedValue;
-                                                displayValue = ["auto", "low", "medium", "high"][processedValue];
-                                                break;
-                                            case "d":
-                                                newKey = "DW";
-                                                stateKey = "unused";
-                                                processedValue = Number.parseInt(value, 10);
-                                                pmtsd.d = processedValue;
-                                                displayValue = String(processedValue);
-                                                break;
-                                            default:
-                                                newKey = `${key.toUpperCase()}W`;
-                                        }
-                                        result[newKey] = value;
-                                        if (stateKey) {
-                                            stateUpdate[stateKey] = displayValue;
-                                            result[stateKey] = displayValue;
-                                        }
-                                        partsForCombined.push(`${newKey}${value}`);
-                                    }
-                                });
-
-                                const modeDisplay = ["cool", "heat", "auto"][pmtsd.m] || "cool";
-                                const systemMode = pmtsd.p === 1 ? "off" : modeDisplay;
-                                if (pmtsd.p === 0 && pmtsd.m !== undefined) {
-                                    if (!meta.device.meta) meta.device.meta = {};
-                                    // biome-ignore lint/suspicious/noExplicitAny: ignored using `--suppress`
-                                    (meta.device.meta as any).lastActiveMode = pmtsd.m;
-                                }
-                                stateUpdate.system_mode = systemMode;
-                                result.system_mode = systemMode;
-
-                                const date = new Date();
-                                const pad = (n: number) => n.toString().padStart(2, "0");
-                                const formattedDate = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-                                const combinedString = partsForCombined.length
-                                    ? `${formattedDate}_${partsForCombined.join("_")}`
-                                    : `${formattedDate}`;
-                                result.PMTSD_from_W100_Data = combinedString;
-                            }
-                        }
+                        delete result.fan_mode;
                     }
+                }
+                if (revert.length) await w100WriteThermostat(msg.endpoint, revert);
+                for (const key of w100StaleKeys) if (meta.state[key] != null) result[key] = null;
+            }
+
+            const attr = msg.data[65522];
+            if (Buffer.isBuffer(attr)) {
+                Object.assign(result, w100EnsureDefaults(meta));
+                const pmtsd = w100GetPmtsd(meta);
+                const idx = attr.indexOf(w100PmtsdMarker);
+                const data = idx === -1 ? "" : attr.subarray(idx + 5, idx + 5 + (attr[idx + 4] ?? 0)).toString("ascii");
+                const request = idx !== -1 && idx === attr.length - 4;
+
+                if (request) {
+                    result.action = "W100_PMTSD_request";
+                } else if (data) {
+                    const combined: string[] = [];
+                    // Only contains the changed values.
+                    for (const pair of data.replace(/\0+$/, "").split("_")) {
+                        const key = pair.charAt(0).toLowerCase() as keyof W100Pmtsd;
+                        const value = pair.slice(1);
+                        if (!(key in pmtsd) || Number.isNaN(Number.parseFloat(value))) continue;
+                        pmtsd[key] = Number.parseFloat(value);
+                        result[`${key.toUpperCase()}W`] = value;
+                        combined.push(`${key.toUpperCase()}W${value}`);
+                    }
+                    const date = new Date();
+                    const pad = (n: number) => n.toString().padStart(2, "0");
+                    const formattedDate = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+                    result.PMTSD_from_W100_Data = [formattedDate, ...combined].join("_");
+                    // (Fan) modes not allowed: the values sent back below revert them.
+                    const previous = w100PmtsdToState(w100GetPmtsd(meta));
+                    const modes = w100AllowedModes(options);
+                    const fanModes = w100AllowedFanModes(options);
+                    const {system_mode: mode, fan_mode: fanMode} = w100PmtsdToState(pmtsd);
+                    if (!modes.includes(mode as ThermostatSystemMode)) {
+                        const fallback = w100Fallback(modes, previous.system_mode);
+                        pmtsd.p = fallback === "off" ? 1 : 0;
+                        if (fallback !== "off") pmtsd.m = w100PmtsdModes.indexOf(fallback);
+                    }
+                    if (fanModes.length && !fanModes.includes(fanMode as ThermostatFanMode)) {
+                        pmtsd.s = w100PmtsdFanModes.indexOf(w100Fallback(fanModes, previous.fan_mode));
+                    }
+                    Object.assign(result, w100PmtsdToState(pmtsd));
+                }
+
+                try {
+                    // Without acknowledgement and sending back the resulting values, the W100 blocks (E01/E02).
+                    if (attr[3] === 0x84) await w100WriteFrame(msg.endpoint, 0x24, attr[4], 0x05, [0x00, 0x00, 0x00, ...w100HubMac, 0x00]);
+                    if (request || data) await w100SendPMTSD(msg.endpoint, pmtsd, meta.device);
+                } catch (error) {
+                    logger.error(`Aqara W100: Failed to respond to PMTSD frame: ${(error as Error).message}`, NS);
                 }
             }
             return result;
@@ -8043,7 +9804,7 @@ export const fromZigbee = {
             // W100 needs a custom converter to:
             // 1. Expose both 'temperature' and 'local_temperature' (needed for climate)
             // 2. Initialize device defaults (w100EnsureDefaults) needed for other converters
-            const result = fz.temperature.convert(model, msg, publish, options, meta);
+            const result = fz.temperature.convert(model, msg, publish, options, meta) as KeyValueAny;
             if (result) {
                 const temperature = Object.values(result)[0];
                 const defaults = w100EnsureDefaults(meta);
@@ -8349,23 +10110,6 @@ export const toZigbee = {
                     logger.warning(`Unhandled key ${key}`, "zhc:lumi:feeder");
             }
             return {state: {[key]: value}};
-        },
-    } satisfies Tz.Converter,
-    lumi_detection_distance: {
-        key: ["detection_distance"],
-        convertSet: async (entity, key, value, meta) => {
-            assertString(value, "detection_distance");
-            value = value.toLowerCase();
-            const lookup = {"10mm": 1, "20mm": 2, "30mm": 3};
-            await entity.write<"manuSpecificLumi", ManuSpecificLumi>(
-                "manuSpecificLumi",
-                {268: {value: getFromLookup(value, lookup), type: 0x20}},
-                {manufacturerCode},
-            );
-            return {state: {detection_distance: value}};
-        },
-        convertGet: async (entity, key, meta) => {
-            await entity.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x010c], {manufacturerCode});
         },
     } satisfies Tz.Converter,
     lumi_trv: {
@@ -9367,7 +11111,15 @@ export const toZigbee = {
                     await entity.write("genAnalogOutput", payload);
                 }
 
-                return {state: {position: value}};
+                if (["ZNJLBL01LM"].includes(meta.mapped.model)) {
+                    // ZNJLBL01LM reports motor_state while moving and the actual position is read
+                    // back once the motor stops (lumiReadPositionOnReport), so publishing the target
+                    // position optimistically makes Home Assistant treat the target as the current
+                    // position and skip the opening/closing state (Koenkk/zigbee2mqtt#33254).
+                    return;
+                }
+
+                return {state: {position: targetPosition}};
             }
         },
         convertGet: async (entity, key, meta) => {
@@ -9931,147 +11683,63 @@ export const toZigbee = {
     w100_pmtsd: {
         key: ["system_mode", "occupied_heating_setpoint", "fan_mode", "unused", "pmtsd_to_w100"],
         convertSet: async (entity, key, value, meta) => {
-            const MIN_SEND_INTERVAL_MS = 5000;
-            const base = w100EnsureDefaults(meta);
+            const pmtsd = w100GetPmtsd(meta);
+            let tlv: number[];
+            let setpoint: number;
 
-            let initialP = 0;
-            let initialM = 0;
-            if (base.system_mode === "off") {
-                initialP = 1;
-                initialM = (meta.device?.meta?.lastActiveMode as number) ?? 0;
-            } else {
-                initialP = 0;
-                const modeMap: KeyValue = {cool: 0, heat: 1, auto: 2};
-                initialM = (modeMap[base.system_mode] as number) ?? 0;
+            if (meta.state.thermostat_mode !== "ON" && key !== "unused" && key !== "pmtsd_to_w100") {
+                logger.warning(`Aqara W100: Ignoring ${key} command - thermostat_mode is not ON`, NS);
+                return {state: {}};
             }
 
-            let initialS = 0;
-            const speedMap: KeyValue = {auto: 0, low: 1, medium: 2, high: 3};
-            initialS = (speedMap[base.fan_mode] as number) ?? 0;
-
-            const pmtsd: W100Pmtsd = {
-                p: initialP,
-                m: initialM,
-                t:
-                    typeof base.occupied_heating_setpoint === "string"
-                        ? Number.parseFloat(base.occupied_heating_setpoint)
-                        : base.occupied_heating_setpoint,
-                s: initialS,
-                d: typeof base.unused === "string" ? Number.parseInt(base.unused, 10) : (base.unused as number),
-            };
-            if (typeof pmtsd.t === "string") pmtsd.t = Number.parseFloat(pmtsd.t);
-            if (typeof pmtsd.d === "string") pmtsd.d = Number.parseInt(pmtsd.d, 10);
-
-            let hasChanged = false;
-            if (key === "pmtsd_to_w100") {
-                const val = value as KeyValue;
-                if (val.P !== undefined) pmtsd.p = Number(val.P);
-                if (val.M !== undefined) pmtsd.m = Number(val.M);
-                if (val.T !== undefined) pmtsd.t = Number(val.T);
-                if (val.S !== undefined) pmtsd.s = Number(val.S);
-                if (val.D !== undefined) pmtsd.d = Number(val.D);
-                hasChanged = true;
-            } else {
-                if (meta.state?.thermostat_mode !== "ON" && ["system_mode", "occupied_heating_setpoint", "fan_mode"].includes(key)) {
-                    logger.warning(`Aqara W100: Ignoring ${key} command - thermostat_mode is not ON`, NS);
-                    return {state: {}};
+            const ha = w100IsHa(meta.device, meta.options);
+            switch (key) {
+                case "system_mode":
+                    if (!w100AllowedModes(meta.options).includes(value as ThermostatSystemMode)) {
+                        throw new Error(`Aqara W100: system_mode '${value}' is not allowed by the system_modes option`);
+                    }
+                    tlv = w100Enum(1, getFromLookup(value, w100Modes));
+                    pmtsd.p = value === "off" ? 1 : 0;
+                    if (value !== "off") pmtsd.m = getFromLookup(value, {cool: 0, heat: 1, auto: 2});
+                    break;
+                case "occupied_heating_setpoint": {
+                    const requested = toNumber(value, key);
+                    const [min, max] = w100SetpointRange(meta.options);
+                    if (requested < min || requested > max) throw new Error(`occupied_heating_setpoint must be between ${min} and ${max}`);
+                    const step = w100SetpointStep(meta.options);
+                    setpoint = precisionRound(Math.round(requested / step) * step, 1);
+                    tlv = w100Temperature(2, setpoint);
+                    // PMTSD only supports whole degrees.
+                    pmtsd.t = Math.round(requested);
+                    break;
                 }
-                switch (key) {
-                    case "system_mode": {
-                        if (value === "off") {
-                            if (pmtsd.p === 0 && pmtsd.m !== undefined) {
-                                if (!meta.device.meta) meta.device.meta = {};
-                                // biome-ignore lint/suspicious/noExplicitAny: ignored using `--suppress`
-                                (meta.device.meta as any).lastActiveMode = pmtsd.m;
-                            }
-                            if (pmtsd.p !== 1) {
-                                pmtsd.p = 1;
-                                hasChanged = true;
-                            }
-                        } else {
-                            if (pmtsd.p !== 0) {
-                                pmtsd.p = 0;
-                                hasChanged = true;
-                            }
-                            const modeMap: KeyValue = {cool: 0, heat: 1, auto: 2};
-                            const numValue = typeof value === "string" ? (modeMap[value.toLowerCase()] as number) : Number(value);
-                            if (numValue !== undefined && [0, 1, 2].includes(numValue)) {
-                                if (pmtsd.m !== numValue) {
-                                    pmtsd.m = numValue;
-                                    hasChanged = true;
-                                    if (!meta.device.meta) meta.device.meta = {};
-                                    // biome-ignore lint/suspicious/noExplicitAny: ignored using `--suppress`
-                                    (meta.device.meta as any).lastActiveMode = numValue;
-                                }
-                            }
-                        }
-                        break;
+                case "fan_mode":
+                    if (!w100AllowedFanModes(meta.options).includes(value as ThermostatFanMode)) {
+                        throw new Error(`Aqara W100: fan_mode '${value}' is not allowed by the fan_modes option`);
                     }
-                    case "occupied_heating_setpoint": {
-                        const temp = Number.parseFloat(value as string);
-                        const minTarget =
-                            meta.options?.min_target_temp !== undefined ? Number(meta.options.min_target_temp) : w100Defaults.min_target_temp;
-                        const maxTarget =
-                            meta.options?.max_target_temp !== undefined ? Number(meta.options.max_target_temp) : w100Defaults.max_target_temp;
-                        if (Number.isNaN(temp) || temp < (minTarget as number) || temp > (maxTarget as number))
-                            throw new Error(`occupied_heating_setpoint must be between ${minTarget} and ${maxTarget}`);
-                        if (pmtsd.t !== temp) {
-                            pmtsd.t = temp;
-                            hasChanged = true;
-                        }
-                        break;
+                    tlv = w100Enum(3, getFromLookup(value, w100FanModes));
+                    pmtsd.s = getFromLookup(value, {auto: 0, low: 1, medium: 2, high: 3});
+                    break;
+                case "unused":
+                    pmtsd.d = toNumber(value, key);
+                    break;
+                case "pmtsd_to_w100":
+                    assertObject(value, key);
+                    for (const k of ["p", "m", "t", "s", "d"] as const) {
+                        if (value[k.toUpperCase()] !== undefined) pmtsd[k] = Number(value[k.toUpperCase()]);
                     }
-                    case "fan_mode": {
-                        let numValue: number;
-                        if (typeof value === "string") {
-                            const speedMap: KeyValue = {auto: 0, low: 1, medium: 2, high: 3};
-                            numValue = speedMap[value.toLowerCase()] as number;
-                        } else {
-                            numValue = Number(value);
-                        }
-                        if (pmtsd.s !== numValue) {
-                            pmtsd.s = numValue;
-                            hasChanged = true;
-                        }
-                        break;
-                    }
-                    case "unused": {
-                        const numValue = typeof value === "string" ? Number.parseInt(value, 10) : Number(value);
-                        if (pmtsd.d !== numValue) {
-                            pmtsd.d = numValue;
-                            hasChanged = true;
-                        }
-                        break;
-                    }
-                }
+                    break;
             }
 
-            const modeDisplay = ["cool", "heat", "auto"][pmtsd.m as number] || "cool";
-            const speedDisplay = ["auto", "low", "medium", "high"][pmtsd.s as number] || "auto";
-            const stateUpdate = {
-                state: {
-                    occupied_heating_setpoint: pmtsd.t,
-                    fan_mode: speedDisplay,
-                    system_mode: pmtsd.p === 1 ? "off" : modeDisplay,
-                    unused: String(pmtsd.d),
-                },
-            };
-
-            const {p, m, t, s, d} = pmtsd;
-            if (p === undefined || m === undefined || t === undefined || s === undefined || d === undefined) return stateUpdate;
-
-            const now = Date.now();
-            if (meta.device) {
-                if (!meta.device.meta) meta.device.meta = {};
+            if (ha) {
+                if (!tlv) throw new Error(`Aqara W100: '${key}' is not supported by this firmware`);
+                // Only write the changed value, the W100 keeps a setpoint per mode.
+                await w100WriteThermostat(entity, tlv);
+                return {state: {[key]: setpoint ?? value}};
             }
-            const lastSendTime = (meta.device?.meta?.lastPMTSDSend as number) || 0;
-            const timeElapsed = now - lastSendTime;
-            const shouldSend = hasChanged || timeElapsed >= MIN_SEND_INTERVAL_MS;
 
-            if (!shouldSend) return stateUpdate;
-
-            await w100SendPMTSD(entity, pmtsd, meta);
-            return stateUpdate;
+            await w100SendPMTSD(entity, pmtsd, meta.device);
+            return {state: w100PmtsdToState(pmtsd)};
         },
         convertGet: async (entity, key, meta) => {
             await entity.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [65522], {manufacturerCode: 4447});
@@ -10081,41 +11749,31 @@ export const toZigbee = {
     w100_mode: {
         key: ["thermostat_mode"],
         convertSet: async (entity, key, value, meta) => {
-            const deviceMac = meta.device.ieeeAddr.replace(/^0x/, "").toLowerCase();
-            const hubMac = "54ef4480711a";
-            function cleanMac(mac: string, expectedLen: number) {
-                const cleaned = mac.replace(/[:-]/g, "");
-                if (cleaned.length !== expectedLen) throw new Error(`MAC must be ${expectedLen} hex digits`);
-                return cleaned;
-            }
-            const dev = Buffer.from(cleanMac(deviceMac, 16), "hex");
-            const hub = Buffer.from(cleanMac(hubMac, 12), "hex");
-            let frame: Buffer;
-
-            if (value === "ON") {
-                const prefix = Buffer.concat([
-                    Buffer.from("aa713244", "hex"),
-                    Buffer.from([Math.floor(Math.random() * 256), Math.floor(Math.random() * 256)]),
-                ]);
-                const zigbeeHeader = Buffer.from("02412f6891", "hex");
-                const messageId = Buffer.from([Math.floor(Math.random() * 256), Math.floor(Math.random() * 256)]);
-                const control = Buffer.from([0x18]);
-                const payloadMacs = Buffer.concat([dev, Buffer.from("0000", "hex"), hub]);
-                const payloadTail = Buffer.from("08000844150a0109e7a9bae8b083e58a9f000000000001012a40", "hex");
-                frame = Buffer.concat([prefix, zigbeeHeader, messageId, control, payloadMacs, payloadTail]);
-            } else {
-                const prefix = Buffer.from([0xaa, 0x71, 0x1c, 0x44, 0x69, 0x1c, 0x04, 0x41, 0x19, 0x68, 0x91]);
-                const frameId = Buffer.from([Math.floor(Math.random() * 256)]);
-                const seq = Buffer.from([Math.floor(Math.random() * 256)]);
-                const control = Buffer.from([0x18]);
-                frame = Buffer.concat([prefix, frameId, seq, control, dev]);
-                if (frame.length < 34) frame = Buffer.concat([frame, Buffer.alloc(34 - frame.length, 0x00)]);
-            }
-
-            await entity.write(64704, {65522: {value: frame, type: 0x41}}, {manufacturerCode: 4447, disableDefaultResponse: true});
-            logger.info(`Aqara W100: thermostat_mode set to ${value}`, NS);
+            const {device} = meta;
             const defaults = w100EnsureDefaults(meta);
+            const on = value === "ON";
+
+            const forced = meta.options?.thermostat_protocol;
+            const ha = forced === "legacy" || forced === "ha" ? forced === "ha" : await w100DetectHa(entity);
+
+            if (ha && on) {
+                await w100Subscribe(entity, device, defaults, meta.options);
+            } else {
+                // Also unsubscribe PMTSD on newer firmware, the subscription survives the firmware update.
+                await w100WriteLegacyMode(entity, device, on);
+                // Data without any valid tag unsubscribes.
+                if (ha) await w100WriteThermostat(entity, [0x00, Zcl.DataType.BOOLEAN, 0x00]);
+            }
+
+            // Only set for firmware with 0x0174, used to subscribe again after a reboot.
+            device.meta.w100HaMode = ha ? value : undefined;
+            // Kept when reconfiguring (e.g. after an OTA update).
+            device.meta.w100ThermostatMode = value;
+            device.save();
             return {state: {...defaults, thermostat_mode: value}};
+        },
+        convertGet: async (entity, key, meta) => {
+            await entity.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x0172], {manufacturerCode});
         },
     } satisfies Tz.Converter,
 
