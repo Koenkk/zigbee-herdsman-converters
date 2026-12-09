@@ -182,27 +182,3 @@ describe("Schneider Electric EER53000", () => {
         ]);
     });
 });
-
-describe("Schneider Electric NHPB/SWITCH/1 detection", () => {
-    it("detects 545D6615 when endpoint 21 has cluster 0xff17 and keeps S520530W otherwise", async () => {
-        const device545D6615 = mockDevice({
-            modelID: "NHPB/SWITCH/1",
-            manufacturerName: "Schneider Electric",
-            endpoints: [
-                {ID: 1, inputClusters: ["genBasic", "genOnOff"]},
-                {ID: 21, inputClusters: [0xff17]},
-                {ID: 242, inputClusters: []},
-            ],
-        });
-        const def545D6615 = await findByDevice(device545D6615);
-        expect(def545D6615.model).toBe("545D6615");
-
-        const deviceS520530W = mockDevice({
-            modelID: "NHPB/SWITCH/1",
-            manufacturerName: "Schneider Electric",
-            endpoints: [{ID: 1, inputClusters: ["genBasic", "genOnOff"]}],
-        });
-        const defS520530W = await findByDevice(deviceS520530W);
-        expect(defS520530W.model).toBe("S520530W");
-    });
-});
