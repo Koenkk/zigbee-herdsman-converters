@@ -1545,7 +1545,7 @@ export const valueConverterBasic = {
         return {to: (v: string | number | boolean) => v, from: (v: string | number | boolean) => v};
     },
     divideBy: (value: number) => {
-        return {to: (v: number) => v * value, from: (v: number) => v / value};
+        return {to: (v: number) => Math.round(v * value), from: (v: number) => v / value};
     },
     multiplyBy: (value: number) => {
         return {to: (v: number) => v / value, from: (v: number) => v * value};
@@ -1555,7 +1555,7 @@ export const valueConverterBasic = {
     },
     divideByWithLimits: (value: number, min: number, max: number) => {
         return {
-            to: (v: number) => (v > max ? max * value : v < min ? min * value : v * value),
+            to: (v: number) => Math.round(v > max ? max * value : v < min ? min * value : v * value),
             from: (v: number) => (v / value > max ? max : Math.max(v / value, min)),
         };
     },
@@ -1565,7 +1565,7 @@ export const valueConverterBasic = {
         return {
             to: (v: number) => {
                 // Apply scale to logical value.
-                const scaled = v * scale;
+                const scaled = Math.round(v * scale);
 
                 // Convert to 2's complement [raw] representation.
                 return scaled < 0 ? scaled + overflow : scaled;
