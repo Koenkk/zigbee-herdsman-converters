@@ -5073,6 +5073,117 @@ export const lumiModernExtend = {
         };
         return {fromZigbee: [converter], isModernExtend: true};
     },
+    /**
+     * For dimmers that ignore the ZCL OnLevel attribute and always switch on to their last level (KD-R01D):
+     * `on_level` is emulated by moving the level while off (ExecuteIfOff) after every switch-off.
+     */
+    lumiDimmerOnLevel: (): ModernExtend => {
+        const storeOnLevel = async (endpoint: Zh.Endpoint, level: number) => {
+            // Only while off, otherwise this would change the brightness of the lit light
+            if (endpoint.getClusterAttributeValue("genOnOff", "onOff") !== 0) return;
+            await endpoint.write("genLevelCtrl", {options: 1});
+            await endpoint.command("genLevelCtrl", "moveToLevel", {level, transtime: 0}, {disableDefaultResponse: true});
+        };
+        const fromZigbee: Fz.Converter<"genOnOff", undefined, ["attributeReport", "readResponse"]> = {
+            cluster: "genOnOff",
+            type: ["attributeReport", "readResponse"],
+            convert: (model, msg, publish, options, meta) => {
+                const level = meta.state.on_level as number | undefined;
+                if (msg.data.onOff !== 0 || !level) return;
+                // Wait for the switch-off fade, a level change during it would be visible
+                const offTransition = ((meta.state.level_config as KeyValue | undefined)?.off_transition_time as number) ?? 0;
+                setTimeout(
+                    () => {
+                        storeOnLevel(msg.endpoint, level).catch((error) =>
+                            logger.warning(`Failed to store on level of '${msg.device.ieeeAddr}' (${error})`, NS),
+                        );
+                    },
+                    (offTransition + 1) * 1000,
+                );
+            },
+        };
+        // The device uses on_transition_time as a fixed duration for any level. With `fade_in_full_range` it is
+        // rescaled to the stored level after every level change, so every switch-on ramps at the same speed.
+        const fadeSeconds = (level: number, fullRange: number) => Math.max(0.2, Math.round((level / 254) * fullRange * 10) / 10);
+        const fadeFromZigbee: Fz.Converter<"genLevelCtrl", undefined, ["attributeReport", "readResponse"]> = {
+            cluster: "genLevelCtrl",
+            type: ["attributeReport", "readResponse"],
+            convert: (model, msg, publish, options, meta) => {
+                const fullRange = options.fade_in_full_range as number | undefined;
+                const level = msg.data.currentLevel;
+                if (!fullRange || level === undefined) return;
+                // The knob reports many levels while turning: write once it settles
+                clearTimeout(globalStore.getValue(msg.device, "fadeTimer"));
+                const timer = setTimeout(() => {
+                    const onTransitionTime = Math.round(fadeSeconds(level, fullRange) * 10);
+                    if (globalStore.getValue(msg.device, "fadeWritten") === onTransitionTime) return;
+                    msg.endpoint
+                        .write("genLevelCtrl", {onTransitionTime})
+                        .then(() => globalStore.putValue(msg.device, "fadeWritten", onTransitionTime))
+                        .catch((error) => logger.warning(`Failed to write on_transition_time of '${msg.device.ieeeAddr}' (${error})`, NS));
+                }, 1500);
+                globalStore.putValue(msg.device, "fadeTimer", timer);
+            },
+        };
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: ["on_level"],
+                convertSet: async (entity, key, value, meta) => {
+                    assertEndpoint(entity);
+                    assertNumber(value, key);
+                    if (value > 0) await storeOnLevel(entity, value);
+                    return {state: {on_level: value}};
+                },
+            },
+            {
+                // A switch-on with a brightness uses the command's transition, not on_transition_time: give it the
+                // same constant-speed fade, unless it carries its own transition
+                ...tz.light_onoff_brightness,
+                convertSet: async (entity, key, value, meta) => {
+                    const fullRange = meta.options.fade_in_full_range as number | undefined;
+                    const brightness =
+                        meta.message.brightness != null
+                            ? Number(meta.message.brightness)
+                            : meta.message.brightness_percent != null
+                              ? Number(meta.message.brightness_percent) * 2.54
+                              : undefined;
+                    if (fullRange && brightness && meta.state.state === "OFF" && meta.message.state !== "OFF" && meta.message.transition == null) {
+                        meta.message.transition = fadeSeconds(Math.min(254, brightness), fullRange);
+                    }
+                    // biome-ignore lint/style/noNonNullAssertion: always defined
+                    return await tz.light_onoff_brightness.convertSet!(entity, key, value, meta);
+                },
+            },
+        ];
+        const expose = e
+            .numeric("on_level", ea.STATE_SET)
+            .withValueMin(0)
+            .withValueMax(254)
+            .withCategory("config")
+            .withDescription("Level the light switches on to (also via the knob), 0 keeps the previous level");
+        const option = e
+            .numeric("fade_in_full_range", ea.SET)
+            .withValueMin(0)
+            .withValueMax(60)
+            .withValueStep(0.1)
+            .withUnit("s")
+            .withDescription(
+                "Fade in at a constant speed: seconds for a switch-on from 0 to 100 %. Without it, on_transition_time " +
+                    "is the duration for any level. Empty or 0 disables it.",
+            );
+        return {
+            exposes: [expose],
+            options: [option],
+            fromZigbee: [fromZigbee, fadeFromZigbee],
+            toZigbee,
+            onEvent: [
+                (event) => {
+                    if (event.type === "stop") clearTimeout(globalStore.getValue(event.data.ieeeAddr, "fadeTimer"));
+                },
+            ],
+            isModernExtend: true,
+        };
+    },
     /** Aqara W100 (TH-S04D) thermostat: climate exposes and options depending on the protocol, restore and wake-up requests. */
     w100Thermostat: (): ModernExtend => {
         const exposes: DefinitionExposesFunction = (device, options) => {

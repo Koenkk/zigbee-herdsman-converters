@@ -411,6 +411,7 @@ const {
     lumiLockRelay,
     lumiMultiClick,
     lumiPreventLeave,
+    lumiDimmerOnLevel,
     lumiExternalSensor,
     w600ExternalTempSensor,
     w600Heartbeat,
@@ -5960,6 +5961,8 @@ export const definitions: DefinitionWithExtend[] = [
             lumiLedIndicator(),
             lumiFlipIndicatorLight(),
             lumiPowerOnBehavior(),
+            // Before m.light(): its toZigbee converter adds the fade-in to `state`/`brightness` commands
+            lumiDimmerOnLevel(),
             m.light({
                 powerOnBehavior: false,
                 levelConfig: {
