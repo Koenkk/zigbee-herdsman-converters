@@ -1016,6 +1016,12 @@ const tzLocal = {
             const bottom = entries.find(([attr]) => positionKey(attr) === "position_bottom");
             if (entries.length === 2 && top && bottom) {
                 // Zigbee2MQTT can put the selected endpoint's position last; send top first regardless.
+                if (meta.device?.modelID === "YKV24SAED" && meta.device.manufacturerName === "Yooksmart") {
+                    const send = (entry: (typeof entries)[number]) =>
+                        tuya.tz.datapoints.convertSet(entity, key, value, {...meta, message: Object.fromEntries([entry])});
+                    const [, result] = await Promise.all([send(top), send(bottom)]);
+                    return result;
+                }
                 return await tuya.tz.datapoints.convertSet(entity, key, value, {...meta, message: Object.fromEntries([top, bottom])});
             }
             return tuya.tz.datapoints.convertSet(entity, key, value, meta);
