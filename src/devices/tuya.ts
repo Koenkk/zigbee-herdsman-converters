@@ -17813,6 +17813,8 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZ3290_8xzb2ghn",
             "_TZ3290_s6ezpa3j",
             "_TZ3290_acv1iuslxi3shaaj",
+            "_TZ3290_mayan6ep",
+            "_TZ3290_au0ygnao",
         ]),
         description: "Universal smart IR remote control",
         extend: [zosung.zosungExtend.addZosungIRTransmitCluster(), zosung.zosungExtend.addZosungIRControlCluster()],
@@ -17834,6 +17836,8 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("Zemismart", "ZXMIR-02", "Universal smart IR remote control", ["_TZ3290_8xzb2ghn"]),
             tuya.whitelabel("Ekaza", "EKAT-T304Z", "Universal smart IR remote control", ["_TZ3290_s6ezpa3j"]),
             tuya.whitelabel("Aubess", "ZXZIR-02", "Universal smart IR remote control", ["_TZ3290_acv1iuslxi3shaaj"]),
+            tuya.whitelabel("Muzion", "IRMD-ZB", "Zigbee IR module", ["_TZ3290_mayan6ep"]),
+            tuya.whitelabel("Muzion", "IRBL-ZB", "Zigbee ceiling IR blaster", ["_TZ3290_au0ygnao"]),
         ],
     },
     {
