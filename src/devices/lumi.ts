@@ -2116,7 +2116,8 @@ export const definitions: DefinitionWithExtend[] = [
             {vendor: "Yandex", model: "YNDX-00523"},
         ],
         fromZigbee: [lumi.fromZigbee.lumi_specific],
-        exposes: [e.device_temperature(), e.power_outage_count(false)],
+        exposes: [e.battery(), e.battery_voltage(), e.device_temperature(), e.power_outage_count(false)],
+        meta: {battery: {voltageToPercentage: {min: 2850, max: 3000}}},
         extend: [
             lumi.modernExtend.addManuSpecificLumiCluster(),
             m.temperature(),
@@ -2125,14 +2126,6 @@ export const definitions: DefinitionWithExtend[] = [
                 reporting: {min: "10_SECONDS", max: "1_HOUR", change: 5},
                 // Use the more precise scaledValue when the device reports it
                 fzConvert: lumi.fromZigbee.lumi_pressure.convert,
-            }),
-            m.battery({
-                voltage: true,
-                voltageReporting: true,
-                // Device doesn't support batteryPercentageRemaining, percentage is calculated from voltage
-                // https://github.com/Koenkk/zigbee-herdsman-converters/issues/13759
-                percentageReporting: false,
-                voltageToPercentage: {min: 2850, max: 3000},
             }),
             m.quirkCheckinInterval("1_HOUR"),
             lumiZigbeeOTA(),
