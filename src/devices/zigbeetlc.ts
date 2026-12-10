@@ -53,6 +53,17 @@ const extend = {
         ],
         isModernExtend: true,
     }),
+    motionLed: m.binary({
+        name: "motion_led",
+        label: "Motion LED",
+        valueOn: ["ON", 1],
+        valueOff: ["OFF", 0],
+        cluster: "msOccupancySensing",
+        attribute: {ID: 0x5109, type: Zcl.DataType.BOOLEAN},
+        access: "ALL",
+        entityCategory: "config",
+        description: "Blink the LED on motion detection. LED feedback for button presses, pairing and identify is not affected. Firmware default ON.",
+    }),
     enableDisplay: m.binary({
         name: "enable_display",
         valueOn: [true, 0],
@@ -153,6 +164,41 @@ const extend = {
     }),
 };
 
+// ZigbeeTLc PIR-only sensors (occupancy + remote On/Off, no illuminance):
+// Tuya TS0202 boards 40/41/63 and HOBEIAN ZG-204Z board 64.
+// Board 41 (TS202PIR2) is built without USE_BLINK_LED, so extend.motionLed is added per definition.
+const pirMotion = [
+    m.battery({voltage: true}),
+    m.occupancy(),
+    m.onOff({
+        powerOnBehavior: false,
+        description: 'Enable remote On/Off binding. ON: occupancy occupied sends action "on", clear sends action "off". OFF: no occupancy actions.',
+    }),
+    m.enumLookup({
+        name: "power_on_behavior",
+        cluster: "genOnOff",
+        attribute: "startUpOnOff",
+        lookup: {
+            off: 0,
+            on: 1,
+            toggle: 2,
+            previous: 255,
+        },
+        description: "Power-on behavior for state (remote On/Off enable)",
+    }),
+    m.numeric({
+        name: "pir_timeout",
+        cluster: "msOccupancySensing",
+        attribute: "pirOToUDelay",
+        unit: "s",
+        valueMin: 0,
+        valueMax: 65535,
+        access: "ALL",
+        description: "PIR occupancy timeout in seconds (firmware default ~35s; board R5/R6 may limit minimum)",
+    }),
+    m.commandsOnOff(),
+];
+
 // HOBEIAN ZG-204ZV with pvvx/ZigbeeTLc (motion + illuminance + remote On/Off).
 // https://pvvx.github.io/ZG-204ZV/
 // Boards 51 and 56 include WHT20 T/H. Boards 55 and 57 do not.
@@ -202,6 +248,7 @@ const zg204zvMotion = [
         entityCategory: "config",
         description: "Motion sensitivity. A lower value is more sensitive. A higher value needs a stronger or closer signal. Firmware default 125.",
     }),
+    extend.motionLed,
     m.commandsOnOff(),
 ];
 
@@ -317,6 +364,7 @@ const zg204zsMotion = [
         entityCategory: "config",
         description: "Number of consecutive radar scans needed to trigger presence (1 = instant). Firmware default 1.",
     }),
+    extend.motionLed,
     m.commandsOnOff(),
 ];
 
@@ -642,38 +690,38 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Tuya",
         description: "ZP01 PIR motion sensor (pvvx/ZigbeeTLc)",
         ota: true,
-        extend: [
-            m.battery({voltage: true}),
-            m.occupancy(),
-            m.onOff({
-                powerOnBehavior: false,
-                description:
-                    'Enable remote On/Off binding. ON: occupancy occupied sends action "on", clear sends action "off". OFF: no occupancy actions.',
-            }),
-            m.enumLookup({
-                name: "power_on_behavior",
-                cluster: "genOnOff",
-                attribute: "startUpOnOff",
-                lookup: {
-                    off: 0,
-                    on: 1,
-                    toggle: 2,
-                    previous: 255,
-                },
-                description: "Power-on behavior for state (remote On/Off enable)",
-            }),
-            m.numeric({
-                name: "pir_timeout",
-                cluster: "msOccupancySensing",
-                attribute: "pirOToUDelay",
-                unit: "s",
-                valueMin: 0,
-                valueMax: 65535,
-                access: "ALL",
-                description: "PIR occupancy timeout in seconds (firmware default ~35s; board R5/R6 may limit minimum)",
-            }),
-            m.commandsOnOff(),
-        ],
+        extend: [...pirMotion, extend.motionLed],
+    },
+    {
+        // Board 41
+        // Tuya TS0202 (_TZ3040_bb6xaihh) with ZigbeeTLc firmware
+        zigbeeModel: ["TS202PIR2-z"],
+        model: "TS202PIR2-z",
+        vendor: "Tuya",
+        description: "PIR motion sensor (pvvx/ZigbeeTLc)",
+        ota: true,
+        extend: [...pirMotion],
+    },
+    {
+        // Board 63
+        // Tuya TS0202 (_TZ3000_6ygjfyll) with ZigbeeTLc firmware
+        // https://pvvx.github.io/TS0202_TZ3000_6ygjfyll/
+        zigbeeModel: ["TS202PIR3-z"],
+        model: "TS202PIR3-z",
+        vendor: "Tuya",
+        description: "PIR motion sensor (pvvx/ZigbeeTLc)",
+        ota: true,
+        extend: [...pirMotion, extend.motionLed],
+    },
+    {
+        // Board 64
+        // PCB ZG-204ZL-3.0 without illuminance sensor
+        zigbeeModel: ["ZG-204Z-z"],
+        model: "ZG-204Z-z",
+        vendor: "HOBEIAN",
+        description: "PIR motion sensor (pvvx/ZigbeeTLc)",
+        ota: true,
+        extend: [...pirMotion, extend.motionLed],
     },
     {
         // Board 50 / image type 0x0232
@@ -761,6 +809,7 @@ export const definitions: DefinitionWithExtend[] = [
                 entityCategory: "config",
                 description: "Reported illuminance at full scale",
             }),
+            extend.motionLed,
             m.commandsOnOff(),
         ],
     },
