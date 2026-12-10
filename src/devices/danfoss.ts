@@ -852,8 +852,8 @@ const danfossExtend = {
                 none: 0,
                 in_progress: 1,
                 found: 2,
-                lost: 3,
-                lost_in_progress: 4,
+                lost: 4,
+                lost_in_progress: 5,
             },
             access: "STATE_GET",
             zigbeeCommandOptions: {manufacturerCode: Zcl.ManufacturerCode.DANFOSS_A_S},
@@ -944,11 +944,12 @@ const danfossExtend = {
                 runningStateFeature.withDescription("Running state based on danfossOutputStatus and danfossHeatRequired");
             }
         }
+        const maxSetpoint = options.setpoints?.values?.occupiedHeatingSetpoint?.max ?? 35;
         extend.exposes.push(
             e
                 .numeric("occupied_heating_setpoint_scheduled", ea.ALL)
                 .withValueMin(5)
-                .withValueMax(35)
+                .withValueMax(maxSetpoint)
                 .withValueStep(0.5)
                 .withUnit("°C")
                 .withDescription(
@@ -1002,6 +1003,64 @@ const danfossExtend = {
             },
         ],
     }),
+    danfossWeeklySchedule: (): ModernExtend => {
+        const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+        const dayBit = (key: string) => 1 << days.indexOf(key.replace("schedule_", ""));
+        const pad = (n: number) => n.toString().padStart(2, "0");
+        // The TRV sends one getWeeklyScheduleRsp per requested day, so don't wait for a response
+        const read = (entity: Zh.Endpoint | Zh.Group, daystoreturn: number) =>
+            entity.command("hvacThermostat", "getWeeklySchedule", {daystoreturn, modetoreturn: 1}, {disableResponse: true});
+        return {
+            exposes: days.map((day) =>
+                e.text(`schedule_${day}`, ea.ALL).withDescription(`Schedule for ${day}, up to 6 transitions, e.g. "06:00/21 22:00/17"`),
+            ),
+            fromZigbee: [
+                {
+                    cluster: "hvacThermostat",
+                    type: ["commandGetWeeklyScheduleRsp"],
+                    convert: (model, msg, publish, options, meta) => {
+                        const schedule = msg.data.transitions
+                            .map((t) => `${pad(Math.floor(t.transitionTime / 60))}:${pad(t.transitionTime % 60)}/${t.heatSetpoint / 100}`)
+                            .join(" ");
+                        return Object.fromEntries(days.filter((d, i) => msg.data.dayofweek & (1 << i)).map((d) => [`schedule_${d}`, schedule]));
+                    },
+                } satisfies Fz.Converter<"hvacThermostat", undefined, ["commandGetWeeklyScheduleRsp"]>,
+            ],
+            toZigbee: [
+                {
+                    key: days.map((day) => `schedule_${day}`),
+                    convertSet: async (entity, key, value, meta) => {
+                        utils.assertString(value, key);
+                        const transitions = value
+                            .split(" ")
+                            .filter((t) => t)
+                            .map((t) => {
+                                const match = t.match(/^(\d{1,2}):(\d{2})\/(\d+(\.\d+)?)$/);
+                                if (!match) throw new Error(`Invalid transition '${t}', expected format HH:MM/temperature`);
+                                return {transitionTime: Number(match[1]) * 60 + Number(match[2]), heatSetpoint: Math.round(Number(match[3]) * 100)};
+                            });
+                        await entity.command(
+                            "hvacThermostat",
+                            "setWeeklySchedule",
+                            {dayofweek: dayBit(key), numoftrans: transitions.length, mode: 1, transitions},
+                            // Queue for sleepy TRV, can be removed after https://github.com/Koenkk/zigbee-herdsman/pull/1948
+                            {...utils.getOptions(meta.mapped, entity), sendPolicy: "keep-payload"},
+                        );
+                        return {state: {[key]: value}};
+                    },
+                    convertGet: async (entity, key, meta) => {
+                        await read(entity, dayBit(key));
+                    },
+                },
+            ],
+            configure: [
+                async (device) => {
+                    await read(device.getEndpoint(1), 0x7f);
+                },
+            ],
+            isModernExtend: true,
+        };
+    },
 };
 
 const tzLocal = {
@@ -1386,6 +1445,124 @@ const fzLocal = {
     } satisfies Fz.Converter<"haDiagnostic", DanfossHaDiagnostic, ["attributeReport", "readResponse"]>,
 };
 
+function danfossAllyExtend(maxTemp: number): ModernExtend[] {
+    return [
+        danfossExtend.addDanfossHvacThermostatCluster(),
+        danfossExtend.addDanfossHvacUserInterfaceCfgCluster(),
+        danfossExtend.addDanfossHaDiagnosticCluster(),
+        danfossExtend.danfossThermostat({
+            setpoints: {values: {occupiedHeatingSetpoint: {min: 5, max: maxTemp, step: 0.5}}},
+            piHeatingDemand: {values: true},
+            systemMode: {values: ["heat"]},
+            programmingOperationMode: {values: ["setpoint", "schedule", "schedule_with_preheat", "eco"]},
+            // weeklySchedule: {values: ["heat"]},   // gives an error in test:
+            // test/checks.test.ts > Check definitions > respect snake case naming conventions for exposes and options
+            // Error: Definitions not using snake case for expose/option:
+            // Danfoss|014G2461|expose.name=transitionTime
+            // Danfoss|014G2461|expose.name=heatSetpoint
+            setpointsLimit: {
+                maxHeatSetpointLimit: {min: 5, max: maxTemp, step: 0.5},
+                minHeatSetpointLimit: {min: 5, max: maxTemp, step: 0.5},
+            },
+        }),
+        danfossExtend.absMaxHeatSetpointLimit({
+            description: "Absolute Maximum Heating Setpoint Limit for the device. Adjust the 'Max heat setpoint limit' accordingly.",
+        }),
+        m.numeric<"hvacThermostat", undefined>({
+            name: "abs_min_heat_setpoint_limit",
+            cluster: "hvacThermostat",
+            attribute: "absMinHeatSetpointLimit",
+            description: "Absolute Minimum Heating Setpoint Limit for the device. Adjust the 'Min heat setpoint limit' accordingly.",
+            unit: "°C",
+            scale: 100,
+            entityCategory: "diagnostic",
+            access: "STATE_GET",
+        }),
+        m.enumLookup<"hvacThermostat", DanfossHvacThermostat>({
+            name: "heating_system_mode",
+            cluster: "hvacThermostat",
+            attribute: "danfossHeatingSystemMode",
+            description: "Heating system type, use `boiler_heating` to improve regulation in boiler setups",
+            lookup: {auto_system: 0, boiler_heating: 1, default_heating: 2},
+            entityCategory: "config",
+            zigbeeCommandOptions: {manufacturerCode: Zcl.ManufacturerCode.DANFOSS_A_S},
+        }),
+        m.battery(),
+        danfossExtend.keypadLockout(),
+        danfossExtend.danfossMountedModeActive(),
+        danfossExtend.danfossMountedModeControl(),
+        danfossExtend.danfossThermostatOrientation(),
+        danfossExtend.danfossViewingDirection(),
+        danfossExtend.danfossHeatAvailable(),
+        danfossExtend.danfossHeatRequired(),
+        danfossExtend.setpointChangeSource(),
+        danfossExtend.danfossExternalMeasuredRoomSensor(),
+        danfossExtend.danfossRadiatorCovered(),
+        danfossExtend.danfossWindowOpenFeatureEnable(),
+        danfossExtend.danfossWindowOpenInternal(),
+        danfossExtend.danfossWindowOpenExternal(),
+        danfossExtend.danfossDayOfWeek(),
+        danfossExtend.danfossTriggerTime2(),
+        danfossExtend.danfossAlgorithmScaleFactor(),
+        danfossExtend.danfossLoadBalancingEnable(),
+        danfossExtend.danfossLoadRoomMean(),
+        danfossExtend.danfossLoadEstimate(),
+        danfossExtend.danfossPreheatStatus(),
+        danfossExtend.danfossPreheatTime(),
+        danfossExtend.danfossAdaptionRunStatus(),
+        danfossExtend.danfossAdaptionRunSettings(),
+        danfossExtend.danfossAdaptionRunControl(),
+        danfossExtend.danfossRegulationSetpointOffset(),
+        danfossExtend.danfossTimeSyncOnAnnounce(),
+        danfossExtend.danfossWeeklySchedule(),
+        m.poll({
+            key: "danfossTime",
+            defaultIntervalSeconds: 60 * 60 * 24,
+            poll: async (device) => {
+                await setTime(device, "queue");
+            },
+        }),
+    ];
+}
+
+const danfossAllyExposes: DefinitionWithExtend["exposes"] = [
+    e
+        .text("system_status_code", ea.STATE_GET)
+        .withDescription("Diagnostic error codes (e.g. 'invalid_clock_information,low_battery'). 'ok' when no errors.")
+        .withCategory("diagnostic"),
+];
+
+const danfossAllyFromZigbee = [fz.thermostat_weekly_schedule, fzLocal.danfoss_system_status_code];
+const danfossAllyToZigbee = [
+    tz.thermostat_weekly_schedule,
+    tz.thermostat_clear_weekly_schedule,
+    tzLocal.danfoss_system_status_code,
+    tzLocal.danfoss_preheat_command,
+];
+
+async function danfossAllyConfigure(device: Zh.Device, coordinatorEndpoint: Zh.Endpoint) {
+    const endpoint = device.getEndpoint(1);
+    const options = {manufacturerCode: Zcl.ManufacturerCode.DANFOSS_A_S};
+    try {
+        await reporting.bind(endpoint, coordinatorEndpoint, ["haDiagnostic"]);
+    } catch {
+        // Bind may fail if already bound (Danfoss rejects duplicate binds)
+    }
+    await endpoint.configureReporting<"haDiagnostic", DanfossHaDiagnostic>(
+        "haDiagnostic",
+        [
+            {
+                attribute: "danfossSystemStatusCode",
+                minimumReportInterval: 0,
+                maximumReportInterval: constants.repInterval.HOUR,
+                reportableChange: 1,
+            },
+        ],
+        options,
+    );
+    await endpoint.read<"haDiagnostic", DanfossHaDiagnostic>("haDiagnostic", ["danfossSystemStatusCode"], options);
+}
+
 export const definitions: DefinitionWithExtend[] = [
     {
         zigbeeModel: ["devi_f"],
@@ -1438,128 +1615,34 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        zigbeeModel: ["eTRV0100", "eTRV0101", "eTRV0103", "TRV001", "TRV003", "eT093WRO", "eT093WRG"],
+        zigbeeModel: ["eTRV0100", "eTRV0101", "eTRV0103", "eT093WRO", "eT093WRG"],
         model: "014G2461",
         vendor: "Danfoss",
         description: "Ally thermostat",
         whiteLabel: [
             {vendor: "Danfoss", model: "014G2463"},
-            {vendor: "Hive", model: "UK7004240", description: "Radiator valve", fingerprint: [{modelID: "TRV001"}, {modelID: "TRV003"}]},
             {vendor: "Popp", model: "701721", description: "Smart thermostat", fingerprint: [{modelID: "eT093WRO"}, {modelID: "eT093WRG"}]},
         ],
         ota: true,
         meta: {thermostat: {dontMapPIHeatingDemand: true}},
-        extend: [
-            danfossExtend.addDanfossHvacThermostatCluster(),
-            danfossExtend.addDanfossHvacUserInterfaceCfgCluster(),
-            danfossExtend.addDanfossHaDiagnosticCluster(),
-            danfossExtend.danfossThermostat({
-                setpoints: {values: {occupiedHeatingSetpoint: {min: 5, max: 35, step: 0.5}}},
-                piHeatingDemand: {values: true},
-                systemMode: {values: ["heat"]},
-                programmingOperationMode: {values: ["setpoint", "schedule", "schedule_with_preheat", "eco"]},
-                // weeklySchedule: {values: ["heat"]},   // gives an error in test:
-                // test/checks.test.ts > Check definitions > respect snake case naming conventions for exposes and options
-                // Error: Definitions not using snake case for expose/option:
-                // Danfoss|014G2461|expose.name=transitionTime
-                // Danfoss|014G2461|expose.name=heatSetpoint
-                setpointsLimit: {
-                    maxHeatSetpointLimit: {min: 5, max: 35, step: 0.5},
-                    minHeatSetpointLimit: {min: 5, max: 35, step: 0.5},
-                },
-            }),
-            danfossExtend.absMaxHeatSetpointLimit({
-                description: "Absolute Maximum Heating Setpoint Limit for the device. Adjust the 'Max heat setpoint limit' accordingly.",
-            }),
-            m.numeric<"hvacThermostat", undefined>({
-                name: "abs_min_heat_setpoint_limit",
-                cluster: "hvacThermostat",
-                attribute: "absMinHeatSetpointLimit",
-                description: "Absolute Minimum Heating Setpoint Limit for the device. Adjust the 'Min heat setpoint limit' accordingly.",
-                unit: "°C",
-                scale: 100,
-                entityCategory: "diagnostic",
-                access: "STATE_GET",
-            }),
-            m.enumLookup<"hvacThermostat", DanfossHvacThermostat>({
-                name: "heating_system_mode",
-                cluster: "hvacThermostat",
-                attribute: "danfossHeatingSystemMode",
-                description: "Heating system type, use `boiler_heating` to improve regulation in boiler setups",
-                lookup: {auto_system: 0, boiler_heating: 1, default_heating: 2},
-                entityCategory: "config",
-                zigbeeCommandOptions: {manufacturerCode: Zcl.ManufacturerCode.DANFOSS_A_S},
-            }),
-            m.battery(),
-            danfossExtend.keypadLockout(),
-            danfossExtend.danfossMountedModeActive(),
-            danfossExtend.danfossMountedModeControl(),
-            danfossExtend.danfossThermostatOrientation(),
-            danfossExtend.danfossViewingDirection(),
-            danfossExtend.danfossHeatAvailable(),
-            danfossExtend.danfossHeatRequired(),
-            danfossExtend.setpointChangeSource(),
-            danfossExtend.danfossExternalMeasuredRoomSensor(),
-            danfossExtend.danfossRadiatorCovered(),
-            danfossExtend.danfossWindowOpenFeatureEnable(),
-            danfossExtend.danfossWindowOpenInternal(),
-            danfossExtend.danfossWindowOpenExternal(),
-            danfossExtend.danfossDayOfWeek(),
-            danfossExtend.danfossTriggerTime2(),
-            danfossExtend.danfossAlgorithmScaleFactor(),
-            danfossExtend.danfossLoadBalancingEnable(),
-            danfossExtend.danfossLoadRoomMean(),
-            danfossExtend.danfossLoadEstimate(),
-            danfossExtend.danfossPreheatStatus(),
-            danfossExtend.danfossPreheatTime(),
-            danfossExtend.danfossAdaptionRunStatus(),
-            danfossExtend.danfossAdaptionRunSettings(),
-            danfossExtend.danfossAdaptionRunControl(),
-            danfossExtend.danfossRegulationSetpointOffset(),
-            danfossExtend.danfossTimeSyncOnAnnounce(),
-            m.poll({
-                key: "danfossTime",
-                defaultIntervalSeconds: 60 * 60 * 24,
-                poll: async (device) => {
-                    await setTime(device, "queue");
-                },
-            }),
-        ],
-        exposes: [
-            e
-                .text("system_status_code", ea.STATE_GET)
-                .withDescription("Diagnostic error codes (e.g. 'invalid_clock_information,low_battery'). 'ok' when no errors.")
-                .withCategory("diagnostic"),
-        ],
-        fromZigbee: [fz.thermostat_weekly_schedule, fzLocal.danfoss_system_status_code],
-        toZigbee: [
-            tz.thermostat_weekly_schedule,
-            tz.thermostat_clear_weekly_schedule,
-            tzLocal.danfoss_system_status_code,
-            tzLocal.danfoss_preheat_command,
-        ],
-        configure: async (device, coordinatorEndpoint) => {
-            const endpoint = device.getEndpoint(1);
-            const options = {manufacturerCode: Zcl.ManufacturerCode.DANFOSS_A_S};
-            try {
-                await reporting.bind(endpoint, coordinatorEndpoint, ["haDiagnostic"]);
-            } catch {
-                // Bind may fail if already bound (Danfoss rejects duplicate binds)
-            }
-            await endpoint.configureReporting<"haDiagnostic", DanfossHaDiagnostic>(
-                "haDiagnostic",
-                [
-                    {
-                        attribute: "danfossSystemStatusCode",
-                        minimumReportInterval: 0,
-                        maximumReportInterval: constants.repInterval.HOUR,
-                        reportableChange: 1,
-                    },
-                ],
-                options,
-            );
-            await endpoint.read<"haDiagnostic", DanfossHaDiagnostic>("haDiagnostic", ["danfossSystemStatusCode"], options);
-        },
+        extend: danfossAllyExtend(35),
+        exposes: danfossAllyExposes,
+        fromZigbee: danfossAllyFromZigbee,
+        toZigbee: danfossAllyToZigbee,
+        configure: danfossAllyConfigure,
+    },
+    {
+        zigbeeModel: ["TRV001", "TRV003"],
+        model: "UK7004240",
+        vendor: "Hive",
+        description: "Radiator valve",
+        ota: true,
+        meta: {thermostat: {dontMapPIHeatingDemand: true}},
+        extend: danfossAllyExtend(32),
+        exposes: danfossAllyExposes,
+        fromZigbee: danfossAllyFromZigbee,
+        toZigbee: danfossAllyToZigbee,
+        configure: danfossAllyConfigure,
     },
     {
         fingerprint: [

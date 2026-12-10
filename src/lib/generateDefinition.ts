@@ -1,7 +1,8 @@
 import type {Models as ZHModels} from "zigbee-herdsman";
 
 import {Zcl} from "zigbee-herdsman";
-import {APPTYPE_NAME, APPTYPE_UNIT, BACNET_UNIT} from "zigbee-herdsman/dist/zspec/zcl/definition/consts";
+import {HA_PROFILE_ID} from "zigbee-herdsman/dist/zspec/consts";
+import {APPTYPE_NAME, APPTYPE_UNIT, BACNET_UNIT, ENDPOINT_DEVICE_TYPE} from "zigbee-herdsman/dist/zspec/zcl/definition/consts";
 import type {Cluster} from "zigbee-herdsman/dist/zspec/zcl/definition/tstype";
 import type * as constants from "./constants";
 import type {HomeAssistant} from "./exposes";
@@ -9,7 +10,7 @@ import {logger} from "./logger";
 import * as m from "./modernExtend";
 import * as philips from "./philips";
 import type {DefinitionWithExtend, ModernExtend, Zh} from "./types";
-import {getClusterAttributeValue, resolutionToDecimalPrecision} from "./utils";
+import {discoverAttributes, getClusterAttributeValue, resolutionToDecimalPrecision} from "./utils";
 
 const NS = "zhc:gendef";
 
@@ -69,7 +70,7 @@ const INPUT_EXTENDERS: Extender[] = [
     [["msPressureMeasurement"], async (d, eps) => [new ExtendGenerator({extend: m.pressure, args: maybeEndpointArgs(d, eps), source: "pressure"})]],
     [["msRelativeHumidity"], async (d, eps) => [new ExtendGenerator({extend: m.humidity, args: maybeEndpointArgs(d, eps), source: "humidity"})]],
     [["msCO2"], async (d, eps) => [new ExtendGenerator({extend: m.co2, args: maybeEndpointArgs(d, eps), source: "co2"})]],
-    [["genPowerCfg"], async (d, eps) => [new ExtendGenerator({extend: m.battery, source: "battery"})]],
+    [["genPowerCfg"], extenderPowerCfg],
     [["genOnOff", "genLevelCtrl", "lightingColorCtrl"], extenderOnOffLight],
     [["seMetering", "haElectricalMeasurement"], extenderElectricityMeter],
     [["closuresDoorLock"], extenderLock],
@@ -203,6 +204,7 @@ function generateSource(definition: DefinitionWithZigbeeModel, generatedExtend: 
     const imports = [...new Set(generatedExtend.map((e) => e.lib ?? "modernExtend"))];
     const importsStr = imports.map((e) => `import * as ${e === "modernExtend" ? "m" : e} from 'zigbee-herdsman-converters/lib/${e}';`).join("\n");
     const meta = definition.meta ? `\n    meta: ${JSON.stringify(definition.meta)},` : "";
+    const ota = definition.ota ? `\n    ota: ${JSON.stringify(definition.ota)},` : "";
     return `${importsStr}
 
 export default {
@@ -210,7 +212,7 @@ export default {
     model: '${definition.model}',
     vendor: '${definition.vendor}',
     description: 'Automatically generated definition',
-    extend: [${generatedExtend.map((e) => `${e.lib ?? "m"}.${e.getSource()}`).join(", ")}],${meta}
+    extend: [${generatedExtend.map((e) => `${e.lib ?? "m"}.${e.getSource()}`).join(", ")}],${meta}${ota}
 };
 `;
 }
@@ -316,6 +318,11 @@ export async function generateDefinition(device: Zh.Device): Promise<{externalDe
         generated: true,
     };
 
+    // Enable OTA for devices that act as OTA client.
+    if (device.endpoints.some((e) => e.supportsOutputCluster("genOta"))) {
+        definition.ota = true;
+    }
+
     const externalDefinitionSource = generateSource(definition, generatedExtend);
     return {externalDefinitionSource, definition};
 }
@@ -355,6 +362,33 @@ function maybeEndpointArgs<T>(device: Zh.Device, endpoints: Zh.Endpoint[], toExt
     return {endpointNames: stringifyEps(endpoints), ...toExtend};
 }
 
+async function extenderPowerCfg(device: Zh.Device, endpoints: Zh.Endpoint[]): Promise<GeneratedExtend[]> {
+    if (endpoints.length > 1) {
+        logger.warning("extenderPowerCfg can accept only one endpoint", NS);
+    }
+
+    const args: m.BatteryArgs = {};
+    const endpoint = endpoints[0];
+    const attrs = await discoverAttributes(endpoint, "genPowerCfg", true, device);
+
+    // keep defaults
+    if (attrs) {
+        // keep percentage by default
+        args.percentage = attrs.batteryPercentageRemaining !== undefined;
+        args.percentageReporting = args.percentage ? ((attrs.batteryPercentageRemaining?.access ?? 0x04) & 0x04) !== 0 : false;
+
+        args.voltage = attrs.batteryVoltage !== undefined;
+        args.voltageReporting = ((attrs.batteryVoltage?.access ?? 0) & 0x04) !== 0;
+
+        if (!args.percentage && !args.voltage) {
+            // genPowerCfg cluster but no battery attributes
+            return [];
+        }
+    }
+
+    return [new ExtendGenerator({extend: m.battery, args, source: "battery"})];
+}
+
 async function extenderLock(device: Zh.Device, endpoints: Zh.Endpoint[]): Promise<GeneratedExtend[]> {
     // TODO: Support multiple endpoints
     if (endpoints.length > 1) {
@@ -370,12 +404,17 @@ async function extenderLock(device: Zh.Device, endpoints: Zh.Endpoint[]): Promis
 async function extenderOnOffLight(device: Zh.Device, endpoints: Zh.Endpoint[]): Promise<GeneratedExtend[]> {
     const generated: GeneratedExtend[] = [];
 
-    const lightEndpoints = endpoints.filter((e) => e.supportsInputCluster("lightingColorCtrl") || e.supportsInputCluster("genLevelCtrl"));
+    const lightEndpoints = endpoints.filter(
+        (e) =>
+            e.supportsInputCluster("lightingColorCtrl") ||
+            e.supportsInputCluster("genLevelCtrl") ||
+            (e.profileID === HA_PROFILE_ID && e.deviceID === ENDPOINT_DEVICE_TYPE.HAOnOffLight),
+    );
     const onOffEndpoints = endpoints.filter((e) => lightEndpoints.findIndex((ep) => e.ID === ep.ID) === -1);
 
     if (onOffEndpoints.length !== 0) {
         let endpointNames: string[] | undefined;
-        if (!onlyFirstDeviceEnpoint(device, onOffEndpoints)) {
+        if (!onlyFirstDeviceEnpoint(device, endpoints)) {
             endpointNames = onOffEndpoints.map((e) => e.ID.toString());
         }
         generated.push(
@@ -383,7 +422,7 @@ async function extenderOnOffLight(device: Zh.Device, endpoints: Zh.Endpoint[]): 
                 extend: m.onOff,
                 args: {endpointNames},
                 source: "onOff",
-                multiEndpointSkip: onlyFirstDeviceEnpoint(device, onOffEndpoints) ? ["state", "on", "off", "power_on_behavior"] : undefined,
+                multiEndpointSkip: onlyFirstDeviceEnpoint(device, endpoints) ? ["state", "on", "off", "power_on_behavior"] : undefined,
             }),
         );
     }
@@ -391,10 +430,20 @@ async function extenderOnOffLight(device: Zh.Device, endpoints: Zh.Endpoint[]): 
     for (const endpoint of lightEndpoints) {
         let endpointNames: string[] | undefined;
         let multiEndpointSkip: string[] | undefined;
-        if (!onlyFirstDeviceEnpoint(device, lightEndpoints)) {
-            endpointNames = lightEndpoints.map((e) => e.ID.toString());
+        if (!onlyFirstDeviceEnpoint(device, endpoints)) {
+            endpointNames = [endpoint.ID.toString()];
         } else {
-            multiEndpointSkip = ["state", "on", "off", "brightness", "level_config", "power_on_behavior"];
+            multiEndpointSkip = ["state", "on", "off", "power_on_behavior"];
+        }
+
+        const args: m.LightArgs = {};
+        args.endpointNames = endpointNames;
+        if (endpoint.supportsInputCluster("genLevelCtrl")) {
+            if (multiEndpointSkip) {
+                multiEndpointSkip.push("brightness", "level_config");
+            }
+        } else {
+            args.brightness = false;
         }
         // In case read fails, support all features with 31
         let colorCapabilities = 0;
@@ -405,8 +454,6 @@ async function extenderOnOffLight(device: Zh.Device, endpoints: Zh.Endpoint[]): 
         const supportsEnhancedHueSaturation = (colorCapabilities & (1 << 1)) > 0;
         const supportsColorXY = (colorCapabilities & (1 << 3)) > 0;
         const supportsColorTemperature = (colorCapabilities & (1 << 4)) > 0;
-        const args: m.LightArgs = {};
-        args.endpointNames = endpointNames;
 
         if (supportsColorTemperature) {
             const minColorTemp = await getClusterAttributeValue(endpoint, "lightingColorCtrl", "colorTempPhysicalMin", 150);
@@ -616,6 +663,7 @@ async function extenderBinaryInput(device: Zh.Device, endpoints: Zh.Endpoint[]):
     }
 
     for (const endpoint of endpoints) {
+        await discoverAttributes(endpoint, "genBinaryInput");
         const label = await getClusterAttributeValue(endpoint, "genBinaryInput", "description", undefined);
 
         let labelHomeAssistant: HomeAssistant | undefined;
@@ -656,6 +704,7 @@ async function extenderBinaryOutput(device: Zh.Device, endpoints: Zh.Endpoint[])
     }
 
     for (const endpoint of endpoints) {
+        await discoverAttributes(endpoint, "genBinaryOutput");
         const label = await getClusterAttributeValue(endpoint, "genBinaryOutput", "description", undefined);
 
         let labelHomeAssistant: HomeAssistant | undefined;
@@ -701,6 +750,7 @@ async function extenderAnalogInput(device: Zh.Device, endpoints: Zh.Endpoint[]):
     }
 
     for (const endpoint of endpoints) {
+        await discoverAttributes(endpoint, "genAnalogInput");
         const label = await getClusterAttributeValue(endpoint, "genAnalogInput", "description", undefined);
 
         let labelHomeAssistant: HomeAssistant | undefined;
@@ -788,6 +838,7 @@ async function extenderAnalogOutput(device: Zh.Device, endpoints: Zh.Endpoint[])
     }
 
     for (const endpoint of endpoints) {
+        await discoverAttributes(endpoint, "genAnalogOutput");
         const label = await getClusterAttributeValue(endpoint, "genAnalogOutput", "description", undefined);
 
         let labelHomeAssistant: HomeAssistant | undefined;

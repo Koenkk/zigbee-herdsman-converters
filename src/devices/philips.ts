@@ -198,6 +198,13 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: true, gradient: true}), m.identify()],
     },
     {
+        zigbeeModel: ["LCX026"],
+        model: "929003858301",
+        vendor: "Philips",
+        description: "Hue Festavia globe outdoor string lights (7 meter with 8 bulbs)",
+        extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: true, gradient: true}), m.identify()],
+    },
+    {
         zigbeeModel: ["LCX030", "LCX048"],
         model: "929004284702",
         vendor: "Philips",
@@ -358,6 +365,13 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}}), m.identify()],
     },
     {
+        zigbeeModel: ["LTA025"],
+        model: "929003855201",
+        vendor: "Philips",
+        description: "Hue white ambiance A19 1100lm with Bluetooth E26",
+        extend: [philips.m.light({colorTemp: {range: [50, 1000]}}), m.identify()],
+    },
+    {
         zigbeeModel: ["LCA012"],
         model: "9290038536H",
         vendor: "Philips",
@@ -381,11 +395,20 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
     },
     {
-        zigbeeModel: ["LCA022"],
-        model: "929003853601",
+        zigbeeModel: ["LCA021", "LCA022", "LCA024"],
+        model: "9290038535A",
         vendor: "Philips",
-        description: "Hue white and color ambiance A67 1600lm E27",
-        extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}, ota: false}), m.identify()],
+        description: "Hue white and color A60 1100lm E27",
+        whiteLabel: [
+            {
+                model: "929003853601",
+                vendor: "Philips",
+                description: "Hue white and color ambiance A67 1600lm E27",
+                fingerprint: [{modelID: "LCA022"}],
+            },
+            {model: "9290038538A", vendor: "Philips", description: "Hue white and color ambiance A19 1100lm E26", fingerprint: [{modelID: "LCA024"}]},
+        ],
+        extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
     },
     {
         zigbeeModel: ["LTA013"],
@@ -2178,7 +2201,7 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: undefined}}), m.identify()],
     },
     {
-        zigbeeModel: ["4096730U9"],
+        zigbeeModel: ["4096730U9", "929003053801"],
         model: "046677803087",
         vendor: "Philips",
         description: "Hue White ambiance Cher ceiling light",
@@ -2316,6 +2339,13 @@ export const definitions: DefinitionWithExtend[] = [
         model: "929003736601",
         vendor: "Philips",
         description: "Hue Datura - Round small Rev2",
+        extend: [philips.m.light({colorTemp: {range: [153, 500]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
+    },
+    {
+        zigbeeModel: ["929003736801_01", "929003736801_02"],
+        model: "929003736801",
+        vendor: "Philips",
+        description: "Hue White and Color Ambiance Datura Ceiling Light Rectangle",
         extend: [philips.m.light({colorTemp: {range: [153, 500]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
     },
     {
@@ -2555,6 +2585,13 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Philips",
         description: "Hue Signe table light",
         extend: [philips.m.light({colorTemp: {range: undefined}, color: true}), m.identify()],
+    },
+    {
+        zigbeeModel: ["929003693901"],
+        model: "929003693901",
+        vendor: "Philips",
+        description: "Hue Signe table lamp",
+        extend: [philips.m.light({colorTemp: {range: [153, 500]}, color: true, gradient: true}), m.identify()],
     },
     {
         zigbeeModel: ["4080148U9"],
@@ -2936,6 +2973,7 @@ export const definitions: DefinitionWithExtend[] = [
     {
         zigbeeModel: ["RWL020", "RWL021"],
         model: "324131092621",
+        whiteLabel: [{model: "324131137411"}],
         vendor: "Philips",
         description: "Hue dimmer switch gen 1",
         fromZigbee: [
@@ -3347,15 +3385,36 @@ export const definitions: DefinitionWithExtend[] = [
         zigbeeModel: ["LOM013"],
         model: "929004296701",
         vendor: "Philips",
-        description: "Hue wired on/off switch (1 channel)",
-        extend: [m.deviceEndpoints({endpoints: {l1: 11}}), m.identify({endpointNames: ["l1"]}), philips.m.onOff({endpointNames: ["l1"]})],
+        description: "Hue wired wall switch module 1 channel",
+        fromZigbee: [philips.fz.hue_wall_switch_device_mode],
+        toZigbee: [philips.tz.hue_wall_switch_device_mode],
+        exposes: [
+            e
+                .enum("device_mode", ea.ALL, ["single_rocker", "single_push_button", "dual_rocker", "dual_push_button"])
+                .withDescription("Type of the connected wall switch (rocker or push button)"),
+        ],
+        extend: [
+            philips.m.addPhilipsGenBasicCluster(),
+            m.deviceEndpoints({endpoints: {l1: 11}}),
+            m.identify({endpointNames: ["l1"]}),
+            philips.m.onOff({endpointNames: ["l1"], powerOnBehavior: true}),
+        ],
+        ota: true,
     },
     {
         zigbeeModel: ["LOM014"],
         model: "929004296801",
         vendor: "Philips",
         description: "Hue wired wall switch module 2 channel",
+        fromZigbee: [philips.fz.hue_wall_switch_device_mode],
+        toZigbee: [philips.tz.hue_wall_switch_device_mode],
+        exposes: [
+            e
+                .enum("device_mode", ea.ALL, ["single_rocker", "single_push_button", "dual_rocker", "dual_push_button"])
+                .withDescription("Type of the connected wall switch (rocker or push button)"),
+        ],
         extend: [
+            philips.m.addPhilipsGenBasicCluster(),
             m.deviceEndpoints({endpoints: {l1: 11, l2: 12}}),
             m.identify({endpointNames: ["l1", "l2"]}),
             philips.m.onOff({endpointNames: ["l1", "l2"], powerOnBehavior: true}),
@@ -3369,7 +3428,14 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Hue wired dimmer switch",
         ota: true,
         endpoint: () => ({default: 11}),
-        extend: [m.identify(), philips.m.light({configureReporting: true})],
+        fromZigbee: [philips.fz.hue_wall_switch_device_mode],
+        toZigbee: [philips.tz.hue_wall_switch_device_mode],
+        exposes: [
+            e
+                .enum("device_mode", ea.ALL, ["single_rocker", "single_push_button", "dual_rocker", "dual_push_button"])
+                .withDescription("Type of the connected wall switch (rocker or push button)"),
+        ],
+        extend: [philips.m.addPhilipsGenBasicCluster(), m.identify(), philips.m.light({configureReporting: true})],
     },
     {
         zigbeeModel: ["LLC014"],
@@ -4523,6 +4589,13 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light(), m.identify()],
     },
     {
+        zigbeeModel: ["LWE009"],
+        model: "9290042959",
+        vendor: "Philips",
+        description: "Hue white E14",
+        extend: [philips.m.light(), m.identify()],
+    },
+    {
         zigbeeModel: ["929003046901"],
         model: "8719514338524",
         vendor: "Philips",
@@ -4826,6 +4899,7 @@ export const definitions: DefinitionWithExtend[] = [
             "929003846301",
             "929003846601",
             "929003846701",
+            "929004320201",
         ],
         model: "929003823501",
         vendor: "Philips",
@@ -4840,6 +4914,7 @@ export const definitions: DefinitionWithExtend[] = [
             {model: "929003846301", vendor: "Philips", description: "Hue Tento WCA 29,5x29,5 cm (Black)", fingerprint: [{modelID: "929003846301"}]},
             {model: "929003846601", vendor: "Philips", description: "Hue Tento WCA 39,5x39,5 cm (White)", fingerprint: [{modelID: "929003846601"}]},
             {model: "929003846701", vendor: "Philips", description: "Hue Tento WCA 39,5x39,5 cm (Black)", fingerprint: [{modelID: "929003846701"}]},
+            {model: "929004320201", vendor: "Philips", description: "Hue Tento WCA 54,2 cm (White) - US", fingerprint: [{modelID: "929004320201"}]},
         ],
         extend: [philips.m.light({colorTemp: {range: [153, 500]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
     },
@@ -5217,11 +5292,17 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.identify(), philips.m.light({colorTemp: {range: [153, 447]}, color: {modes: ["xy", "hs"], enhancedHue: true}})],
     },
     {
-        zigbeeModel: ["929004611002", "929004611102"],
+        zigbeeModel: ["929004610902", "929004611002", "929004611102"],
         model: "929004611002",
         vendor: "Philips",
         description: "Hue Flux Outdoor strip light (6m)",
         whiteLabel: [
+            {
+                model: "929004610902",
+                vendor: "Philips",
+                description: "Hue Flux Outdoor strip light (5m)",
+                fingerprint: [{modelID: "929004610902"}],
+            },
             {
                 model: "929004611102",
                 vendor: "Philips",
@@ -5243,6 +5324,13 @@ export const definitions: DefinitionWithExtend[] = [
         model: "929004291501",
         vendor: "Philips",
         description: "Hue white and color ambiance slim downlight 4 inch",
+        extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
+    },
+    {
+        zigbeeModel: ["LCD013"],
+        model: "929004291001",
+        vendor: "Philips",
+        description: "Hue Slim recessed light 90mm (White)",
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
     },
 ];
