@@ -1473,12 +1473,11 @@ export const definitions: DefinitionWithExtend[] = [
             develcoModernExtend.addCustomClusterManuSpecificDevelcoGenBasic(),
             develcoModernExtend.readGenBasicPrimaryVersions(),
             m.battery({
-                voltageToPercentage: {min: 3000, max: 4200},
                 percentage: true,
                 voltage: true,
                 lowStatus: false,
                 voltageReporting: true,
-                percentageReporting: false,
+                percentageReporting: true,
             }),
             m.iasGetPanelStatusResponse({audiblenotif: 1}),
         ],
