@@ -143,6 +143,21 @@ export const definitions: DefinitionWithExtend[] = [
                 e.max_temperature().withValueMin(5).withValueMax(45),
                 e.min_temperature().withValueMin(5).withValueMax(45),
                 e.humidity(),
+                e.numeric("floor_temperature", ea.STATE).withUnit("°C").withDescription("Measured floor temperature"),
+                ...[
+                    ["max_floor_temp_heating", "Maximum floor temperature while heating"],
+                    ["min_floor_temp_heating", "Minimum floor temperature while heating"],
+                    ["max_floor_temp_cooling", "Maximum floor temperature while cooling"],
+                    ["min_floor_temp_cooling", "Minimum floor temperature while cooling"],
+                ].map(([name, description]) =>
+                    e
+                        .numeric(name, ea.STATE_SET)
+                        .withUnit("°C")
+                        .withDescription(`${description} (requires sensor_choose floor)`)
+                        .withValueMin(5)
+                        .withValueMax(45)
+                        .withValueStep(0.5),
+                ),
                 e.battery(),
                 e.child_lock(),
                 e.enum("sensor_choose", ea.STATE_SET, ["internal", "floor", "external", "occupancy"]).withDescription("Temperature input source"),
@@ -294,6 +309,10 @@ export const definitions: DefinitionWithExtend[] = [
                         HIS_40: tuya.enum(10),
                     }),
                 ],
+                [102, "max_floor_temp_heating", tuya.valueConverter.divideBy10],
+                [103, "min_floor_temp_heating", tuya.valueConverter.divideBy10],
+                [104, "max_floor_temp_cooling", tuya.valueConverter.divideBy10],
+                [105, "min_floor_temp_cooling", tuya.valueConverter.divideBy10],
                 [106, "frost_set", tuya.valueConverter.divideBy10],
                 [107, "valve_protection", tuya.valueConverter.onOff],
                 [109, "schedule_monday", tuya.valueConverter.thermostatScheduleDayMultiDPWithTransitionCount(6)],
@@ -303,6 +322,8 @@ export const definitions: DefinitionWithExtend[] = [
                 [113, "schedule_friday", tuya.valueConverter.thermostatScheduleDayMultiDPWithTransitionCount(6)],
                 [114, "schedule_saturday", tuya.valueConverter.thermostatScheduleDayMultiDPWithTransitionCount(6)],
                 [115, "schedule_sunday", tuya.valueConverter.thermostatScheduleDayMultiDPWithTransitionCount(6)],
+                // 32766 is reported when no floor sensor is connected
+                [116, "floor_temperature", {from: (v: number) => (v === 32766 ? null : v / 10)}],
                 [
                     118,
                     "warm_floor",
