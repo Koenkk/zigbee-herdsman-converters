@@ -1,11 +1,49 @@
 import * as exposes from "../lib/exposes";
 import * as reporting from "../lib/reporting";
 import * as tuya from "../lib/tuya";
-import type {DefinitionWithExtend} from "../lib/types";
+import type {DefinitionWithExtend, Tuya} from "../lib/types";
 import * as utils from "../lib/utils";
 
 const e = exposes.presets;
 const ea = exposes.access;
+
+// Shared by all ENGO EONE thermostats (EONE-230 and EONE-BAT, white and black)
+// Work states (DP 3) from the Tuya product model
+const eoneWorkState = {
+    idle_sensor_error: tuya.enum(0),
+    heating: tuya.enum(1),
+    heating_off: tuya.enum(2),
+    cooling: tuya.enum(3),
+    cooling_off: tuya.enum(4),
+    warm_floor_active: tuya.enum(5),
+    heating_off_floor_over_temp: tuya.enum(6),
+    heating_floor_low_temp: tuya.enum(7),
+    cooling_off_floor_low_temp: tuya.enum(8),
+    cooling_floor_over_temp: tuya.enum(9),
+    heating_frost_protection: tuya.enum(10),
+    heating_off_switch_off: tuya.enum(11),
+    heating_valve_protection: tuya.enum(12),
+};
+// DP 3 as the detailed work_state plus running_state for the climate entity. running_state is heat in every state
+// that heats: warm floor (5), floor below its minimum (7), frost protection (10) and valve protection (12) too
+const eoneWorkStateConverter: Tuya.ValueConverterSingle = {
+    from: (v, meta, options) => ({
+        running_state: [1, 5, 7, 10, 12].includes(v) ? "heat" : [3, 9].includes(v) ? "cool" : "idle",
+        work_state: tuya.valueConverterBasic.lookup(eoneWorkState, null).from(v, meta, options),
+    }),
+};
+const eonePresets = ["manual", "schedule", "holiday", "temporary", "occupancy_off", "frost"];
+const eonePresetConverter = tuya.valueConverterBasic.lookup(
+    {
+        manual: tuya.enum(0),
+        schedule: tuya.enum(1),
+        holiday: tuya.enum(2),
+        temporary: tuya.enum(3),
+        occupancy_off: tuya.enum(4),
+        frost: tuya.enum(5),
+    },
+    "manual",
+);
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -100,7 +138,8 @@ export const definitions: DefinitionWithExtend[] = [
                     .withLocalTemperatureCalibration(-3.5, 3.5, 0.5, ea.STATE_SET)
                     .withSystemMode(["off", "heat", "cool"], ea.STATE_SET)
                     .withRunningState(["idle", "heat", "cool"], ea.STATE)
-                    .withPreset(["manual", "schedule", "holiday", "temporary", "occupancy_off", "frost"]),
+                    .withPreset(eonePresets),
+                e.enum("work_state", ea.STATE, Object.keys(eoneWorkState)).withDescription("Detailed work state"),
                 e.max_temperature().withValueMin(5).withValueMax(45),
                 e.min_temperature().withValueMin(5).withValueMax(45),
                 e.humidity(),
@@ -215,17 +254,7 @@ export const definitions: DefinitionWithExtend[] = [
                     },
                 ],
 
-                [
-                    3,
-                    "running_state",
-                    tuya.valueConverterBasic.lookup(
-                        {
-                            heat: tuya.enum(1),
-                            cool: tuya.enum(3),
-                        },
-                        "idle",
-                    ),
-                ],
+                [3, null, eoneWorkStateConverter],
                 [16, "current_heating_setpoint", tuya.valueConverter.divideBy10],
                 [19, "max_temperature", tuya.valueConverter.divideBy10],
                 [24, "local_temperature", tuya.valueConverter.divideBy10],
@@ -247,21 +276,7 @@ export const definitions: DefinitionWithExtend[] = [
                     }),
                 ],
                 [44, "brightness", tuya.valueConverter.raw],
-                [
-                    58,
-                    "preset",
-                    tuya.valueConverterBasic.lookup(
-                        {
-                            manual: tuya.enum(0),
-                            schedule: tuya.enum(1),
-                            holiday: tuya.enum(2),
-                            temporary: tuya.enum(3),
-                            occupancy_off: tuya.enum(4),
-                            frost: tuya.enum(5),
-                        },
-                        "manual",
-                    ),
-                ],
+                [58, "preset", eonePresetConverter],
                 [
                     101,
                     "control_algorithm",
@@ -679,7 +694,8 @@ export const definitions: DefinitionWithExtend[] = [
                 .withLocalTemperature(ea.STATE)
                 .withLocalTemperatureCalibration(-3.5, 3.5, 0.5, ea.STATE_SET)
                 .withRunningState(["idle", "heat", "cool"], ea.STATE)
-                .withPreset(["manual", "schedule", "holiday", "frost"]),
+                .withPreset(eonePresets),
+            e.enum("work_state", ea.STATE, Object.keys(eoneWorkState)).withDescription("Detailed work state"),
             e.numeric("local_temperature", ea.STATE).withUnit("°C").withDescription("Measured room temperature"),
             e.numeric("floor_temperature", ea.STATE).withUnit("°C").withDescription("Measured floor temperature"),
             e.numeric("humidity", ea.STATE).withUnit("%").withDescription("Measured humidity"),
@@ -776,7 +792,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuyaDatapoints: [
                 [1, "state", tuya.valueConverter.onOff],
                 [2, "system_mode", tuya.valueConverterBasic.lookup({heat: tuya.enum(0), cool: tuya.enum(1)})],
-                [3, "running_state", tuya.valueConverterBasic.lookup({heat: tuya.enum(1), idle: tuya.enum(2)})],
+                [3, null, eoneWorkStateConverter],
                 [16, "current_heating_setpoint", tuya.valueConverter.divideBy10],
                 [19, "max_temperature", tuya.valueConverter.divideBy10],
                 [24, "local_temperature", tuya.valueConverter.divideBy10],
@@ -797,16 +813,7 @@ export const definitions: DefinitionWithExtend[] = [
                     }),
                 ],
                 [44, "backlight", tuya.valueConverter.raw],
-                [
-                    58,
-                    "preset",
-                    tuya.valueConverterBasic.lookup({
-                        manual: tuya.enum(0),
-                        schedule: tuya.enum(1),
-                        holiday: tuya.enum(2),
-                        frost: tuya.enum(5),
-                    }),
-                ],
+                [58, "preset", eonePresetConverter],
                 [
                     101,
                     "control_algorithm",
@@ -1052,7 +1059,8 @@ export const definitions: DefinitionWithExtend[] = [
                 .withLocalTemperature(ea.STATE)
                 .withLocalTemperatureCalibration(-3.5, 3.5, 0.5, ea.STATE_SET)
                 .withRunningState(["idle", "heat", "cool"], ea.STATE)
-                .withPreset(["manual", "schedule", "holiday", "frost"]),
+                .withPreset(eonePresets),
+            e.enum("work_state", ea.STATE, Object.keys(eoneWorkState)).withDescription("Detailed work state"),
             e.numeric("local_temperature", ea.STATE).withUnit("°C").withDescription("Measured room temperature"),
             e.numeric("floor_temperature", ea.STATE).withUnit("°C").withDescription("Measured floor temperature"),
             e.numeric("humidity", ea.STATE).withUnit("%").withDescription("Measured humidity"),
@@ -1149,7 +1157,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuyaDatapoints: [
                 [1, "state", tuya.valueConverter.onOff],
                 [2, "system_mode", tuya.valueConverterBasic.lookup({heat: tuya.enum(0), cool: tuya.enum(1)})],
-                [3, "running_state", tuya.valueConverterBasic.lookup({heat: tuya.enum(1), idle: tuya.enum(2)})],
+                [3, null, eoneWorkStateConverter],
                 [16, "current_heating_setpoint", tuya.valueConverter.divideBy10],
                 [19, "max_temperature", tuya.valueConverter.divideBy10],
                 [24, "local_temperature", tuya.valueConverter.divideBy10],
@@ -1171,16 +1179,7 @@ export const definitions: DefinitionWithExtend[] = [
                     }),
                 ],
                 [44, "backlight", tuya.valueConverter.raw],
-                [
-                    58,
-                    "preset",
-                    tuya.valueConverterBasic.lookup({
-                        manual: tuya.enum(0),
-                        schedule: tuya.enum(1),
-                        holiday: tuya.enum(2),
-                        frost: tuya.enum(5),
-                    }),
-                ],
+                [58, "preset", eonePresetConverter],
                 [
                     101,
                     "control_algorithm",
