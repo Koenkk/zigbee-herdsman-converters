@@ -976,7 +976,194 @@ function sth1zDiagnostics(): ModernExtend {
     return {exposes: expose, fromZigbee: [fromZigbee], toZigbee, isModernExtend: true};
 }
 
+interface RtiTekEtrvCluster {
+    attributes: {
+        childLock: number;
+        screenDirection: number;
+        screenDisplayDuration: number;
+        screenBrightness: number;
+        openWindowDetection: number;
+        windowState: number;
+        valveOpening: number;
+        temperatureControlMode: number;
+        valveSwitchingDifference: number;
+        frostProtectionEnabled: number;
+        lowBatteryValveState: number;
+        motorTravelCalibration: number;
+        holidayDuration: number;
+        boostDuration: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
 export const definitions: DefinitionWithExtend[] = [
+    {
+        zigbeeModel: ["eTRV-ZB01"],
+        model: "eTRV-ZB01",
+        vendor: "Rti-Tek",
+        description: "Thermostatic radiator valve",
+        ota: true,
+        extend: [
+            m.deviceAddCustomCluster(rtiTekFd22, {
+                name: rtiTekFd22,
+                ID: rtiTekFd22Id,
+                attributes: {
+                    childLock: {name: "childLock", ID: 0x0001, type: Zcl.DataType.BOOLEAN, write: true},
+                    screenDirection: {name: "screenDirection", ID: 0x0008, type: Zcl.DataType.UINT8, write: true},
+                    screenDisplayDuration: {name: "screenDisplayDuration", ID: 0x0009, type: Zcl.DataType.UINT16, write: true},
+                    screenBrightness: {name: "screenBrightness", ID: 0x000a, type: Zcl.DataType.UINT8, write: true},
+                    openWindowDetection: {name: "openWindowDetection", ID: 0x1000, type: Zcl.DataType.BOOLEAN, write: true},
+                    windowState: {name: "windowState", ID: 0x1001, type: Zcl.DataType.ENUM8},
+                    valveOpening: {name: "valveOpening", ID: 0x1002, type: Zcl.DataType.UINT16},
+                    temperatureControlMode: {name: "temperatureControlMode", ID: 0x1004, type: Zcl.DataType.ENUM8, write: true},
+                    valveSwitchingDifference: {name: "valveSwitchingDifference", ID: 0x1005, type: Zcl.DataType.INT16, write: true},
+                    frostProtectionEnabled: {name: "frostProtectionEnabled", ID: 0x1007, type: Zcl.DataType.BOOLEAN, write: true},
+                    lowBatteryValveState: {name: "lowBatteryValveState", ID: 0x1013, type: Zcl.DataType.UINT8, write: true},
+                    motorTravelCalibration: {name: "motorTravelCalibration", ID: 0x1016, type: Zcl.DataType.BOOLEAN, write: true},
+                    holidayDuration: {name: "holidayDuration", ID: 0x1018, type: Zcl.DataType.UINT32, write: true},
+                    boostDuration: {name: "boostDuration", ID: 0x1019, type: Zcl.DataType.UINT32, write: true},
+                },
+                commands: {},
+                commandsResponse: {},
+            }),
+            m.battery({percentageReporting: false}),
+            m.thermostat({
+                localTemperature: {configure: {skip: true}},
+                localTemperatureCalibration: {values: {min: -10, max: 10, step: 0.1}, configure: {reporting: false}},
+                setpoints: {values: {occupiedHeatingSetpoint: {min: 5, max: 30, step: 0.5}}, configure: {reporting: false}},
+                systemMode: {values: ["off", "auto", "heat"], configure: {reporting: false}},
+            }),
+            m.binary<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "child_lock",
+                cluster: rtiTekFd22,
+                attribute: "childLock",
+                valueOn: ["LOCK", 1],
+                valueOff: ["UNLOCK", 0],
+                entityCategory: "config",
+                description: "Child lock",
+            }),
+            m.binary<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "open_window_detection",
+                cluster: rtiTekFd22,
+                attribute: "openWindowDetection",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                entityCategory: "config",
+                description: "Open window detection",
+            }),
+            m.enumLookup<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "open_window_status",
+                cluster: rtiTekFd22,
+                attribute: "windowState",
+                lookup: {not_detected: 0, detected: 1},
+                access: "STATE_GET",
+                description: "Open window detection state",
+            }),
+            m.binary<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "frost_protection",
+                cluster: rtiTekFd22,
+                attribute: "frostProtectionEnabled",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                entityCategory: "config",
+                description: "Frost protection",
+            }),
+            m.numeric<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "valve_opening",
+                cluster: rtiTekFd22,
+                attribute: "valveOpening",
+                access: "STATE_GET",
+                unit: "%",
+                scale: 10,
+                description: "Current valve opening",
+            }),
+            m.enumLookup<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "temperature_control_mode",
+                cluster: rtiTekFd22,
+                attribute: "temperatureControlMode",
+                lookup: {pid: 0, on_off: 1},
+                entityCategory: "config",
+                description: "Temperature control algorithm",
+            }),
+            m.numeric<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "valve_switching_difference",
+                cluster: rtiTekFd22,
+                attribute: "valveSwitchingDifference",
+                valueMin: 0.5,
+                valueMax: 5,
+                valueStep: 0.1,
+                unit: "°C",
+                scale: 100,
+                entityCategory: "config",
+                description: "Valve switching temperature difference (only used in on_off temperature control mode)",
+            }),
+            m.numeric<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "holiday_duration",
+                cluster: rtiTekFd22,
+                attribute: "holidayDuration",
+                valueMin: 0,
+                valueMax: 60,
+                valueStep: 1,
+                unit: "days",
+                scale: 24,
+                entityCategory: "config",
+                description: "Holiday duration",
+            }),
+            m.enumLookup<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "boost_duration",
+                cluster: rtiTekFd22,
+                attribute: "boostDuration",
+                lookup: {"0": 0, "30": 1800, "60": 3600, "90": 5400, "120": 7200},
+                entityCategory: "config",
+                description: "Boost duration in minutes",
+            }),
+            m.enumLookup<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "screen_direction",
+                cluster: rtiTekFd22,
+                attribute: "screenDirection",
+                lookup: {"0": 0, "90": 3, "180": 1, "270": 2},
+                entityCategory: "config",
+                description: "Screen orientation in degrees (90 and 270 are only supported by the eTRV-602)",
+            }),
+            m.enumLookup<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "screen_brightness",
+                cluster: rtiTekFd22,
+                attribute: "screenBrightness",
+                lookup: {high: 0, medium: 1, low: 2},
+                entityCategory: "config",
+                description: "Screen brightness",
+            }),
+            m.numeric<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "screen_display_duration",
+                cluster: rtiTekFd22,
+                attribute: "screenDisplayDuration",
+                valueMin: 5,
+                valueMax: 15,
+                valueStep: 5,
+                unit: "s",
+                entityCategory: "config",
+                description: "Screen display duration",
+            }),
+            m.enumLookup<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "low_battery_valve_state",
+                cluster: rtiTekFd22,
+                attribute: "lowBatteryValveState",
+                lookup: {"0%": 0, "30%": 30},
+                entityCategory: "config",
+                description: "Valve opening when the battery is low",
+            }),
+            m.enumLookup<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "calibrate_valve",
+                cluster: rtiTekFd22,
+                attribute: "motorTravelCalibration",
+                lookup: {start: 1},
+                access: "SET",
+                entityCategory: "config",
+                description: "Start valve travel calibration",
+            }),
+        ],
+    },
     {
         zigbeeModel: ["STHZB"],
         model: "STHZB",

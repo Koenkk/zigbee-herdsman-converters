@@ -10,7 +10,7 @@ const NS = "zhc:zosung";
 const ea = exposes.access;
 const e = exposes.presets;
 
-interface ZosungIrTransmit {
+export interface ZosungIrTransmit {
     attributes: never;
     commands: {
         zosungSendIRCode00: {
