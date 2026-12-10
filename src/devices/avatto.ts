@@ -675,7 +675,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZWT100",
         vendor: "AVATTO",
         description: "Zigbee Thermostat",
-        extend: [tuya.modernExtend.tuyaBase({dp: true, forceTimeUpdates: true})],
+        extend: [tuya.modernExtend.tuyaBase({dp: true, timeStart: "2000", forceTimeUpdates: true})],
         exposes: [
             e.binary("state", ea.STATE_SET, "ON", "OFF").withDescription("On/off state of the device."),
             e
