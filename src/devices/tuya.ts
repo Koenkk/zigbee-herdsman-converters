@@ -20764,6 +20764,72 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
+        fingerprint: tuya.fingerprint("TS0001", ["_TZ3210_0x3s31ks"]),
+        model: "TS0001_fingerbot_pro",
+        vendor: "Tuya",
+        description: "Zigbee fingerbot pro",
+        ota: true,
+        fromZigbee: [fz.on_off],
+        toZigbee: [tz.on_off],
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [
+            e.switch(),
+            e.battery(),
+            e.enum("charge_status", ea.STATE, ["none", "charging", "charged", "uncharge"]).withDescription("Charging state"),
+            e.enum("operating_mode", ea.STATE_SET, ["click", "switch", "program"]).withDescription("Operating mode"),
+            e
+                .numeric("down_position", ea.STATE_SET)
+                .withValueMin(51)
+                .withValueMax(100)
+                .withValueStep(1)
+                .withUnit("%")
+                .withDescription("Press position"),
+            e.numeric("up_position", ea.STATE_SET).withValueMin(0).withValueMax(50).withValueStep(1).withUnit("%").withDescription("Return position"),
+            e
+                .numeric("hold_time", ea.STATE_SET)
+                .withValueMin(0)
+                .withValueMax(10)
+                .withValueStep(1)
+                .withUnit("s")
+                .withDescription("Hold time in click mode"),
+            e.binary("reverse", ea.STATE_SET, "ON", "OFF").withDescription("Reverse switch direction"),
+            e.binary("touch", ea.STATE_SET, "ON", "OFF").withDescription("Touch control"),
+            e.binary("adaptive_movement", ea.STATE_SET, "ON", "OFF").withDescription("Adaptive arm movement"),
+            e.numeric("arm_resistance", ea.STATE_SET).withValueMin(10).withValueMax(20).withValueStep(1).withDescription("Arm resistance threshold"),
+            e
+                .numeric("arm_gain_compensation", ea.STATE_SET)
+                .withValueMin(70)
+                .withValueMax(120)
+                .withValueStep(1)
+                .withDescription("Upward return gain compensation"),
+            e.numeric("total_movement", ea.STATE).withDescription("Total movement counter").withCategory("diagnostic"),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["genOnOff"]);
+        },
+        meta: {
+            tuyaSendCommand: "sendData",
+            tuyaDatapoints: [
+                [101, "operating_mode", tuya.valueConverterBasic.lookup({click: tuya.enum(0), switch: tuya.enum(1), program: tuya.enum(2)})],
+                [102, "down_position", tuya.valueConverter.raw],
+                [103, "hold_time", tuya.valueConverter.raw],
+                [104, "reverse", tuya.valueConverterBasic.lookup({ON: tuya.enum(1), OFF: tuya.enum(0)})],
+                [105, "battery", tuya.valueConverter.raw],
+                [106, "up_position", tuya.valueConverter.raw],
+                [107, "touch", tuya.valueConverter.onOff],
+                [111, "total_movement", tuya.valueConverter.raw],
+                [
+                    118,
+                    "charge_status",
+                    tuya.valueConverterBasic.lookup({none: tuya.enum(0), charging: tuya.enum(1), charged: tuya.enum(2), uncharge: tuya.enum(3)}),
+                ],
+                [119, "arm_resistance", tuya.valueConverter.raw],
+                [121, "adaptive_movement", tuya.valueConverter.onOff],
+                [122, "arm_gain_compensation", tuya.valueConverter.raw],
+            ],
+        },
+    },
+    {
         fingerprint: tuya.fingerprint("TS0601", ["_TZE200_8eazvzo6"]),
         model: "SWS6TZ-WHITE",
         vendor: "Tuya",
