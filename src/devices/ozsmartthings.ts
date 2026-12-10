@@ -23,12 +23,7 @@ const colourNames = Object.keys(colours);
 const colourCache = new Map();
 
 function getDeviceId(entity, meta) {
-    return (
-        meta?.device?.ieeeAddr ??
-        entity?.device?.ieeeAddr ??
-        entity?.getDevice?.()?.ieeeAddr ??
-        entity?.ieeeAddr
-    );
+    return meta?.device?.ieeeAddr ?? entity?.device?.ieeeAddr ?? entity?.getDevice?.()?.ieeeAddr ?? entity?.ieeeAddr;
 }
 
 function toInt(value, min, max, label) {
@@ -40,9 +35,9 @@ function toInt(value, min, max, label) {
 }
 
 function writeRaw(buffer, offset, hue, saturation, brightness) {
-    buffer[offset] = toInt(brightness, 0, 100, 'Brightness');
-    buffer.writeUInt16BE(toInt(hue, 0, 360, 'Hue'), offset + 1);
-    buffer.writeUInt16BE(toInt(saturation, 0, 1000, 'Saturation'), offset + 3);
+    buffer[offset] = toInt(brightness, 0, 100, "Brightness");
+    buffer.writeUInt16BE(toInt(hue, 0, 360, "Hue"), offset + 1);
+    buffer.writeUInt16BE(toInt(saturation, 0, 1000, "Saturation"), offset + 3);
 }
 
 function writeNamed(buffer, offset, colour, brightness) {
@@ -58,8 +53,8 @@ function decodeBlock(buffer, offset) {
     const hue = buffer.readUInt16BE(offset + 1);
     const saturation = buffer.readUInt16BE(offset + 3);
 
-    let best = 'white';
-    let bestScore = Infinity;
+    let best = "white";
+    let bestScore = Number.POSITIVE_INFINITY;
     for (const [name, [h, s]] of Object.entries(colours)) {
         const d = Math.abs(h - hue) % 360;
         const score = Math.min(d, 360 - d) + Math.abs(s - saturation) / 5;
@@ -77,14 +72,14 @@ function buildInitialPayload() {
     buffer[0] = 0x01;
     for (let gang = 0; gang < GANGS; gang++) {
         const offset = 1 + gang * 10;
-        writeNamed(buffer, offset, 'white', 100);   // ON
-        writeNamed(buffer, offset + 5, 'white', 0); // OFF
+        writeNamed(buffer, offset, "white", 100); // ON
+        writeNamed(buffer, offset + 5, "white", 0); // OFF
     }
     return buffer;
 }
 
 function blockOffset(gang, state) {
-    return 1 + (gang - 1) * 10 + (state === 'off' ? 5 : 0);
+    return 1 + (gang - 1) * 10 + (state === "off" ? 5 : 0);
 }
 
 function parseProperty(key) {
@@ -95,7 +90,7 @@ function parseProperty(key) {
 
 async function updatePayload(entity, meta, mutate) {
     const id = getDeviceId(entity, meta);
-    if (!id) throw new Error('Cannot identify the Zigbee device');
+    if (!id) throw new Error("Cannot identify the Zigbee device");
 
     const buffer = Buffer.from(colourCache.get(id) ?? buildInitialPayload());
     mutate(buffer);
@@ -105,8 +100,8 @@ async function updatePayload(entity, meta, mutate) {
 }
 
 const fromZigbeeColour = {
-    cluster: 'manuSpecificTuya',
-    type: ['commandDataReport', 'commandDataResponse'],
+    cluster: "manuSpecificTuya",
+    type: ["commandDataReport", "commandDataResponse"],
     convert: (model, msg) => {
         const dp = msg.data.dpValues?.find((item) => item.dp === COLOUR_DP);
         if (!dp) return;
@@ -119,7 +114,7 @@ const fromZigbeeColour = {
 
         const result = {};
         for (let gang = 1; gang <= GANGS; gang++) {
-            for (const state of ['on', 'off']) {
+            for (const state of ["on", "off"]) {
                 const d = decodeBlock(buffer, blockOffset(gang, state));
                 result[`l${gang}_${state}_color`] = d.colour;
                 result[`l${gang}_${state}_brightness`] = d.brightness;
@@ -130,10 +125,7 @@ const fromZigbeeColour = {
 };
 
 const ledKeys = Array.from({length: GANGS}, (_, i) => i + 1).flatMap((gang) =>
-    ['on', 'off'].flatMap((state) => [
-        `l${gang}_${state}_color`,
-        `l${gang}_${state}_brightness`,
-    ]),
+    ["on", "off"].flatMap((state) => [`l${gang}_${state}_color`, `l${gang}_${state}_brightness`]),
 );
 
 const toZigbeeColour = {
@@ -142,7 +134,7 @@ const toZigbeeColour = {
         const {offset, field} = parseProperty(key);
         await updatePayload(entity, meta, (buffer) => {
             const current = decodeBlock(buffer, offset);
-            if (field === 'color') {
+            if (field === "color") {
                 writeNamed(buffer, offset, value, current.brightness);
             } else {
                 writeRaw(buffer, offset, current.hue, current.saturation, value);
@@ -154,12 +146,12 @@ const toZigbeeColour = {
 
 const ledExposes = [];
 for (let gang = 1; gang <= GANGS; gang++) {
-    for (const state of ['on', 'off']) {
+    for (const state of ["on", "off"]) {
         const prefix = `l${gang}_${state}`;
         ledExposes.push(
-            exposes.enum(`${prefix}_color`, ea.ALL, colourNames)
-                .withDescription(`Gang ${gang} ${state.toUpperCase()} LED colour`),
-            exposes.numeric(`${prefix}_brightness`, ea.ALL)
+            exposes.enum(`${prefix}_color`, ea.ALL, colourNames).withDescription(`Gang ${gang} ${state.toUpperCase()} LED colour`),
+            exposes
+                .numeric(`${prefix}_brightness`, ea.ALL)
                 .withValueMin(0)
                 .withValueMax(100)
                 .withValueStep(1)
@@ -182,34 +174,33 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
-        fingerprint: [{modelID: 'TS0601', manufacturerName: '_TZE284_kgidynmc'}],
-    model: 'TS0601_5_gang',
-    vendor: 'Oz Smart Things',
-    description: 'OzNexis Zigbee 5 Gang Light Switch',
-    extend: [tuya.modernExtend.tuyaBase({dp: true})],
-    fromZigbee: [fromZigbeeColour],
-    toZigbee: [toZigbeeColour],
-    exposes: [
-        e.switch().withEndpoint('l1'),
-        e.switch().withEndpoint('l2'),
-        e.switch().withEndpoint('l3'),
-        e.switch().withEndpoint('l4'),
-        e.switch().withEndpoint('l5'),
-        exposes.binary('backlight_switch', ea.ALL, 'ON', 'OFF')
-            .withDescription('Enable or disable LED backlight'),
-        ...ledExposes,
-    ],
-    endpoint: () => ({l1: 1, l2: 1, l3: 1, l4: 1, l5: 1}),
-    meta: {
-        multiEndpoint: true,
-        tuyaDatapoints: [
-            [1, 'state_l1', tuya.valueConverter.onOff],
-            [2, 'state_l2', tuya.valueConverter.onOff],
-            [3, 'state_l3', tuya.valueConverter.onOff],
-            [4, 'state_l4', tuya.valueConverter.onOff],
-            [5, 'state_l5', tuya.valueConverter.onOff],
-            [16, 'backlight_switch', tuya.valueConverter.onOff],
+        fingerprint: [{modelID: "TS0601", manufacturerName: "_TZE284_kgidynmc"}],
+        model: "TS0601_5_gang",
+        vendor: "Oz Smart Things",
+        description: "OzNexis Zigbee 5 Gang Light Switch",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        fromZigbee: [fromZigbeeColour],
+        toZigbee: [toZigbeeColour],
+        exposes: [
+            e.switch().withEndpoint("l1"),
+            e.switch().withEndpoint("l2"),
+            e.switch().withEndpoint("l3"),
+            e.switch().withEndpoint("l4"),
+            e.switch().withEndpoint("l5"),
+            exposes.binary("backlight_switch", ea.ALL, "ON", "OFF").withDescription("Enable or disable LED backlight"),
+            ...ledExposes,
         ],
-    },
+        endpoint: () => ({l1: 1, l2: 1, l3: 1, l4: 1, l5: 1}),
+        meta: {
+            multiEndpoint: true,
+            tuyaDatapoints: [
+                [1, "state_l1", tuya.valueConverter.onOff],
+                [2, "state_l2", tuya.valueConverter.onOff],
+                [3, "state_l3", tuya.valueConverter.onOff],
+                [4, "state_l4", tuya.valueConverter.onOff],
+                [5, "state_l5", tuya.valueConverter.onOff],
+                [16, "backlight_switch", tuya.valueConverter.onOff],
+            ],
+        },
     },
 ];
