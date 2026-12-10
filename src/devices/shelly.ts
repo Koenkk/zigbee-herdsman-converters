@@ -463,6 +463,17 @@ interface ShellyLightLevel {
     commandResponses: never;
 }
 
+interface ShellyPilotWire {
+    attributes: {
+        mode: number;
+        initialMode: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
+const SHELLY_PILOT_WIRE_MODES = {comfort: 0, eco: 1, frost_protect: 2, off: 3, comfort_minus_1: 4, comfort_minus_2: 5};
+
 // Since RPC messages require multiple writes to complete, requests to the SAME device must not
 // interleave. Different devices are independent though - a network with many Gen4 devices must
 // not queue every RPC transaction behind one global lock.
@@ -3732,6 +3743,50 @@ export const definitions: DefinitionWithExtend[] = [
             m.commandsWindowCovering({endpointNames: ["4"]}),
             m.commandsLevelCtrl({endpointNames: ["4"]}),
             ...shellyModernExtend.shellyCustomClusters(),
+            shellyModernExtend.shellyWiFiSetup(),
+            m.identify(),
+        ],
+    },
+    {
+        fingerprint: [{modelID: "Fil Pilote", manufacturerName: "Shelly"}],
+        model: "S4CC-0A1XX16EU0",
+        vendor: "Shelly",
+        description: "Fil Pilote Gen4",
+        ota: true,
+        extend: [
+            m.deviceEndpoints({endpoints: {pw: 1}}),
+            // On is Comfort, Off is Frost protection
+            m.onOff({endpointNames: ["pw"], powerOnBehavior: false}),
+            m.electricityMeter({endpointNames: ["pw"], acFrequency: true}),
+            ...shellyModernExtend.shellyCustomClusters(),
+            m.deviceAddCustomCluster("shellyPilotWireCluster", {
+                name: "shellyPilotWireCluster",
+                ID: 0xfc03,
+                manufacturerCode: Zcl.ManufacturerCode.SHELLY,
+                attributes: {
+                    mode: {name: "mode", ID: 0x0000, type: Zcl.DataType.UINT8, write: true, max: 5},
+                    initialMode: {name: "initialMode", ID: 0x0001, type: Zcl.DataType.UINT8, write: true, max: 6},
+                },
+                commands: {},
+                commandsResponse: {},
+            }),
+            m.enumLookup<"shellyPilotWireCluster", ShellyPilotWire>({
+                name: "pilot_wire_mode",
+                cluster: "shellyPilotWireCluster",
+                attribute: "mode",
+                lookup: SHELLY_PILOT_WIRE_MODES,
+                description: "Current pilot wire heating mode",
+                reporting: {min: "5_SECONDS", max: "1_HOUR", change: 1},
+            }),
+            m.enumLookup<"shellyPilotWireCluster", ShellyPilotWire>({
+                name: "pilot_wire_initial_mode",
+                cluster: "shellyPilotWireCluster",
+                attribute: "initialMode",
+                lookup: {...SHELLY_PILOT_WIRE_MODES, restore_last: 6},
+                description: "Mode applied on power-up (restore_last = previous mode)",
+                reporting: false,
+                entityCategory: "config",
+            }),
             shellyModernExtend.shellyWiFiSetup(),
             m.identify(),
         ],
