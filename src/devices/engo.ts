@@ -117,11 +117,7 @@ const eoneExposes = (device: {manufacturerName?: string} | undefined, {battery}:
         e.enum("temp_resolution", ea.STATE_SET, ["0.1", "0.5"]).withDescription("Temperature resolution in °C"),
         e.max_temperature().withValueMin(5).withValueMax(45).withDescription("Max temperature"),
         e.min_temperature().withValueMin(5).withValueMax(45).withDescription("Min temperature"),
-        ...["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day) =>
-            e
-                .text(`schedule_${day.toLowerCase()}`, ea.STATE_SET)
-                .withDescription(`Schedule for ${day}, example: "00:00/19 04:00/20 09:00/20 13:00/20 18:00/19 21:00/19"`),
-        ),
+        ...tuya.exposes.scheduleAllDays(ea.STATE_SET, "00:00/19 04:00/20 09:00/20 13:00/20 18:00/19 21:00/19"),
         // Installer parameter P19 exists only in the newer firmware with the _TZE204_ module (MCU 3.x)
         ...(!device || device.manufacturerName?.startsWith("_TZE204_")
             ? [
