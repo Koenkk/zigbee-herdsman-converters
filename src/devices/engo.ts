@@ -670,7 +670,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "ENGO",
         description: "Zigbee smart thermostat",
         extend: [tuya.modernExtend.tuyaBase({dp: true, timeStart: "1970", queryOnConfigure: true})],
-        exposes: [
+        exposes: (device) => [
             e.binary("state", ea.STATE_SET, "ON", "OFF").withDescription("Turn the thermostat ON/OFF"),
             e
                 .climate()
@@ -771,6 +771,15 @@ export const definitions: DefinitionWithExtend[] = [
             e.text("schedule_friday", ea.STATE_SET).withDescription("Schedule Friday"),
             e.text("schedule_saturday", ea.STATE_SET).withDescription("Schedule Saturday"),
             e.text("schedule_sunday", ea.STATE_SET).withDescription("Schedule Sunday"),
+            // Installer parameter P19, only in the newer firmware (MCU 3.x). Older units stop at P17
+            ...(!device || device.manufacturerName === "_TZE204_ca3i8m8p"
+                ? [
+                      e
+                          .binary("setpoint_change_when_locked", ea.STATE_SET, "ON", "OFF")
+                          .withLabel("Setpoint change when locked")
+                          .withDescription("Allow changing the setpoint while the keys are locked (installer parameter P19)"),
+                  ]
+                : []),
         ],
         meta: {
             tuyaDatapoints: [
@@ -829,6 +838,7 @@ export const definitions: DefinitionWithExtend[] = [
                 [104, "max_floor_temp_cooling", tuya.valueConverter.divideBy10],
                 [105, "min_floor_temp_cooling", tuya.valueConverter.divideBy10],
                 [106, "frost_set", tuya.valueConverter.divideBy10],
+                [107, "setpoint_change_when_locked", tuya.valueConverter.onOff],
                 [108, "relay_mode", tuya.valueConverterBasic.lookup({NO: tuya.enum(0), NC: tuya.enum(1), OFF: tuya.enum(2)})],
                 [109, "schedule_monday", tuya.valueConverter.thermostatScheduleDayMultiDPWithDayNumber(1)],
                 [110, "schedule_tuesday", tuya.valueConverter.thermostatScheduleDayMultiDPWithDayNumber(2)],
