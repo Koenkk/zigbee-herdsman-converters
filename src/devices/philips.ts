@@ -365,6 +365,13 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}}), m.identify()],
     },
     {
+        zigbeeModel: ["LTA025"],
+        model: "929003855201",
+        vendor: "Philips",
+        description: "Hue white ambiance A19 1100lm with Bluetooth E26",
+        extend: [philips.m.light({colorTemp: {range: [50, 1000]}}), m.identify()],
+    },
+    {
         zigbeeModel: ["LCA012"],
         model: "9290038536H",
         vendor: "Philips",
@@ -388,17 +395,19 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
     },
     {
-        zigbeeModel: ["LCA022"],
-        model: "929003853601",
+        zigbeeModel: ["LCA021", "LCA022", "LCA024"],
+        model: "9290038535A",
         vendor: "Philips",
-        description: "Hue white and color ambiance A67 1600lm E27",
-        extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
-    },
-    {
-        zigbeeModel: ["LCA024"],
-        model: "9290038538A",
-        vendor: "Philips",
-        description: "Hue white and color ambiance A19 1100lm E26",
+        description: "Hue white and color A60 1100lm E27",
+        whiteLabel: [
+            {
+                model: "929003853601",
+                vendor: "Philips",
+                description: "Hue white and color ambiance A67 1600lm E27",
+                fingerprint: [{modelID: "LCA022"}],
+            },
+            {model: "9290038538A", vendor: "Philips", description: "Hue white and color ambiance A19 1100lm E26", fingerprint: [{modelID: "LCA024"}]},
+        ],
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
     },
     {
@@ -4580,6 +4589,13 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light(), m.identify()],
     },
     {
+        zigbeeModel: ["LWE009"],
+        model: "9290042959",
+        vendor: "Philips",
+        description: "Hue white E14",
+        extend: [philips.m.light(), m.identify()],
+    },
+    {
         zigbeeModel: ["929003046901"],
         model: "8719514338524",
         vendor: "Philips",
@@ -4883,6 +4899,7 @@ export const definitions: DefinitionWithExtend[] = [
             "929003846301",
             "929003846601",
             "929003846701",
+            "929004320201",
         ],
         model: "929003823501",
         vendor: "Philips",
@@ -4897,6 +4914,7 @@ export const definitions: DefinitionWithExtend[] = [
             {model: "929003846301", vendor: "Philips", description: "Hue Tento WCA 29,5x29,5 cm (Black)", fingerprint: [{modelID: "929003846301"}]},
             {model: "929003846601", vendor: "Philips", description: "Hue Tento WCA 39,5x39,5 cm (White)", fingerprint: [{modelID: "929003846601"}]},
             {model: "929003846701", vendor: "Philips", description: "Hue Tento WCA 39,5x39,5 cm (Black)", fingerprint: [{modelID: "929003846701"}]},
+            {model: "929004320201", vendor: "Philips", description: "Hue Tento WCA 54,2 cm (White) - US", fingerprint: [{modelID: "929004320201"}]},
         ],
         extend: [philips.m.light({colorTemp: {range: [153, 500]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
     },

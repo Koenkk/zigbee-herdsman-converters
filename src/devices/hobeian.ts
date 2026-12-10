@@ -79,6 +79,27 @@ function zgIr01TimingsToBroadlinkBase64(timings: number[], repeatCount = 0): str
     return Buffer.from(packet).toString("base64");
 }
 
+// Inverse of zgIr01TimingsToBroadlinkBase64: the ZG-IR01 learns Broadlink IR packets, which the generic zosung
+// converter decodes as Tuya timings (resulting in []).
+// https://github.com/Koenkk/zigbee-herdsman-converters/issues/13752
+function zgIr01BroadlinkToTimings(buf: Buffer): number[] | undefined {
+    if (buf.length < 6 || buf[0] !== 0x26) return undefined;
+    let end = Math.min(buf.length, 4 + buf.readUInt16LE(2));
+    if (buf[end - 2] === 0x0d && buf[end - 1] === 0x05) end -= 2;
+    const timings: number[] = [];
+    for (let i = 4; i < end; ) {
+        let ticks = buf[i++];
+        if (ticks === 0) {
+            if (i + 1 >= end) break;
+            ticks = buf.readUInt16BE(i);
+            i += 2;
+        }
+        const us = Math.round((ticks * 8192) / 269);
+        timings.push(timings.length % 2 === 0 ? us : -us);
+    }
+    return timings;
+}
+
 const tzLocal = {
     zgIr01IrCodeToSend: {
         key: ["ir_code_to_send", "ir_emitter"],
@@ -114,6 +135,15 @@ const tzLocal = {
 };
 
 const fzLocal = {
+    zgIr01LearnedIrCode: {
+        ...fzZosung.zosung_send_ir_code_05,
+        convert: async (model, msg, publish, options, meta) => {
+            const result = await fzZosung.zosung_send_ir_code_05.convert(model, msg, publish, options, meta);
+            const timings = result?.learned_ir_code ? zgIr01BroadlinkToTimings(Buffer.from(result.learned_ir_code, "base64")) : undefined;
+            if (timings) result.learned_ir_timings.timings = timings;
+            return result;
+        },
+    } satisfies Fz.Converter<"zosungIRTransmit", zosung.ZosungIrTransmit, ["commandZosungSendIRCode05Resp"]>,
     command_stop_move_raw: {
         cluster: "lightingColorCtrl",
         type: "raw",
@@ -169,7 +199,7 @@ export const definitions: DefinitionWithExtend[] = [
             fzZosung.zosung_send_ir_code_02,
             fzZosung.zosung_send_ir_code_03,
             fzZosung.zosung_send_ir_code_04,
-            fzZosung.zosung_send_ir_code_05,
+            fzLocal.zgIr01LearnedIrCode,
             fz.battery,
         ],
         toZigbee: [tzLocal.zgIr01IrCodeToSend, tzZosung.zosung_learn_ir_code],
@@ -1390,6 +1420,12 @@ export const definitions: DefinitionWithExtend[] = [
                 vendor: "AOYAN",
                 description: "Soil moisture sensor",
                 fingerprint: [{modelID: "AY-302Z", manufacturerName: "AOYAN  "}],
+            },
+            {
+                model: "STH01",
+                vendor: "Besisglas",
+                description: "Soil moisture sensor",
+                fingerprint: [{modelID: "ZG-303Z", manufacturerName: "Zbeacon"}],
             },
         ],
         exposes: (device) => {

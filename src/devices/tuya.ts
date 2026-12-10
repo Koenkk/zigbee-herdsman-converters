@@ -1016,6 +1016,12 @@ const tzLocal = {
             const bottom = entries.find(([attr]) => positionKey(attr) === "position_bottom");
             if (entries.length === 2 && top && bottom) {
                 // Zigbee2MQTT can put the selected endpoint's position last; send top first regardless.
+                if (meta.device?.modelID === "YKV24SAED" && meta.device.manufacturerName === "Yooksmart") {
+                    const send = (entry: (typeof entries)[number]) =>
+                        tuya.tz.datapoints.convertSet(entity, key, value, {...meta, message: Object.fromEntries([entry])});
+                    const [, result] = await Promise.all([send(top), send(bottom)]);
+                    return result;
+                }
                 return await tuya.tz.datapoints.convertSet(entity, key, value, {...meta, message: Object.fromEntries([top, bottom])});
             }
             return tuya.tz.datapoints.convertSet(entity, key, value, meta);
@@ -1783,6 +1789,13 @@ const dualRailPosition = (rail: "top" | "bottom"): Tuya.ValueConverterSingle => 
         return {...state, [`position_${rail}`]: position};
     },
 });
+
+// Position report and set datapoints read 254 until both end limits are set on the motor; skip those values.
+const coverPositionInvertedLimitsSet: Tuya.ValueConverterSingle = {
+    to: tuya.valueConverter.coverPositionInverted.to,
+    from: (value: number, meta, options, publish) =>
+        value > 100 ? undefined : tuya.valueConverter.coverPositionInverted.from(value, meta, options, publish),
+};
 
 const fzLocal = {
     // FUT035Z+ (_TZB210_ue01a0s2) reports RF color temperature changes
@@ -8988,6 +9001,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("LUUMR", "10010339", "Smart LED G9 2,5W CCT Clear", ["_TZ3210_tqwyiitv"]),
             tuya.whitelabel("ECODO", "ECD-SS12", "Sunset smart downlight 12 W, 1800-5700K", ["_TZ3210_rnj5wxxg"]),
             tuya.whitelabel("ECODO", "DR-MW-2436", "24-36W tunable white smart LED driver", ["_TZ3210_3632cjza"]),
+            tuya.whitelabel("E-GBM-004", "GBM-004", "CCT COB LED driver (ZB-LED0712)", ["_TZ3210_pz9zmxjj"]),
         ],
         extend: [
             tuya.modernExtend.tuyaLight({
@@ -9066,6 +9080,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("Tuya", "ZY-ZTH02", "Temperature and humidity sensor - with or without display", [
                 "_TZ3000_v1w2k9dd",
                 "_TZ3000_rdhukkmi",
+                "_TZ3000_dowj6gyi",
                 "Zbeacon",
             ]),
             tuya.whitelabel("SEDEA", "eTH730", "Temperature and humidity sensor", ["_TZ3000_lqmvrwa2"]),
@@ -9110,10 +9125,7 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        fingerprint: [
-            ...tuya.fingerprint("TS0201", ["_TZ3000_dowj6gyi", "_TZ3000_8ybe88nf", "_TZ3000_akqdg6g7"]),
-            {manufacturerName: "_TZ3000_zl1kmjqx"},
-        ],
+        fingerprint: [...tuya.fingerprint("TS0201", ["_TZ3000_8ybe88nf", "_TZ3000_akqdg6g7"]), {manufacturerName: "_TZ3000_zl1kmjqx"}],
         model: "IH-K009",
         vendor: "Tuya",
         description: "Temperature & humidity sensor",
@@ -13789,7 +13801,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("Nous", "A7Z", "Smart Zigbee Socket", ["_TZ3210_rwmitwj4", "_TZ3008_reatplte", "_TZ3008_1a8m8wd6"]),
             tuya.whitelabel("Zbeacon", "TS011F_plug_1_1", "Smart plug (with power monitoring)", ["Zbeacon"]),
             tuya.whitelabel("AOYAN", "TS011F_AOYAN", "Smart plug with power monitoring", ["AOYAN  "]),
-            tuya.whitelabel("NEO", "NAS-WR01B", "Smart plug (with electrical measurements)", ["_TZ3000_gjnozsaz"]),
+            tuya.whitelabel("NEO", "NAS-WR01B", "Smart plug (with electrical measurements)", ["_TZ3000_gjnozsaz", "_TZ3000_w0qqde0g"]),
             tuya.whitelabel("GreenSun", "HSC-ZW-EU", "Outdoor Smart Plug (with power monitoring)", ["_TZ3000_cicwjqth"]),
             tuya.whitelabel("Nous", "A10Z", "Smart Zigbee Socket", ["_TZ3210_jlf1nepw"]),
             tuya.whitelabel("MatSee Plus", "PJ-MINI-ZSW01", "Smart Socket Switch Module (with power monitoring)", [
@@ -17808,6 +17820,8 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZ3290_8xzb2ghn",
             "_TZ3290_s6ezpa3j",
             "_TZ3290_acv1iuslxi3shaaj",
+            "_TZ3290_mayan6ep",
+            "_TZ3290_au0ygnao",
         ]),
         description: "Universal smart IR remote control",
         extend: [zosung.zosungExtend.addZosungIRTransmitCluster(), zosung.zosungExtend.addZosungIRControlCluster()],
@@ -17829,6 +17843,8 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("Zemismart", "ZXMIR-02", "Universal smart IR remote control", ["_TZ3290_8xzb2ghn"]),
             tuya.whitelabel("Ekaza", "EKAT-T304Z", "Universal smart IR remote control", ["_TZ3290_s6ezpa3j"]),
             tuya.whitelabel("Aubess", "ZXZIR-02", "Universal smart IR remote control", ["_TZ3290_acv1iuslxi3shaaj"]),
+            tuya.whitelabel("Muzion", "IRMD-ZB", "Zigbee IR module", ["_TZ3290_mayan6ep"]),
+            tuya.whitelabel("Muzion", "IRBL-ZB", "Zigbee ceiling IR blaster", ["_TZ3290_au0ygnao"]),
         ],
     },
     {
@@ -19035,14 +19051,22 @@ export const definitions: DefinitionWithExtend[] = [
         whiteLabel: [tuya.whitelabel("iHseno", "_TZ3000_qq9ahj6z", "1-gang touch switch", ["_TZ3000_qq9ahj6z"])],
     },
     {
-        fingerprint: tuya.fingerprint("TS0003", ["_TZ3000_pv4puuxi", "_TZ3000_avky2mvc", "_TZ3000_785olaiq", "_TZ3000_qxcnwv26", "_TZ3000_3hjasqun"]),
+        fingerprint: tuya.fingerprint("TS0003", [
+            "_TZ3000_pv4puuxi",
+            "_TZ3000_avky2mvc",
+            "_TZ3000_785olaiq",
+            "_TZ3000_qxcnwv26",
+            "_TZ3000_3hjasqun",
+            "_TZ3000_qkixdnon",
+        ]),
         model: "TS0003_switch_3_gang",
         vendor: "Tuya",
         description: "3-Gang switch with backlight",
         extend: [
             tuya.modernExtend.tuyaBase(),
             tuya.modernExtend.tuyaOnOff({
-                powerOnBehavior2: true,
+                powerOnBehavior2: (m) => m !== "_TZ3000_qkixdnon",
+                powerOnBehavior: (m) => m === "_TZ3000_qkixdnon",
                 backlightModeOffOn: true,
                 endpoints: ["left", "center", "right"],
             }),
@@ -19062,6 +19086,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("RoomsAI", "37022474_2", "3 Gang switch with backlight", ["_TZ3000_avky2mvc"]),
             tuya.whitelabel("Nova Digital", "WS-US-ZB", "3 Gang switch with backlight", ["_TZ3000_785olaiq"]),
             tuya.whitelabel("Nova Digital", "FZB-3", "3 Gang physical switch with backlight", ["_TZ3000_qxcnwv26"]),
+            tuya.whitelabel("BSEED", "_TZ3000_qkixdnon", "3 gang switch with neutral", ["_TZ3000_qkixdnon"]),
         ],
     },
     {
@@ -28046,6 +28071,34 @@ export const definitions: DefinitionWithExtend[] = [
                 [104, "dot_mode", tuya.valueConverterBasic.lookup({single: tuya.enum(0), multi: tuya.enum(1)})],
                 [11, "direction", tuya.valueConverterBasic.lookup({normal: tuya.enum(0), reversed: tuya.enum(1)})],
                 [16, "cover_limit", tuya.valueConverter.coverLimit], // up down delete ?
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_n4ekmbve"]),
+        model: "LM35E-10/17",
+        vendor: "Tuya",
+        description: "Tubular blind motor",
+        extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnConfigure: true})],
+        options: [exposes.options.invert_cover()],
+        exposes: [
+            te.coverPosition(),
+            te.motorState(),
+            te.motorDirection(),
+            e
+                .enum("cover_limit", ea.STATE_SET, ["set_up", "set_down"])
+                .withDescription("Set current position as the limit position, both limits must be set before position control works")
+                .withCategory("config"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "state", tuya.valueConverter.coverAction],
+                [3, "motor_state", tuya.valueConverter.motorState],
+                // DP9 = set, DP8 = report
+                [9, "position", coverPositionInvertedLimitsSet],
+                [8, "position", coverPositionInvertedLimitsSet],
+                [11, "motor_direction", tuya.valueConverter.tubularMotorDirection],
+                [16, "cover_limit", tuya.valueConverterBasic.lookup({set_up: tuya.enum(0), set_down: tuya.enum(1)})],
             ],
         },
     },

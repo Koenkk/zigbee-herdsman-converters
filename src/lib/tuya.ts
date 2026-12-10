@@ -1545,7 +1545,7 @@ export const valueConverterBasic = {
         return {to: (v: string | number | boolean) => v, from: (v: string | number | boolean) => v};
     },
     divideBy: (value: number) => {
-        return {to: (v: number) => v * value, from: (v: number) => v / value};
+        return {to: (v: number) => Math.round(v * value), from: (v: number) => v / value};
     },
     multiplyBy: (value: number) => {
         return {to: (v: number) => v / value, from: (v: number) => v * value};
@@ -1555,7 +1555,7 @@ export const valueConverterBasic = {
     },
     divideByWithLimits: (value: number, min: number, max: number) => {
         return {
-            to: (v: number) => (v > max ? max * value : v < min ? min * value : v * value),
+            to: (v: number) => Math.round(v > max ? max * value : v < min ? min * value : v * value),
             from: (v: number) => (v / value > max ? max : Math.max(v / value, min)),
         };
     },
@@ -1565,7 +1565,7 @@ export const valueConverterBasic = {
         return {
             to: (v: number) => {
                 // Apply scale to logical value.
-                const scaled = v * scale;
+                const scaled = Math.round(v * scale);
 
                 // Convert to 2's complement [raw] representation.
                 return scaled < 0 ? scaled + overflow : scaled;
@@ -4096,6 +4096,17 @@ const tuyaFz = {
             }
         },
     } satisfies Fz.Converter<"genOnOff", TuyaGenOnOff, ["attributeReport", "readResponse"]>,
+    power_on_behavior_1_global: {
+        // Same as `power_on_behavior_1`, but never postfixed: the attribute is global for all gangs (only on endpoint 1)
+        cluster: "genOnOff",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            if (msg.data.moesStartUpOnOff !== undefined) {
+                const lookup: KeyValue = {0: "off", 1: "on", 2: "previous"};
+                return {power_on_behavior: lookup[msg.data.moesStartUpOnOff]};
+            }
+        },
+    } satisfies Fz.Converter<"genOnOff", TuyaGenOnOff, ["attributeReport", "readResponse"]>,
     power_on_behavior_2: {
         cluster: "manuSpecificTuya3",
         type: ["attributeReport", "readResponse"],
@@ -5543,7 +5554,21 @@ const tuyaModernExtend = {
                 // Registered before `power_on_behavior_1` below: both handle the `power_on_behavior` key
                 // and the first match wins, so this must take precedence for the devices that expose it.
                 fromZigbee.push(tuyaFz.power_on_behavior_2);
-                toZigbee.push(tuyaTz.power_on_behavior_2);
+                if (typeof powerOnBehavior === "function") {
+                    // A `powerOnBehavior` predicate selects the manufacturers that use the global genOnOff attribute
+                    // instead. As the first matching converter wins, one converter dispatches per manufacturer.
+                    fromZigbee.push(tuyaFz.power_on_behavior_1_global);
+                    const pick = (meta: Tz.Meta) =>
+                        powerOnBehavior(meta.device?.manufacturerName) ? tuyaTz.power_on_behavior_1 : tuyaTz.power_on_behavior_2;
+                    toZigbee.push({
+                        key: ["power_on_behavior"],
+                        convertSet: (entity, key, value, meta) => pick(meta).convertSet(entity, key, value, meta),
+                        convertGet: (entity, key, meta) => pick(meta).convertGet(entity, key, meta),
+                    });
+                    exposes.push((d) => (powerOnBehavior(d.manufacturerName) ? [e.power_on_behavior()] : []));
+                } else {
+                    toZigbee.push(tuyaTz.power_on_behavior_2);
+                }
                 const expose = args.endpoints ? args.endpoints.map((ee) => e.power_on_behavior().withEndpoint(ee)) : [e.power_on_behavior()];
                 if (typeof powerOnBehavior2 === "function") {
                     exposes.push((d) => (powerOnBehavior2(d.manufacturerName) ? expose : []));
