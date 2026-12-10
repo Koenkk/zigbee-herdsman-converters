@@ -60,7 +60,7 @@ const eoneExposes = (device: {manufacturerName?: string} | undefined, {battery}:
             .withLocalTemperatureCalibration(-3.5, 3.5, 0.1, ea.STATE_SET)
             .withRunningState(["idle", "heat", "cool"], ea.STATE)
             .withPreset(eonePresets),
-        e.enum("work_state", ea.STATE, Object.keys(eoneWorkState)).withDescription("Detailed work state"),
+        e.enum("work_state", ea.STATE, Object.keys(eoneWorkState)).withDescription("Detailed operating state"),
         e.numeric("local_temperature", ea.STATE).withUnit("°C").withDescription("Measured room temperature"),
         e.numeric("floor_temperature", ea.STATE).withUnit("°C").withDescription("Measured floor temperature"),
         e.numeric("humidity", ea.STATE).withUnit("%").withDescription("Measured humidity"),
@@ -68,13 +68,19 @@ const eoneExposes = (device: {manufacturerName?: string} | undefined, {battery}:
         ...(battery ? [e.battery()] : [e.enum("relay_mode", ea.STATE_SET, ["NO", "NC", "OFF"]).withDescription("Relay mode")]),
         e.child_lock(),
         // PIN settings, installer parameters P16 and P17 on the 230 V units
-        e.binary("password_set", ea.STATE, "ON", "OFF").withDescription("Whether a PIN for the installer settings is set"),
-        e.binary("pin_to_unlock", ea.STATE_SET, "ON", "OFF").withDescription("Ask for the PIN on every unlock of the keys (needs a PIN)"),
-        e.numeric("backlight", ea.STATE_SET).withUnit("%").withValueMin(10).withValueMax(100).withValueStep(10).withDescription("Display brightness"),
+        e.binary("password_set", ea.STATE, "ON", "OFF").withDescription("Whether a PIN is set"),
+        e.binary("pin_to_unlock", ea.STATE_SET, "ON", "OFF").withDescription("Require the PIN to unlock the keys"),
+        e
+            .numeric("backlight", ea.STATE_SET)
+            .withUnit("%")
+            .withValueMin(10)
+            .withValueMax(100)
+            .withValueStep(10)
+            .withDescription("Backlight brightness"),
         e.enum("sensor_error", ea.STATE, ["normal", "E1", "E2"]).withDescription("Sensor error status"),
         e
-            .enum("sensor_choose", ea.STATE_SET, ["internal", "floor", "external", "occupancy"])
-            .withDescription("Input S1/S2: internal sensor only, floor sensor, external room sensor or occupancy contact"),
+            .enum("sensor_choose", ea.STATE_SET, ["disabled", "floor", "external", "occupancy"])
+            .withDescription("Input S1/S2: disabled (internal sensor only), floor sensor, external room sensor or occupancy contact"),
         e
             .numeric("holiday_temperature", ea.STATE_SET)
             .withUnit("°C")
@@ -111,14 +117,18 @@ const eoneExposes = (device: {manufacturerName?: string} | undefined, {battery}:
         e.enum("temp_resolution", ea.STATE_SET, ["0.1", "0.5"]).withDescription("Temperature resolution in °C"),
         e.max_temperature().withValueMin(5).withValueMax(45).withDescription("Max temperature"),
         e.min_temperature().withValueMin(5).withValueMax(45).withDescription("Min temperature"),
-        ...tuya.exposes.scheduleAllDays(ea.STATE_SET, "00:00/19 04:00/20 09:00/20 13:00/20 18:00/19 21:00/19"),
+        ...["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day) =>
+            e
+                .text(`schedule_${day.toLowerCase()}`, ea.STATE_SET)
+                .withDescription(`Schedule for ${day}, example: "00:00/19 04:00/20 09:00/20 13:00/20 18:00/19 21:00/19"`),
+        ),
         // Installer parameter P19 exists only in the newer firmware with the _TZE204_ module (MCU 3.x)
         ...(!device || device.manufacturerName?.startsWith("_TZE204_")
             ? [
                   e
                       .binary("setpoint_change_when_locked", ea.STATE_SET, "ON", "OFF")
                       .withLabel("Setpoint change when locked")
-                      .withDescription("Allow changing the setpoint while the keys are locked (installer parameter P19)"),
+                      .withDescription("Allow changing the setpoint while the keys are locked"),
               ]
             : []),
     ];
@@ -141,7 +151,7 @@ const eoneDatapoints = ({battery}: {battery: boolean}): Tuya.MetaTuyaDataPoints 
     [
         43,
         "sensor_choose",
-        tuya.valueConverterBasic.lookup({internal: tuya.enum(0), floor: tuya.enum(1), external: tuya.enum(2), occupancy: tuya.enum(3)}),
+        tuya.valueConverterBasic.lookup({disabled: tuya.enum(0), floor: tuya.enum(1), external: tuya.enum(2), occupancy: tuya.enum(3)}),
     ],
     [44, "backlight", tuya.valueConverter.raw],
     [58, "preset", eonePresetConverter],
