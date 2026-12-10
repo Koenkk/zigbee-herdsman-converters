@@ -109,8 +109,6 @@ interface ManuSpecificSinope {
         flowMeterConfig: ZclArray | unknown[];
         /** ID=0x0262 | type=ENUM8 | write=true | max=255 */
         swingMode: number;
-        /** ID=0x0263 | type=ENUM8 | write=true | max=255 */
-        swingModeHorizontal: number;
         /** ID=0x0265 | type=ENUM8 | write=true | max=255 */
         displayLed: number;
         /** ID=0x0266 | type=ENUM8 | write=true | max=255 */
@@ -193,7 +191,6 @@ const sinopeExtend = {
                 // attribute ID: 512's readable
                 flowMeterConfig: {name: "flowMeterConfig", ID: 0x0240, type: Zcl.DataType.ARRAY, write: true},
                 swingMode: {name: "swingMode", ID: 0x0262, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
-                swingModeHorizontal: {name: "swingModeHorizontal", ID: 0x0263, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
                 displayLed: {name: "displayLed", ID: 0x0265, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
                 soundConfig: {name: "soundConfig", ID: 0x0266, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
                 coldLoadPickupStatus: {name: "coldLoadPickupStatus", ID: 0x0283, type: Zcl.DataType.UINT8, write: true, max: 0xff},
@@ -956,14 +953,6 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Vertical swing mode",
             }),
             m.binary<"manuSpecificSinope", ManuSpecificSinope>({
-                name: "swing_horizontal",
-                cluster: "manuSpecificSinope",
-                attribute: "swingModeHorizontal",
-                valueOn: ["ON", 1],
-                valueOff: ["OFF", 0],
-                description: "Horizontal swing mode",
-            }),
-            m.binary<"manuSpecificSinope", ManuSpecificSinope>({
                 name: "display_led",
                 cluster: "manuSpecificSinope",
                 attribute: "displayLed",
@@ -981,46 +970,6 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Audible beep on command reception",
                 entityCategory: "config",
             }),
-            m.enumLookup<"manuSpecificSinope", ManuSpecificSinope>({
-                name: "keypad_lockout",
-                cluster: "manuSpecificSinope",
-                attribute: "keypadLockout",
-                lookup: {unlock: 0, lock: 1},
-                description: "Physical keypad lockout",
-                entityCategory: "config",
-            }),
-            m.numeric<"manuSpecificSinope", ManuSpecificSinope>({
-                name: "outdoor_temperature",
-                cluster: "manuSpecificSinope",
-                attribute: "outdoorTempToDisplay",
-                description: "Outdoor temperature to display",
-                unit: "°C",
-                scale: 100,
-                valueMin: -99.5,
-                valueMax: 99.5,
-                valueStep: 0.5,
-            }),
-            m.numeric<"manuSpecificSinope", ManuSpecificSinope>({
-                name: "outdoor_temperature_timeout",
-                cluster: "manuSpecificSinope",
-                attribute: "outdoorTempToDisplayTimeout",
-                description: "Outdoor temperature display timeout",
-                unit: "s",
-                valueMin: 30,
-                valueMax: 64800,
-                entityCategory: "config",
-            }),
-            m.numeric<"manuSpecificSinope", ManuSpecificSinope>({
-                name: "eco_delta_setpoint",
-                cluster: "manuSpecificSinope",
-                attribute: "ecoMode",
-                description: "Eco mode temperature offset",
-                unit: "°C",
-                valueMin: -10,
-                valueMax: 0,
-                valueStep: 1,
-                entityCategory: "config",
-            }),
             m.numeric({
                 name: "secondary_temperature",
                 cluster: "msTemperatureMeasurement",
@@ -1029,6 +978,12 @@ export const definitions: DefinitionWithExtend[] = [
                 unit: "°C",
                 scale: 100,
                 access: "STATE_GET",
+                fzConvert: (model, msg) => {
+                    const value = msg.data.measuredValue;
+                    if (Number.isFinite(value) && value !== -32768) {
+                        return {secondary_temperature: Number.parseFloat((value / 100).toFixed(1))};
+                    }
+                },
             }),
         ],
         fromZigbee: [
