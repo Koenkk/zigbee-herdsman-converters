@@ -67,6 +67,9 @@ const eoneExposes = (device: {manufacturerName?: string} | undefined, {battery}:
         // 230 V units have a relay output, battery units have a battery instead
         ...(battery ? [e.battery()] : [e.enum("relay_mode", ea.STATE_SET, ["NO", "NC", "OFF"]).withDescription("Relay mode")]),
         e.child_lock(),
+        // PIN settings, installer parameters P16 and P17 on the 230 V units
+        e.binary("password_set", ea.STATE, "ON", "OFF").withDescription("Whether a PIN for the installer settings is set"),
+        e.binary("pin_to_unlock", ea.STATE_SET, "ON", "OFF").withDescription("Ask for the PIN on every unlock of the keys (needs a PIN)"),
         e.numeric("backlight", ea.STATE_SET).withUnit("%").withValueMin(10).withValueMax(100).withValueStep(10).withDescription("Display brightness"),
         e.enum("sensor_error", ea.STATE, ["normal", "E1", "E2"]).withDescription("Sensor error status"),
         e
@@ -176,7 +179,9 @@ const eoneDatapoints = ({battery}: {battery: boolean}): Tuya.MetaTuyaDataPoints 
             "23_min": tuya.enum(5),
         }),
     ],
+    [119, "pin_to_unlock", tuya.valueConverter.onOff],
     [120, "sensor_error", tuya.valueConverterBasic.lookup({normal: tuya.enum(0), E1: tuya.enum(1), E2: tuya.enum(2)})],
+    [121, "password_set", tuya.valueConverter.onOff],
     [122, "valve_protection", tuya.valueConverterBasic.lookup({off: tuya.enum(0), on: tuya.enum(1), anti_stop: tuya.enum(2)})],
 ];
 
