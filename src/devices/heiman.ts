@@ -3240,7 +3240,7 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff"]);
             await reporting.onOff(endpoint);
         },
-        extend: [m.onOff()]
+        extend: [m.onOff()],
     },
     {
         zigbeeModel: ["RelayModule-EF-3.0"],
