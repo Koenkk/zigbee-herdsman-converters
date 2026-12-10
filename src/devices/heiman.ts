@@ -3231,6 +3231,18 @@ export const definitions: DefinitionWithExtend[] = [
         exposes: [e.switch().withEndpoint("left"), e.switch().withEndpoint("center"), e.switch().withEndpoint("right"), e.device_temperature()],
     },
     {
+        zigbeeModel: ["HS1ZT-E"],
+        model: "HS1ZT-E",
+        vendor: "Heiman",
+        description: "Smart repeater",
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff"]);
+            await reporting.onOff(endpoint);
+        },
+        extend: [m.onOff()]
+    },
+    {
         zigbeeModel: ["RelayModule-EF-3.0"],
         model: "HS1RM-E",
         vendor: "Heiman",
@@ -4459,7 +4471,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.battery(),
             m.identify(),
             m.temperature({reporting: {min: 10, max: 3600, change: 200}}),
-            m.iasZoneAlarm({zoneType: "smoke", zoneAttributes: ["alarm_1", "battery_low", "test"]}),
+            m.iasZoneAlarm({zoneType: "smoke", zoneAttributes: ["alarm_1", "battery_low", "test", "tamper"]}),
             heimanExtend.heimanClusterSpecial(),
             heimanExtend.heimanClusterSensorFaultState(),
             heimanExtend.heimanClusterDeviceMuteState(),
