@@ -6720,6 +6720,61 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE2841000000_smcqit2l"]),
+        model: "BHT-209WM-GCZB",
+        vendor: "Beca",
+        description: "Battery Zigbee thermostat with dry contact for boiler control",
+        extend: [tuya.modernExtend.tuyaBase({dp: true, forceTimeUpdates: true, timeStart: "1970"})],
+        exposes: [
+            e.child_lock(),
+            e
+                .climate()
+                .withSystemMode(["off", "heat"], ea.STATE_SET)
+                .withLocalTemperature(ea.STATE)
+                .withSetpoint("current_heating_setpoint", 5, 45, 0.5, ea.STATE_SET)
+                .withLocalTemperatureCalibration(-9, 9, 1, ea.STATE_SET)
+                .withRunningState(["idle", "heat"], ea.STATE),
+            e
+                .min_temperature()
+                .withValueMin(5)
+                .withValueMax(15)
+                .withValueStep(1)
+                .withDescription("Lowest heating setpoint allowed on the thermostat"),
+            e
+                .max_temperature()
+                .withValueMin(35)
+                .withValueMax(45)
+                .withValueStep(1)
+                .withDescription("Highest heating setpoint allowed on the thermostat"),
+            e.deadzone_temperature().withValueMin(1).withValueMax(5).withValueStep(1),
+            e
+                .min_temperature_limit()
+                .withValueMin(0)
+                .withValueMax(10)
+                .withValueStep(1)
+                .withDescription("Low temperature protection: turns the boiler on if the room drops below this temperature"),
+            e
+                .binary("heating_mode", ea.STATE_SET, "ON", "OFF")
+                .withDescription("ON = heating, OFF = cooling. Must stay ON for boiler control")
+                .withCategory("config"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "system_mode", tuya.valueConverterBasic.lookup({off: false, heat: true})],
+                [16, "current_heating_setpoint", tuya.valueConverter.divideBy10],
+                [18, "min_temperature", tuya.valueConverter.raw],
+                [24, "local_temperature", tuya.valueConverter.divideBy10],
+                [27, "local_temperature_calibration", tuya.valueConverter.raw],
+                [34, "max_temperature", tuya.valueConverter.raw],
+                [36, "running_state", tuya.valueConverterBasic.lookup({idle: 1, heat: 0})],
+                [40, "child_lock", tuya.valueConverter.lockUnlock],
+                [102, "min_temperature_limit", tuya.valueConverter.raw],
+                [103, "deadzone_temperature", tuya.valueConverter.raw],
+                [104, "heating_mode", tuya.valueConverterBasic.lookup({ON: true, OFF: false})],
+            ],
+        },
+    },
+    {
         // AR331 Pro: 6 presets (auto/manual/holiday/eco/comfort/standby), 8-slot daily schedules,
         // boost heating, frost protection, summer mode, override temperature, open-window detection.
         fingerprint: tuya.fingerprint("TS0601", ["_TZE284_nbv4tdaz"]),
