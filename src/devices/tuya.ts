@@ -1001,91 +1001,6 @@ const spm02Thresholds: Tuya.ValueConverterSingle = {
     },
 };
 
-// Tervix thermostat DP48: 3 day groups (Mon-Fri, Sat, Sun) x 4 periods x [hour, minute, temperature*10 (2 bytes)]
-const tervixSchedule = {
-    from: (value: number[]) => {
-        const buffer = Buffer.from(value);
-        const groups = [];
-        for (let group = 0; group < 3; group++) {
-            const periods = [];
-            for (let period = 0; period < 4; period++) {
-                const i = group * 16 + period * 4;
-                const time = [buffer[i], buffer[i + 1]].map((n) => String(n).padStart(2, "0")).join(":");
-                periods.push(`${time}/${(buffer.readUInt16BE(i + 2) / 10).toFixed(1)}`);
-            }
-            groups.push(periods.join(" "));
-        }
-        return groups.join(" | ");
-    },
-    to: (value: string) => {
-        const groups = value.split("|");
-        if (groups.length !== 3) throw new Error("Schedule needs 3 groups separated by |");
-        const bytes: number[] = [];
-        for (const group of groups) {
-            const periods = group.trim().split(/\s+/);
-            if (periods.length !== 4) throw new Error("Each group needs 4 periods");
-            for (const period of periods) {
-                const match = /^(\d{1,2}):(\d{2})\/(\d{1,2}(?:\.\d)?)$/.exec(period);
-                if (!match) throw new Error(`Wrong period '${period}', expected hh:mm/temperature`);
-                const [hour, minute, temperature] = [Number(match[1]), Number(match[2]), Math.round(Number(match[3]) * 10)];
-                if (hour > 23 || minute > 59 || temperature < 50 || temperature > 450) throw new Error(`Out of range: '${period}'`);
-                bytes.push(hour, minute, temperature >> 8, temperature & 0xff);
-            }
-        }
-        return bytes;
-    },
-};
-
-// The Tervix thermostat accepts these settings only while it is switched off
-const tervixOffOnlyKeys = [
-    "temperature_correction",
-    "sensor_choose",
-    "floor_temp_protection",
-    "floor_low_protection",
-    "switch_sensitivity",
-    "frost_protection",
-    "upper_temp",
-    "upper_humidity_limit",
-    "window_check",
-    "window_open_detection_time",
-    "window_open_detection_temp",
-    "window_open_delay_time",
-];
-const tervixWaitMs = 10000;
-// One queue per thermostat, so that quick changes share one off/on cycle
-const tervixJobs = new Map<string, {restore: boolean; pending: number; queue: Promise<unknown>}>();
-
-const tervixWriteWhileOff: Tz.Converter = {
-    key: tervixOffOnlyKeys,
-    convertSet: async (entity, key, value, meta) => {
-        const id = meta.device.ieeeAddr;
-        const power = (on: boolean) => tuya.sendDataPointBool(entity, 1, on, "dataRequest", 1);
-        let job = tervixJobs.get(id);
-        if (!job) {
-            const restore = meta.state.system_mode !== "off";
-            job = {restore, pending: 0, queue: restore ? power(false).then(() => utils.sleep(tervixWaitMs)) : Promise.resolve()};
-            tervixJobs.set(id, job);
-        }
-        const message = Object.fromEntries(Object.entries(meta.message).filter(([k]) => tervixOffOnlyKeys.includes(k)));
-        const {restore} = job;
-        job.pending++;
-        const run = job.queue.then(async () => {
-            const result = await tuya.tz.datapoints.convertSet(entity, key, value, {...meta, message});
-            if (restore) await utils.sleep(tervixWaitMs);
-            return result;
-        });
-        job.queue = run.catch(() => {});
-        try {
-            return await run;
-        } finally {
-            if (--job.pending === 0) {
-                tervixJobs.delete(id);
-                if (restore) await power(true);
-            }
-        }
-    },
-};
-
 const tzLocal = {
     dualRailDatapoints: {
         convertSet: async (entity, key, value, meta) => {
@@ -15922,8 +15837,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "_TZE284_6kijc7nd",
         vendor: "Tervix",
         description: "Tervix Zigbee thermostat",
-        // tervixWriteWhileOff must stay first, so it takes priority over the generic datapoint writer
-        extend: [{toZigbee: [tervixWriteWhileOff], isModernExtend: true}, tuya.modernExtend.tuyaBase({dp: true, timeStart: "1970"})],
+        extend: [tuya.modernExtend.tuyaBase({dp: true, timeStart: "1970"})],
         exposes: [
             // Climate Control
             e
@@ -15951,11 +15865,6 @@ export const definitions: DefinitionWithExtend[] = [
             e.enum("sensor_choose", ea.STATE_SET, ["in", "out", "both"]).withDescription("Selects between internal or external temperature sensors."),
             e.binary("humidity_control", ea.STATE_SET, "ON", "OFF").withDescription("Controls the humidity protection feature."),
             e.numeric("humidity", ea.STATE).withUnit("%").withDescription("Displays the current relative humidity level in percentage."),
-
-            // Weekly Schedule
-            e
-                .text("schedule", ea.STATE_SET)
-                .withDescription("Mon-Fri | Saturday | Sunday, each 4 periods: 06:30/21.0 08:00/18.0 18:00/21.0 22:30/16.0"),
 
             e
                 .numeric("window_open_detection_time", ea.STATE_SET)
@@ -16033,7 +15942,6 @@ export const definitions: DefinitionWithExtend[] = [
                 [39, "factory_reset", tuya.valueConverter.onOff],
                 [40, "child_lock", tuya.valueConverter.onOff],
                 [43, "sensor_choose", tuya.valueConverterBasic.lookup({in: tuya.enum(0), out: tuya.enum(1), both: tuya.enum(2)})],
-                [48, "schedule", tervixSchedule],
                 [58, "run_mode", tuya.valueConverterBasic.lookup({heat_mode: tuya.enum(1), cool_mode: tuya.enum(2)})],
                 [101, "switch_sensitivity", tuya.valueConverter.divideBy10],
                 [102, "floor_temp_protection", tuya.valueConverter.divideBy10],
