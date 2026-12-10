@@ -844,7 +844,8 @@ export const definitions: DefinitionWithExtend[] = [
                 [113, "schedule_friday", tuya.valueConverter.thermostatScheduleDayMultiDPWithDayNumber(5)],
                 [114, "schedule_saturday", tuya.valueConverter.thermostatScheduleDayMultiDPWithDayNumber(6)],
                 [115, "schedule_sunday", tuya.valueConverter.thermostatScheduleDayMultiDPWithDayNumber(7)],
-                [116, "floor_temperature", tuya.valueConverter.divideBy10],
+                // 32766 is reported when no floor sensor is connected
+                [116, "floor_temperature", {from: (v: number) => (v === 32766 ? null : v / 10)}],
                 [117, "temp_resolution", tuya.valueConverterBasic.lookup({one: tuya.enum(0), five: tuya.enum(1)})],
                 [
                     118,
@@ -1219,7 +1220,8 @@ export const definitions: DefinitionWithExtend[] = [
                 [113, "schedule_friday", tuya.valueConverter.thermostatScheduleDayMultiDPWithDayNumber(5)],
                 [114, "schedule_saturday", tuya.valueConverter.thermostatScheduleDayMultiDPWithDayNumber(6)],
                 [115, "schedule_sunday", tuya.valueConverter.thermostatScheduleDayMultiDPWithDayNumber(7)],
-                [116, "floor_temperature", tuya.valueConverter.divideBy10],
+                // 32766 is reported when no floor sensor is connected
+                [116, "floor_temperature", {from: (v: number) => (v === 32766 ? null : v / 10)}],
                 [117, "temp_resolution", tuya.valueConverterBasic.lookup({one: tuya.enum(0), five: tuya.enum(1)})],
                 [
                     118,
