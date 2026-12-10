@@ -57,7 +57,7 @@ const eoneExposes = (device: {manufacturerName?: string} | undefined, {battery}:
             .withSystemMode(["heat", "cool"], ea.STATE_SET)
             .withSetpoint("current_heating_setpoint", 5, 45, 0.5, ea.STATE_SET)
             .withLocalTemperature(ea.STATE)
-            .withLocalTemperatureCalibration(-3.5, 3.5, 0.5, ea.STATE_SET)
+            .withLocalTemperatureCalibration(-3.5, 3.5, 0.1, ea.STATE_SET)
             .withRunningState(["idle", "heat", "cool"], ea.STATE)
             .withPreset(eonePresets),
         e.enum("work_state", ea.STATE, Object.keys(eoneWorkState)).withDescription("Detailed work state"),
