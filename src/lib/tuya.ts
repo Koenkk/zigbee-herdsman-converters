@@ -1536,9 +1536,13 @@ export const valueConverterBasic = {
         };
     },
     scale: (min1: number, max1: number, min2: number, max2: number) => {
+        const low1 = Math.min(min1, max1);
+        const high1 = Math.max(min1, max1);
+        const low2 = Math.min(min2, max2);
+        const high2 = Math.max(min2, max2);
         return {
-            to: (v: number) => utils.mapNumberRange(v, min1, max1, min2, max2),
-            from: (v: number) => utils.mapNumberRange(v, min2, max2, min1, max1),
+            to: (v: number) => utils.mapNumberRange(Math.min(Math.max(v, low1), high1), min1, max1, min2, max2),
+            from: (v: number) => utils.mapNumberRange(Math.min(Math.max(v, low2), high2), min2, max2, min1, max1),
         };
     },
     raw: () => {
