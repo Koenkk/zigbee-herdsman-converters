@@ -197,9 +197,9 @@ export const definitions: DefinitionWithExtend[] = [
             {modelID: "CCT light bulb", priority: 0}, // matching very loose - from commit 2f4c0d7 for 50394
             {modelID: "CCT_light_bulb", priority: 0}, // matching very loose - from commit 2f4c0d7 for 50394
         ],
-        model: "Paulmann_CCT_Light_2200-6500K",  // icon was not displayed, maybe because of spaces in model
+        model: "Paulmann_CCT_Light_2200-6500K", // icon was not displayed, maybe because of spaces in model
         vendor: "Paulmann",
-        description: "Paulmann tuneable white 2200-6500K",  // shortened description, as requested by customer
+        description: "Paulmann tuneable white 2200-6500K", // shortened description, as requested by customer
         extend: [m.identify(), m.light({colorTemp: {range: [153, 454]}})],
     },
     {
