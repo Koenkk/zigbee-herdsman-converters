@@ -11,6 +11,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Frient",
         description: "Temperature and contact sensor",
         extend: [m.battery(), m.iasZoneAlarm({zoneType: "contact", zoneAttributes: ["alarm_1", "battery_low"]}), m.temperature()],
+        ota: true,
     },
     {
         zigbeeModel: ["EMIZB-141"],
