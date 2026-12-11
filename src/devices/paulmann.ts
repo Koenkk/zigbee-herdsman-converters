@@ -197,9 +197,9 @@ export const definitions: DefinitionWithExtend[] = [
             {modelID: "CCT light bulb", priority: 0}, // matching very loose - from commit 2f4c0d7 for 50394
             {modelID: "CCT_light_bulb", priority: 0}, // matching very loose - from commit 2f4c0d7 for 50394
         ],
-        model: "Paulmann CCT Light 2200-6500K",
+        model: "Paulmann_CCT_Light_2200-6500K",  // icon was not displayed, maybe because of spaces in model
         vendor: "Paulmann",
-        description: "Generic Paulmann CCT light, tuneable white 2200-6500K, configurable startup behaviour",
+        description: "Paulmann tuneable white 2200-6500K",  // shortened description, as requested by customer
         extend: [m.identify(), m.light({colorTemp: {range: [153, 454]}})],
     },
     {
@@ -208,9 +208,9 @@ export const definitions: DefinitionWithExtend[] = [
             {modelID: "CCT", manufacturerName: "Paulmann Licht GmbH"}, // these match too loose
         ],
         zigbeeModel: ["CCT light", "CCT_light", "CCT light "], // these match way too broad
-        model: "50064", // the 500.64 are actually the down lights behind a CCT controller
+        model: "50064", // model is wrong - the 500.64 are actually down lights behind 500.46 CCT controller
         vendor: "Paulmann",
-        description: "SmartHome led spot",
+        description: "SmartHome LED spot",
         extend: [m.light({colorTemp: {range: undefined}})],
     },
     {
@@ -290,7 +290,14 @@ export const definitions: DefinitionWithExtend[] = [
         zigbeeModel: ["500.45"], // 500.45 is MaxLED Switch/Dimm Controller
         model: "500.45",
         vendor: "Paulmann",
-        description: "SmartHome Zigbee Pendulum Light Aptare", // those Pendulum light is just connected to the 500.45 controller
+        description: "SmartHome Zigbee Switch/Dimm Controller",
+        extend: [m.light()],
+    },
+    {
+        zigbeeModel: ["798.15"], // dummy, Aptare pendulum light is connected to the 500.45 controller
+        model: "798.15",
+        vendor: "Paulmann",
+        description: "Aptare pendulum light",
         extend: [m.light()],
     },
     {
