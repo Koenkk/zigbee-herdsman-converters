@@ -1741,4 +1741,38 @@ describe("TH-S04D (W100) thermostat", () => {
         ]);
         expect(sent[1][4]).toStrictEqual((sent[0][4] + 1) & 0xff);
     });
+
+    it("applies local_temperature_calibration and local_temperature_precision to local_temperature", async () => {
+        const {device, endpoint} = setup();
+        const def = await definition(device);
+        const converter = def.fromZigbee.find((c) => c === fromZigbee.w100_temperature) as Fz.Converter<
+            "msTemperatureMeasurement",
+            undefined,
+            ["attributeReport", "readResponse"]
+        >;
+        const payload = await converter.convert(
+            def,
+            {
+                type: "attributeReport",
+                data: {measuredValue: 2182},
+                device,
+                endpoint,
+                linkquality: 100,
+                groupID: 0,
+                cluster: "msTemperatureMeasurement",
+                meta: {zclTransactionSequenceNumber: 1},
+            },
+            vi.fn(),
+            {temperature_calibration: 1.0, local_temperature_calibration: -0.3, local_temperature_precision: 2},
+            {
+                device,
+                state: {},
+                mapped: def,
+                options: {temperature_calibration: 1.0, local_temperature_calibration: -0.3, local_temperature_precision: 2},
+                logger: console,
+                publish: vi.fn(),
+            },
+        );
+        expect(payload).toMatchObject({temperature: 21.82, local_temperature: 21.52});
+    });
 });
