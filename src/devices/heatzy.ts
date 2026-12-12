@@ -3,7 +3,7 @@ import type {TCustomCluster} from "zigbee-herdsman/dist/controller/tstype";
 
 import * as exposes from "../lib/exposes";
 import * as m from "../lib/modernExtend";
-import type {DefinitionWithExtend, ModernExtend, Tz} from "../lib/types";
+import type {DefinitionWithExtend, Fz, ModernExtend, Tz} from "../lib/types";
 
 const e = exposes.presets;
 const ea = exposes.access;
@@ -79,6 +79,21 @@ const bleOtaControl: ModernExtend = {
     isModernExtend: true,
 };
 
+const lastAlarm: ModernExtend = {
+    exposes: [e.enum("last_alarm", ea.STATE, ["power_overload", "overheat"]).withDescription("Last alarm reported by the device")],
+    fromZigbee: [
+        {
+            cluster: "genAlarms",
+            type: ["commandAlarm"],
+            convert: (model, msg) => {
+                if (msg.data.clusterid === 0x0b04 && msg.data.alarmcode === 0x02) return {last_alarm: "power_overload"};
+                if (msg.data.clusterid === 0x0002 && msg.data.alarmcode === 0x01) return {last_alarm: "overheat"};
+            },
+        } satisfies Fz.Converter<"genAlarms", undefined, ["commandAlarm"]>,
+    ],
+    isModernExtend: true,
+};
+
 export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: [{type: "Router", manufacturerName: "Heatzy", modelID: "micro-duo"}],
@@ -98,6 +113,26 @@ export const definitions: DefinitionWithExtend[] = [
                 apparentPower: false,
                 configureReporting: true,
             }),
+            m.deviceTemperature({endpointNames: ["relay"]}),
+            m.numeric({
+                name: "overheat_threshold",
+                cluster: "genDeviceTempCfg",
+                attribute: "highTempThres",
+                description: "Overheat threshold",
+                unit: "°C",
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
+            }),
+            m.numeric({
+                name: "power_overload_threshold",
+                cluster: "haElectricalMeasurement",
+                attribute: "acActivePowerOverload",
+                description: "Power overload threshold",
+                unit: "W",
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
+            }),
+            lastAlarm,
             m.deviceAddCustomCluster(PILOT_WIRE_CLUSTER, {
                 name: PILOT_WIRE_CLUSTER,
                 ID: 0xfc00,
