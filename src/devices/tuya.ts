@@ -22738,9 +22738,10 @@ export const definitions: DefinitionWithExtend[] = [
                 switchType: true,
                 onOffCountdown: true,
                 indicatorMode: true,
-                inchingSwitch: (m) => m === "_TZ3000_tyg4yiat",
+                inchingSwitch: (m) => ["_TZ3000_tyg4yiat", "_TZ3000_5ajpkyq6"].includes(m),
                 endpoints: ["l1", "l2", "l3", "l4"],
             }),
+            tuya.clusters.addTuyaCommonPrivateCluster(),
         ],
         endpoint: (device) => {
             return {l1: 1, l2: 2, l3: 3, l4: 4};
