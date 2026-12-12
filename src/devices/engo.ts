@@ -7,8 +7,6 @@ import * as utils from "../lib/utils";
 const e = exposes.presets;
 const ea = exposes.access;
 
-// Shared by all ENGO EONE thermostats (EONE-230 and EONE-BAT, white and black)
-// Work states (DP 3) from the Tuya product model
 const eoneWorkState = {
     idle_sensor_error: tuya.enum(0),
     heating: tuya.enum(1),
@@ -24,30 +22,16 @@ const eoneWorkState = {
     heating_off_switch_off: tuya.enum(11),
     heating_valve_protection: tuya.enum(12),
 };
-// DP 3 as the detailed work_state plus running_state for the climate entity. running_state is heat in every state
-// that heats: warm floor (5), floor below its minimum (7), frost protection (10) and valve protection (12) too
+// DP 3: running_state is heat for heating, warm floor, floor too cold, frost and valve protection
 const eoneWorkStateConverter: Tuya.ValueConverterSingle = {
     from: (v, meta, options) => ({
         running_state: [1, 5, 7, 10, 12].includes(v) ? "heat" : [3, 9].includes(v) ? "cool" : "idle",
         work_state: tuya.valueConverterBasic.lookup(eoneWorkState, null).from(v, meta, options),
     }),
 };
-const eonePresets = ["manual", "schedule", "holiday", "temporary", "occupancy_off", "frost"];
-const eonePresetConverter = tuya.valueConverterBasic.lookup(
-    {
-        manual: tuya.enum(0),
-        schedule: tuya.enum(1),
-        holiday: tuya.enum(2),
-        temporary: tuya.enum(3),
-        occupancy_off: tuya.enum(4),
-        frost: tuya.enum(5),
-    },
-    "manual",
-);
-
 const eoneControlAlgorithms = ["TPI_UFH", "TPI_RAD", "TPI_ELE", "HIS_02", "HIS_04", "HIS_06", "HIS_08", "HIS_10", "HIS_20", "HIS_30", "HIS_40"];
 
-const eoneExposes = (device: {manufacturerName?: string} | undefined, {battery}: {battery: boolean}) => {
+const eoneExposes = (device: {manufacturerName?: string} | undefined, battery: boolean) => {
     const floorLimit = (name: string, description: string) =>
         e.numeric(name, ea.STATE_SET).withUnit("°C").withDescription(description).withValueMin(5).withValueMax(45).withValueStep(0.5);
     return [
@@ -59,11 +43,10 @@ const eoneExposes = (device: {manufacturerName?: string} | undefined, {battery}:
             .withLocalTemperature(ea.STATE)
             .withLocalTemperatureCalibration(-3.5, 3.5, 0.1, ea.STATE_SET)
             .withRunningState(["idle", "heat", "cool"], ea.STATE)
-            .withPreset(eonePresets),
+            .withPreset(["manual", "schedule", "holiday", "temporary", "occupancy_off", "frost"]),
         e.enum("work_state", ea.STATE, Object.keys(eoneWorkState)).withDescription("Detailed operating state"),
-        e.numeric("local_temperature", ea.STATE).withUnit("°C").withDescription("Measured room temperature"),
         e.numeric("floor_temperature", ea.STATE).withUnit("°C").withDescription("Measured floor temperature"),
-        e.numeric("humidity", ea.STATE).withUnit("%").withDescription("Measured humidity"),
+        e.humidity(),
         // 230 V units have a relay output, battery units have a battery instead
         ...(battery ? [e.battery()] : [e.enum("relay_mode", ea.STATE_SET, ["NO", "NC", "OFF"]).withDescription("Relay mode")]),
         e.child_lock(),
@@ -109,28 +92,26 @@ const eoneExposes = (device: {manufacturerName?: string} | undefined, {battery}:
         e.enum("control_algorithm", ea.STATE_SET, eoneControlAlgorithms).withDescription("Control algorithm"),
         e
             .enum("valve_protection", ea.STATE_SET, ["off", "on", "anti_stop"])
-            .withLabel("Valve Protection")
             .withDescription("Prevents valve blockage during long periods of inactivity, anti_stop also runs the circulation pump"),
         e
             .enum("comfort_warm_floor", ea.STATE_SET, ["OFF", "7_min", "11_min", "15_min", "19_min", "23_min"])
             .withDescription("Comfort warm floor: after 60 minutes without heat demand, heat for the selected time"),
         e.enum("temp_resolution", ea.STATE_SET, ["0.1", "0.5"]).withDescription("Temperature resolution in °C"),
-        e.max_temperature().withValueMin(5).withValueMax(45).withDescription("Max temperature"),
-        e.min_temperature().withValueMin(5).withValueMax(45).withDescription("Min temperature"),
+        e.max_temperature().withValueMin(5).withValueMax(45),
+        e.min_temperature().withValueMin(5).withValueMax(45),
         ...tuya.exposes.scheduleAllDays(ea.STATE_SET, "00:00/19 04:00/20 09:00/20 13:00/20 18:00/19 21:00/19"),
         // Installer parameter P19 exists only in the newer firmware with the _TZE204_ module (MCU 3.x)
         ...(!device || device.manufacturerName?.startsWith("_TZE204_")
             ? [
                   e
                       .binary("setpoint_change_when_locked", ea.STATE_SET, "ON", "OFF")
-                      .withLabel("Setpoint change when locked")
                       .withDescription("Allow changing the setpoint while the keys are locked"),
               ]
             : []),
     ];
 };
 
-const eoneDatapoints = ({battery}: {battery: boolean}): Tuya.MetaTuyaDataPoints => [
+const eoneDatapoints: Tuya.MetaTuyaDataPoints = [
     [1, "state", tuya.valueConverter.onOff],
     [2, "system_mode", tuya.valueConverterBasic.lookup({heat: tuya.enum(0), cool: tuya.enum(1)})],
     [3, null, eoneWorkStateConverter],
@@ -142,7 +123,7 @@ const eoneDatapoints = ({battery}: {battery: boolean}): Tuya.MetaTuyaDataPoints 
     [32, "holiday_temperature", tuya.valueConverter.divideBy10],
     [33, "holiday_days", tuya.valueConverter.raw],
     [34, "humidity", tuya.valueConverter.raw],
-    ...(battery ? ([[35, "battery", tuya.valueConverter.raw]] as Tuya.MetaTuyaDataPoints) : []),
+    [35, "battery", tuya.valueConverter.raw],
     [40, "child_lock", tuya.valueConverter.lockUnlock],
     [
         43,
@@ -150,7 +131,21 @@ const eoneDatapoints = ({battery}: {battery: boolean}): Tuya.MetaTuyaDataPoints 
         tuya.valueConverterBasic.lookup({disabled: tuya.enum(0), floor: tuya.enum(1), external: tuya.enum(2), occupancy: tuya.enum(3)}),
     ],
     [44, "backlight", tuya.valueConverter.raw],
-    [58, "preset", eonePresetConverter],
+    [
+        58,
+        "preset",
+        tuya.valueConverterBasic.lookup(
+            {
+                manual: tuya.enum(0),
+                schedule: tuya.enum(1),
+                holiday: tuya.enum(2),
+                temporary: tuya.enum(3),
+                occupancy_off: tuya.enum(4),
+                frost: tuya.enum(5),
+            },
+            "manual",
+        ),
+    ],
     [101, "control_algorithm", tuya.valueConverterBasic.lookup(Object.fromEntries(eoneControlAlgorithms.map((a, i) => [a, tuya.enum(i)])))],
     [102, "max_floor_temp_heating", tuya.valueConverter.divideBy10],
     [103, "min_floor_temp_heating", tuya.valueConverter.divideBy10],
@@ -158,11 +153,7 @@ const eoneDatapoints = ({battery}: {battery: boolean}): Tuya.MetaTuyaDataPoints 
     [105, "min_floor_temp_cooling", tuya.valueConverter.divideBy10],
     [106, "frost_set", tuya.valueConverter.divideBy10],
     [107, "setpoint_change_when_locked", tuya.valueConverter.onOff],
-    ...(battery
-        ? []
-        : ([
-              [108, "relay_mode", tuya.valueConverterBasic.lookup({NO: tuya.enum(0), NC: tuya.enum(1), OFF: tuya.enum(2)})],
-          ] as Tuya.MetaTuyaDataPoints)),
+    [108, "relay_mode", tuya.valueConverterBasic.lookup({NO: tuya.enum(0), NC: tuya.enum(1), OFF: tuya.enum(2)})],
     ...["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].map(
         (day, i): Tuya.MetaTuyaDataPointsSingle => [
             109 + i,
@@ -629,8 +620,8 @@ export const definitions: DefinitionWithExtend[] = [
             {vendor: "ENGO", model: "EONE-230B", description: "Zigbee smart thermostat, black"},
         ],
         extend: [tuya.modernExtend.tuyaBase({dp: true, timeStart: "1970", queryOnConfigure: true})],
-        exposes: (device, options) => eoneExposes(device, {battery: false}),
-        meta: {tuyaDatapoints: eoneDatapoints({battery: false})},
+        exposes: (device) => eoneExposes(device, false),
+        meta: {tuyaDatapoints: eoneDatapoints},
     },
     {
         fingerprint: tuya.fingerprint("TS0601", ["_TZE200_gtouvmvl", "_TZE204_djurk6p5"]),
@@ -642,8 +633,8 @@ export const definitions: DefinitionWithExtend[] = [
             {vendor: "ENGO", model: "EONE-BATB", description: "Zigbee smart thermostat, black"},
         ],
         extend: [tuya.modernExtend.tuyaBase({dp: true, timeStart: "1970", queryOnConfigure: true, forceTimeUpdates: true})],
-        exposes: (device, options) => eoneExposes(device, {battery: true}),
-        meta: {tuyaDatapoints: eoneDatapoints({battery: true})},
+        exposes: (device) => eoneExposes(device, true),
+        meta: {tuyaDatapoints: eoneDatapoints},
     },
     {
         fingerprint: tuya.fingerprint("TS0601", ["_TZE204_cg8hdnjv"]),
