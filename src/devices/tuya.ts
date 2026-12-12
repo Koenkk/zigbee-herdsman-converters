@@ -9999,6 +9999,15 @@ export const definitions: DefinitionWithExtend[] = [
                     (["_TZ3000_mkhkxx1p", "_TZ3000_kqvb5akv"].includes(device.manufacturerName) && [74].includes(device.applicationVersion)) ||
                     ["_TZ3000_tgddllx4"].includes(device.manufacturerName),
             }),
+            tuya.clusters.addTuyaCommonPrivateCluster(),
+            {
+                isModernExtend: true,
+                fromZigbee: [tuya.fz.inchingSwitch],
+                toZigbee: [tuya.tz.inchingSwitch],
+                exposes: [
+                    (device) => (!isDummyDevice(device) && device.manufacturerName === "_TZ3000_qaabwu5c" ? [tuya.exposes.inchingSwitch(1)] : []),
+                ],
+            },
         ],
     },
     {
