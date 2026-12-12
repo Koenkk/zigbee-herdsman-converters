@@ -1451,6 +1451,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "KEYZB-110",
         vendor: "Develco",
         description: "Keypad",
+        version: "0.0.1",
         whiteLabel: [{vendor: "Frient", model: "KEPZB-110"}],
         fromZigbee: [
             fz.command_arm_with_transaction,
