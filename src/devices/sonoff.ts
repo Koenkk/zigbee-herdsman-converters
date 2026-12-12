@@ -14822,7 +14822,7 @@ export const definitions: DefinitionWithExtend[] = [
                     },
                 },
             }),
-            m.battery(),
+            m.battery({voltage: true, voltageReporting: true}),
             m.temperature({reporting: {min: 5, max: 1800, change: 20}}),
             m.humidity({reporting: {min: 5, max: 1800, change: 100}}),
             sonoffExtend.temperatureHumidityCalculatedValues(),
