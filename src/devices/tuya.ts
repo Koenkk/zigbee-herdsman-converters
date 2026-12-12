@@ -19142,8 +19142,10 @@ export const definitions: DefinitionWithExtend[] = [
                 powerOnBehavior2: (m) => m !== "_TZ3000_qkixdnon",
                 powerOnBehavior: (m) => m === "_TZ3000_qkixdnon",
                 backlightModeOffOn: true,
+                inchingSwitch: (m) => m === "_TZ3000_qkixdnon",
                 endpoints: ["left", "center", "right"],
             }),
+            tuya.clusters.addTuyaCommonPrivateCluster(),
         ],
         endpoint: (device) => {
             return {left: 1, center: 2, right: 3};
