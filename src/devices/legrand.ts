@@ -957,4 +957,34 @@ export const definitions: DefinitionWithExtend[] = [
             }),
         ],
     },
+    {
+        // Leading space: the trimmed form catches any NUL-padded variant via normalizeModelID
+        zigbeeModel: [" MGSO - Outdoor Sensor", "MGSO - Outdoor Sensor"],
+        model: "069502L",
+        vendor: "Legrand",
+        description: "Outdoor illuminance sensor with solar panel, with Netatmo",
+        // Temperature is not exposed: firmware 000f always reports msTemperatureMeasurement.measuredValue = 0x8000 (invalid).
+        // Battery percentage is unsupported, only the voltage is available.
+        extend: [
+            m.illuminance({reporting: false}),
+            m.battery({percentage: false, voltage: true, percentageReporting: false, voltageReporting: false}),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            // The sensor only starts measuring illuminance once a reporting is configured (otherwise it stays at 0).
+            // Sleepy end device, awake ~20 s after an announce or a short button press: configure the reportings first,
+            // with an immediate send policy, and bind afterwards (a pending bind could use up the whole wake window).
+            await endpoint.configureReporting(
+                "msIlluminanceMeasurement",
+                [{attribute: "measuredValue", minimumReportInterval: 10, maximumReportInterval: 300, reportableChange: 10}],
+                {sendPolicy: "immediate"},
+            );
+            await endpoint.configureReporting(
+                "genPowerCfg",
+                [{attribute: "batteryVoltage", minimumReportInterval: 3600, maximumReportInterval: 43200, reportableChange: 1}],
+                {sendPolicy: "immediate"},
+            );
+            await reporting.bind(endpoint, coordinatorEndpoint, ["msIlluminanceMeasurement", "genPowerCfg"]);
+        },
+    },
 ];
