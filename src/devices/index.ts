@@ -213,6 +213,7 @@ import {definitions as lonsonho} from "./lonsonho";
 import {definitions as ls} from "./ls";
 import {definitions as lubeez} from "./lubeez";
 import {definitions as lumi} from "./lumi";
+import {definitions as lumiCurtainC4} from "./lumi_curtain_c4";
 import {definitions as lupus} from "./lupus";
 import {definitions as lutron} from "./lutron";
 import {definitions as lux} from "./lux";
@@ -707,6 +708,7 @@ const definitions: DefinitionWithExtend[] = [
     ...robb,
     ...roome,
     ...lumi,
+    ...lumiCurtainC4,
     ...rtiTek,
     ...rtx,
     ...salusControls,
