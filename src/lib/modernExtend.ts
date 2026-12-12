@@ -2524,8 +2524,14 @@ function genericMeter(args: MeterArgs = {}) {
         }
         if (args.voltage !== false) {
             exposes.push(
-                e.voltage_phase_b().withAccess(ea.STATE_GET).withHomeAssistant(diagnosticHomeAssistant),
-                e.voltage_phase_c().withAccess(ea.STATE_GET).withHomeAssistant(diagnosticHomeAssistant),
+                e
+                    .voltage_phase_b()
+                    .withAccess(ea.STATE_GET)
+                    .withHomeAssistant({...diagnosticHomeAssistant, name: "Voltage phase B"}),
+                e
+                    .voltage_phase_c()
+                    .withAccess(ea.STATE_GET)
+                    .withHomeAssistant({...diagnosticHomeAssistant, name: "Voltage phase C"}),
             );
             toZigbee.push(tz.acvoltage_phase_b, tz.acvoltage_phase_c);
         }
