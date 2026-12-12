@@ -2590,8 +2590,34 @@ function fp400Settings(): ModernExtend[] {
                 ...common,
             }),
         ),
+        {isModernExtend: true, onEvent: [fp400RestoreSettings]},
     ];
 }
+
+/**
+ * The sensor can lose settings in a power cut (firmware 63 turns off the people count and three AI options, 20260724
+ * forgets its mounting): write them back from the state when it announces itself, mounting first.
+ */
+const fp400RestoreSettings: OnEvent.Handler = async (event) => {
+    if (event.type !== "deviceAnnounce") return;
+    const {device, state} = event.data;
+    const writes: [string, KeyValueAny, {manufacturerCode?: number}][] = [];
+    for (const spec of fp400SettingSpecs) {
+        const value = state[spec.name];
+        const raw = spec.values ? spec.values[value as string] : spec.range ? value : {ON: 1, OFF: 0}[value as string];
+        if (raw !== undefined) writes.push([spec.cluster, {[spec.attribute]: raw}, spec.cluster === "aqaraFp400Config" ? {manufacturerCode} : {}]);
+    }
+    if (state.absence_timeout !== undefined) {
+        writes.push(["msOccupancySensing", {3: {value: state.absence_timeout, type: Zcl.DataType.UINT16}}, {}]);
+    }
+    for (const [cluster, payload, options] of writes) {
+        try {
+            await device.getEndpoint(1).write<string>(cluster, payload, options);
+        } catch (error) {
+            logger.warning(`FP400 '${device.ieeeAddr}': failed to restore ${Object.keys(payload)} (${error})`, NS);
+        }
+    }
+};
 
 /**
  * Room-level additions: the sensor's tilt reading and limits, people count and activity, the absence-timeout bounds,
