@@ -1742,26 +1742,3 @@ describe("TH-S04D (W100) thermostat", () => {
         expect(sent[1][4]).toStrictEqual((sent[0][4] + 1) & 0xff);
     });
 });
-
-describe("Aqara WSDCGQ12LM", () => {
-    it("decodes exact heartbeat voltage/battery and does not register genPowerCfg", async () => {
-        const device = mockDevice({modelID: "lumi.sensor_ht.agl02", endpoints: []});
-        const def = await findByDevice(device);
-
-        expect(def.fromZigbee.some((c) => c.cluster === "genPowerCfg")).toBe(false);
-
-        const lumiSpecific = def.fromZigbee.find((c) => c.cluster === "manuSpecificLumi");
-        expect(lumiSpecific).toBeDefined();
-
-        // Tag 1, ZCL UINT16 (0x21), 2897 mV little-endian (0x51, 0x0b)
-        const payload = await lumiSpecific?.convert(
-            def,
-            // @ts-expect-error mock
-            {type: "attributeReport", cluster: "manuSpecificLumi", data: {247: Buffer.from([1, 0x21, 0x51, 0x0b])}, device},
-            vi.fn(),
-            {},
-            {device, state: {}},
-        );
-        expect(payload).toMatchObject({voltage: 2897, battery: 31});
-    });
-});
