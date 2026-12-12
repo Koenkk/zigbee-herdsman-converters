@@ -1159,15 +1159,18 @@ const tzLocal = {
             // transition time, so for "no transition" we use 1 (tenth of a second).
             const transtime = typeof meta.message.transition === "number" ? meta.message.transition * 10 : 0.1;
 
+            // 255 is out of range and switches the light off
+            const messageBrightness = "brightness" in meta.message ? Math.min(254, utils.toNumber(meta.message.brightness, "brightness")) : undefined;
+
             if (colorMode === colorModeLookup[ColorMode.ColorTemp]) {
-                if ("brightness" in meta.message) {
+                if (messageBrightness !== undefined) {
                     await entity.command(
                         "genLevelCtrl",
                         "moveToLevel",
-                        {level: Number(meta.message.brightness), transtime, optionsMask: 0, optionsOverride: 0},
+                        {level: messageBrightness, transtime, optionsMask: 0, optionsOverride: 0},
                         utils.getOptions(meta.mapped, entity),
                     );
-                    newState.brightness = meta.message.brightness;
+                    newState.brightness = messageBrightness;
                 }
 
                 if ("color_temp" in meta.message) {
@@ -1201,9 +1204,9 @@ const tzLocal = {
                     };
 
                     // Apply changes
-                    if ("brightness" in meta.message) {
-                        newSettings.brightness = meta.message.brightness;
-                        newState.brightness = meta.message.brightness;
+                    if (messageBrightness !== undefined) {
+                        newSettings.brightness = messageBrightness;
+                        newState.brightness = messageBrightness;
                     }
                     if ("color" in meta.message) {
                         // The Z2M UI sends `{ hex:'#xxxxxx' }`.
