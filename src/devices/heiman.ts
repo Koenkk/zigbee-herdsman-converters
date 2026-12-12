@@ -3231,6 +3231,18 @@ export const definitions: DefinitionWithExtend[] = [
         exposes: [e.switch().withEndpoint("left"), e.switch().withEndpoint("center"), e.switch().withEndpoint("right"), e.device_temperature()],
     },
     {
+        zigbeeModel: ["HS1ZT-E"],
+        model: "HS1ZT-E",
+        vendor: "Heiman",
+        description: "Smart repeater",
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff"]);
+            await reporting.onOff(endpoint);
+        },
+        extend: [m.onOff()],
+    },
+    {
         zigbeeModel: ["RelayModule-EF-3.0"],
         model: "HS1RM-E",
         vendor: "Heiman",
@@ -4305,7 +4317,6 @@ export const definitions: DefinitionWithExtend[] = [
         toZigbee: [tz.warning],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
-            const endpoint2 = device.getEndpoint(2);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg", "heimanClusterSpecial"]);
             await reporting.batteryPercentageRemaining(endpoint);
             await endpoint.read("ssIasZone", ["zoneStatus", "zoneState", "iasCieAddr", "zoneId"]);
@@ -4337,14 +4348,12 @@ export const definitions: DefinitionWithExtend[] = [
                     manufacturerCode: Zcl.ManufacturerCode.HEIMAN_TECHNOLOGY_CO_LTD,
                 },
             );
-            await endpoint2.read("msRelativeHumidity", ["measuredValue"]);
         },
         exposes: [],
         extend: [
             m.battery(),
             m.identify(),
             m.temperature({reporting: {min: 10, max: 3600, change: 200}}),
-            m.humidity({reporting: {min: 10, max: 3600, change: 500}}),
             m.iasZoneAlarm({zoneType: "smoke", zoneAttributes: ["alarm_1", "battery_low", "test"]}),
             heimanExtend.heimanClusterSpecial(),
             m.enumLookup<"heimanClusterSpecial", HeimanPrivateCluster>({
@@ -4366,9 +4375,7 @@ export const definitions: DefinitionWithExtend[] = [
             heimanExtend.smokeChamberContaminationLevel(),
             heimanExtend.linkAvailable(),
             heimanExtend.sirenForAutomationOnly(),
-            heimanExtend.shieldingSensorDetection(),
             heimanExtend.temperatureOffset(),
-            heimanExtend.humidityOffset(),
             heimanExtend.reportedPackages(),
             heimanExtend.rejoinedCount(),
             heimanExtend.rebootedCount(),
@@ -4459,7 +4466,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.battery(),
             m.identify(),
             m.temperature({reporting: {min: 10, max: 3600, change: 200}}),
-            m.iasZoneAlarm({zoneType: "smoke", zoneAttributes: ["alarm_1", "battery_low", "test"]}),
+            m.iasZoneAlarm({zoneType: "smoke", zoneAttributes: ["alarm_1", "battery_low", "test", "tamper"]}),
             heimanExtend.heimanClusterSpecial(),
             heimanExtend.heimanClusterSensorFaultState(),
             heimanExtend.heimanClusterDeviceMuteState(),
