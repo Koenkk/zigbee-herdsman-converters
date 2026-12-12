@@ -376,4 +376,20 @@ describe("converters/fromZigbee", () => {
             expect(payload.action_transition_time).toBeUndefined();
         });
     });
+
+    describe("co2", () => {
+        it("rounds single-precision measuredValue without losing 1 ppm to floor", () => {
+            for (const ppm of [301, 415, 1000, 2500]) {
+                const payload = fromZigbee.co2.convert(
+                    // @ts-expect-error mock
+                    {},
+                    {data: {measuredValue: Math.fround(ppm / 1000000)}},
+                    null,
+                    {},
+                    {meta: {}},
+                );
+                expect(payload).toEqual({co2: ppm});
+            }
+        });
+    });
 });
