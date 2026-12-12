@@ -210,6 +210,7 @@ interface ThirdPlug {
         countdownToTurnOn: number;
         redLedBrightness: number;
         meteringOnlyMode: number;
+        overloadProtection: number;
     };
     commands: never;
     commandResponses: never;
@@ -1554,6 +1555,7 @@ export const definitions: DefinitionWithExtend[] = [
                     countdownToTurnOff: {name: "countdownToTurnOff", ID: 0x0001, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
                     countdownToTurnOn: {name: "countdownToTurnOn", ID: 0x0002, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
                     meteringOnlyMode: {name: "meteringOnlyMode", ID: 0x0050, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                    overloadProtection: {name: "overloadProtection", ID: 0x0060, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
@@ -1584,6 +1586,16 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "3rDualPlugSpecialcluster",
                 attribute: "meteringOnlyMode",
                 description: "When enabled, the device enters metering-only mode and the relay is forced to stay ON.",
+                access: "ALL",
+            }),
+            m.binary<"3rDualPlugSpecialcluster", ThirdPlug>({
+                name: "overload_protection",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                cluster: "3rDualPlugSpecialcluster",
+                attribute: "overloadProtection",
+                description:
+                    "When enabled, the device will automatically turn off the relay if the power consumption exceeds the threshold(16A 2min).",
                 access: "ALL",
             }),
             m.numeric<"3rDualPlugSpecialcluster", ThirdPlug>({
@@ -1920,6 +1932,23 @@ export const definitions: DefinitionWithExtend[] = [
                 attribute: "sensorSensitive",
                 description: "sensor sensitive",
                 access: "ALL",
+            }),
+        ],
+        ota: true,
+    },
+    {
+        zigbeeModel: ["3RFS1108Z"],
+        model: "3RFS1108Z",
+        vendor: "Third Reality",
+        description: "Smart Stove Sensor SZ20",
+        extend: [
+            m.battery(),
+            m.identify(),
+            m.temperature(),
+            m.occupancy(),
+            m.iasZoneAlarm({
+                zoneType: "generic",
+                zoneAttributes: ["alarm_1"],
             }),
         ],
         ota: true,
