@@ -5223,7 +5223,7 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}, gradient: true}), m.identify()],
     },
     {
-        zigbeeModel: ["929004276602", "929004276603", "929004276702", "929004276802"],
+        zigbeeModel: ["929004276602", "929004276603", "929004276702", "929004276704", "929004276802"],
         model: "929004276602",
         vendor: "Philips",
         description: "Hue White and Color Lightstrip Ultra Bright (3m)",
@@ -5233,6 +5233,12 @@ export const definitions: DefinitionWithExtend[] = [
                 vendor: "Philips",
                 description: "Hue White and Color Lightstrip Ultra Bright (5m)",
                 fingerprint: [{modelID: "929004276702"}],
+            },
+            {
+                model: "929004276704",
+                vendor: "Philips",
+                description: "Hue White and Color Lightstrip Ultra Bright (5m)",
+                fingerprint: [{modelID: "929004276704"}],
             },
             {
                 model: "929004276802",
