@@ -1521,3 +1521,33 @@ describe("valueConverterBasic.divideBy", () => {
         expect(divideBy100Limited.to(0.29)).toBe(29);
     });
 });
+
+describe("valueConverterBasic.scale", () => {
+    it("clamps out-of-range inputs to the configured bounds", () => {
+        const scale = tuya.valueConverter.scale0_254to0_1000;
+        expect(scale.to(0)).toBe(0);
+        expect(scale.to(127)).toBe(500);
+        expect(scale.to(254)).toBe(1000);
+        expect(scale.to(255)).toBe(1000);
+        expect(scale.to(-10)).toBe(0);
+
+        expect(scale.from(0)).toBe(0);
+        expect(scale.from(500)).toBe(127);
+        expect(scale.from(1000)).toBe(254);
+        expect(scale.from(1004)).toBe(254);
+        expect(scale.from(-5)).toBe(0);
+    });
+
+    it("clamps inverted ranges properly", () => {
+        const inverted = tuya.valueConverterBasic.scale(370, 153, 0, 1000);
+        expect(inverted.to(370)).toBe(0);
+        expect(inverted.to(153)).toBe(1000);
+        expect(inverted.to(400)).toBe(0);
+        expect(inverted.to(100)).toBe(1000);
+
+        expect(inverted.from(0)).toBe(370);
+        expect(inverted.from(1000)).toBe(153);
+        expect(inverted.from(-10)).toBe(370);
+        expect(inverted.from(1200)).toBe(153);
+    });
+});
