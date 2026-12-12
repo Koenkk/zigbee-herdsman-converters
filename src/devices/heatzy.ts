@@ -3,7 +3,6 @@ import type {TCustomCluster} from "zigbee-herdsman/dist/controller/tstype";
 
 import * as exposes from "../lib/exposes";
 import * as m from "../lib/modernExtend";
-import * as reporting from "../lib/reporting";
 import type {DefinitionWithExtend, Fz, ModernExtend, Tz} from "../lib/types";
 
 const e = exposes.presets;
@@ -80,7 +79,7 @@ const bleOtaControl: ModernExtend = {
     isModernExtend: true,
 };
 
-const alarmNotification: ModernExtend = {
+const lastAlarm: ModernExtend = {
     exposes: [e.enum("last_alarm", ea.STATE, ["power_overload", "overheat"]).withDescription("Last alarm reported by the device")],
     fromZigbee: [
         {
@@ -95,20 +94,6 @@ const alarmNotification: ModernExtend = {
     isModernExtend: true,
 };
 
-// The firmware publishes measurements itself. Read the scaling factors and
-// initial values during configuration without overriding its reporting cadence.
-const configureMeasurements: ModernExtend = {
-    configure: [
-        async (device, coordinatorEndpoint) => {
-            const endpoint = device.getEndpoint(10);
-            await reporting.bind(endpoint, coordinatorEndpoint, ["haElectricalMeasurement", "seMetering"]);
-            await endpoint.read("haElectricalMeasurement", ["acPowerMultiplier", "acPowerDivisor", "activePower"]);
-            await endpoint.read("seMetering", ["multiplier", "divisor", "currentSummDelivered"]);
-        },
-    ],
-    isModernExtend: true,
-};
-
 export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: [{type: "Router", manufacturerName: "Heatzy", modelID: "micro-duo"}],
@@ -119,6 +104,35 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [
             m.deviceEndpoints({endpoints: {relay: 10, pilot_wire: 1, ble_ota: 11}}),
             m.onOff({endpointNames: ["relay"], powerOnBehavior: false}),
+            m.electricityMeter({
+                endpointNames: ["relay"],
+                voltage: false,
+                current: false,
+                acFrequency: false,
+                powerFactor: false,
+                apparentPower: false,
+                configureReporting: true,
+            }),
+            m.deviceTemperature({endpointNames: ["relay"]}),
+            m.numeric({
+                name: "overheat_threshold",
+                cluster: "genDeviceTempCfg",
+                attribute: "highTempThres",
+                description: "Overheat threshold",
+                unit: "°C",
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
+            }),
+            m.numeric({
+                name: "power_overload_threshold",
+                cluster: "haElectricalMeasurement",
+                attribute: "acActivePowerOverload",
+                description: "Power overload threshold",
+                unit: "W",
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
+            }),
+            lastAlarm,
             m.deviceAddCustomCluster(PILOT_WIRE_CLUSTER, {
                 name: PILOT_WIRE_CLUSTER,
                 ID: 0xfc00,
@@ -137,34 +151,6 @@ export const definitions: DefinitionWithExtend[] = [
                 endpointName: "pilot_wire",
                 reporting: {min: "MIN", max: "MAX", change: 1},
             }),
-            m.electricityMeter({
-                endpointNames: ["relay"],
-                voltage: false,
-                current: false,
-                acFrequency: false,
-                powerFactor: false,
-                apparentPower: false,
-                configureReporting: false,
-            }),
-            configureMeasurements,
-            m.deviceTemperature({endpointNames: ["relay"]}),
-            m.numeric({
-                name: "overheat_threshold",
-                cluster: "genDeviceTempCfg",
-                attribute: "highTempThres",
-                description: "Configured internal-temperature overheat threshold",
-                unit: "°C",
-                access: "STATE_GET",
-            }),
-            m.numeric({
-                name: "power_overload_threshold",
-                cluster: "haElectricalMeasurement",
-                attribute: "acActivePowerOverload",
-                description: "Configured active-power overload threshold",
-                unit: "W",
-                access: "STATE_GET",
-            }),
-            alarmNotification,
             m.deviceAddCustomCluster(BLE_OTA_CLUSTER, {
                 name: BLE_OTA_CLUSTER,
                 ID: 0xfc01,
@@ -177,7 +163,6 @@ export const definitions: DefinitionWithExtend[] = [
                 },
                 commandsResponse: {},
             }),
-            bleOtaControl,
             m.enumLookup({
                 name: "ble_ota_status",
                 cluster: BLE_OTA_CLUSTER,
@@ -188,6 +173,7 @@ export const definitions: DefinitionWithExtend[] = [
                 access: "STATE_GET",
                 reporting: {min: "MIN", max: "MAX", change: 1},
             }),
+            bleOtaControl,
         ],
     },
 ];
