@@ -32,7 +32,7 @@ const fzZosung = zosung.fzZosung;
 const tzZosung = zosung.tzZosung;
 const ez = zosung.presetsZosung;
 
-// EARU EAYCBM-Z DP 18: overcurrent (1), overvoltage (3) and undervoltage (4) alarms
+// DP 18 of EARU EAYCBM-Z and _TZE284_abatw3kj: overcurrent (1), overvoltage (3) and undervoltage (4) alarms
 const eaycbmThresholds = tuya.valueConverterBasic.thresholdBlocks([
     [1, "over_current"],
     [3, "over_voltage"],
@@ -33072,6 +33072,40 @@ export const definitions: DefinitionWithExtend[] = [
                 [125, null, t3eAction("air_conditioner_off")],
                 [126, null, t3eAction("air_conditioner_cooling")],
                 [127, null, t3eAction("air_conditioner_heating")],
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_abatw3kj"]),
+        model: "TS0601_abatw3kj",
+        vendor: "Tuya",
+        description: "3-phase DIN relay",
+        extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnConfigure: true})],
+        exposes: [
+            tuya.exposes.switch(),
+            e.energy(),
+            e.voltage(),
+            e.current(),
+            e.power(),
+            e.power_on_behavior().withAccess(ea.STATE_SET),
+            e.binary("under_voltage_breaker", ea.STATE_SET, "ON", "OFF").withDescription("Switch off when voltage drops below the threshold"),
+            e
+                .numeric("under_voltage_threshold", ea.STATE_SET)
+                .withUnit("V")
+                .withValueMin(90)
+                .withValueMax(255)
+                .withValueStep(1)
+                .withDescription("Undervoltage threshold"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "energy", tuya.valueConverter.divideBy1000],
+                [6, null, tuya.valueConverter.phaseVariant2], // Phase A
+                [16, "state", tuya.valueConverter.onOff],
+                [18, null, eaycbmThresholds],
+                [18, "under_voltage_breaker", eaycbmThresholds],
+                [18, "under_voltage_threshold", eaycbmThresholds],
+                [134, "power_on_behavior", tuya.valueConverter.powerOnBehavior],
             ],
         },
     },
