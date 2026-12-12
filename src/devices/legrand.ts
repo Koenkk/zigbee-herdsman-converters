@@ -957,4 +957,18 @@ export const definitions: DefinitionWithExtend[] = [
             }),
         ],
     },
+    {
+        zigbeeModel: [" Dimmer switch w/o neutral rota"],
+        model: "CN1408",
+        vendor: "Legrand",
+        description: "Céliane with Netatmo rotary dimmer with or without neutral, black",
+        whiteLabel: [
+            {vendor: "Legrand", model: "CB1408", description: "Céliane with Netatmo rotary dimmer with or without neutral, white"},
+            {vendor: "Legrand", model: "CT1408", description: "Céliane with Netatmo rotary dimmer with or without neutral, titanium"},
+        ],
+        ota: true,
+        // The Legrand cluster 0xFC01 is listed but answers UNSUPPORTED_CLUSTER (also with manufacturer code 0x1021):
+        // no device_mode / LED options, unlike 067771 and 199182.
+        extend: [m.identify(), m.light({configureReporting: true, levelConfig: {}}), m.lightingBallast()],
+    },
 ];
