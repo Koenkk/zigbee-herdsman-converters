@@ -4677,18 +4677,23 @@ export const lumiModernExtend = {
                 type: ["attributeReport", "readResponse"],
                 convert: (model, msg, publish, options, meta) => {
                     if (msg.data.onOff === undefined) return;
-                    // A press that switched the light on is no gesture
-                    if (msg.data.onOff === 1) globalStore.clearValue(msg.device, "pressedWhileOff");
-                    else if (meta.state.state !== "OFF") globalStore.putValue(msg.device, "offSince", Date.now());
+                    if (msg.data.onOff === 1) {
+                        // A press that switched the light on, or a switch-on during a turn, is no gesture
+                        globalStore.clearValue(msg.device, "pressedWhileOff");
+                        clearTimeout(globalStore.getValue(msg.device, "pressTurn")?.timer);
+                        globalStore.clearValue(msg.device, "pressTurn");
+                    } else if (meta.state.state !== "OFF") {
+                        globalStore.putValue(msg.device, "offSince", Date.now());
+                    }
                 },
             } satisfies Fz.Converter<"genOnOff", undefined, ["attributeReport", "readResponse"]>,
             {
                 cluster: "genMultistateInput",
                 type: ["attributeReport"],
                 convert: (model, msg, publish, options, meta) => {
-                    // A press right after switching off is the press that switched it off
+                    // The press that switches the light off is reported before the off report, 0.5 s margin for reordering
                     const offSince = globalStore.getValue(msg.device, "offSince", 0);
-                    if (msg.data.presentValue !== 1 || meta.state.state !== "OFF" || Date.now() - offSince < 2000) return;
+                    if (msg.data.presentValue !== 1 || meta.state.state !== "OFF" || Date.now() - offSince < 500) return;
                     const pressed = Date.now();
                     globalStore.putValue(msg.device, "pressedWhileOff", pressed);
                     // At the end of the range a turn changes nothing, so no level is reported. If the light is still
@@ -4713,13 +4718,53 @@ export const lumiModernExtend = {
                 cluster: "genLevelCtrl",
                 type: ["attributeReport"],
                 convert: (model, msg, publish, options, meta) => {
-                    const pressed = globalStore.getValue(msg.device, "pressedWhileOff");
-                    const previous = meta.state.brightness;
                     const level = msg.data.currentLevel;
-                    if (meta.state.state !== "OFF" || !pressed || Date.now() - pressed > 15000) return;
-                    if (level === undefined || typeof previous !== "number" || level === previous) return;
-                    globalStore.clearValue(msg.device, "pressedWhileOff");
-                    return {action: level < previous ? "press_turn_left" : "press_turn_right"};
+                    if (level === undefined) return;
+                    let gesture: {start: number; last: number; timer?: ReturnType<typeof setTimeout>} | undefined = globalStore.getValue(
+                        msg.device,
+                        "pressTurn",
+                    );
+                    if (!gesture) {
+                        const pressed = globalStore.getValue(msg.device, "pressedWhileOff");
+                        const previous = meta.state.brightness;
+                        if (meta.state.state !== "OFF" || !pressed || Date.now() - pressed > 15000) return;
+                        if (typeof previous !== "number" || level === previous) return;
+                        globalStore.clearValue(msg.device, "pressedWhileOff");
+                        gesture = {start: previous, last: level};
+                        globalStore.putValue(msg.device, "pressTurn", gesture);
+                    }
+                    const {start} = gesture;
+                    gesture.last = level;
+                    // The turn ends when the level stops changing
+                    clearTimeout(gesture.timer);
+                    gesture.timer = setTimeout(async () => {
+                        globalStore.clearValue(msg.device, "pressTurn");
+                        const delta = level - start;
+                        if (Math.abs(delta) >= 25) {
+                            publish({action: delta < 0 ? "press_turn_left" : "press_turn_right"});
+                            return;
+                        }
+                        // A small change: a normal press also reports one and switches on a moment later, so check
+                        // whether the light is still off
+                        try {
+                            const result = await msg.endpoint.read("genOnOff", ["onOff"]);
+                            if (result.onOff !== 0 || globalStore.getValue(msg.device, "pressTurn")) return;
+                        } catch (error) {
+                            logger.debug(`Failed to read on/off of '${msg.device.ieeeAddr}' after a turn (${error})`, NS);
+                            return;
+                        }
+                        if ((start <= 25 && delta <= 0) || (start >= 240 && delta >= 0)) {
+                            // At the end of the range the knob can't change the level further
+                            publish({action: start <= 25 ? "press_turn_left" : "press_turn_right"});
+                            return;
+                        }
+                        // An accidental twist while pressing is no gesture, but the device didn't switch on because of
+                        // it: switch on as the press would have
+                        const transtime = Math.round(Number((meta.state.level_config as KeyValue | undefined)?.on_transition_time ?? 0) * 10);
+                        msg.endpoint
+                            .command("genLevelCtrl", "moveToLevelWithOnOff", {level: start, transtime, optionsMask: 0, optionsOverride: 0})
+                            .catch((error) => logger.warning(`Failed to switch on '${msg.device.ieeeAddr}' after a twist (${error})`, NS));
+                    }, 1000);
                 },
             } satisfies Fz.Converter<"genLevelCtrl", undefined, ["attributeReport"]>,
         ];
