@@ -22,7 +22,6 @@ import type {
     KeyValueNumberString,
     ModernExtend,
     OnEvent,
-    Publish,
     Range,
     Tz,
     Zh,
@@ -2471,18 +2470,14 @@ interface Fp400SettingSpec {
     values?: Record<string, number>;
     /** A number: lowest and highest value, and unit. */
     range?: [number, number, string];
-    /** What a sensor that lost the setting reports (see fp400KeptSettings). */
-    unset?: number;
 }
 
-// In the order they are put back after a power cut: mounting first, sensitivity last before the room's timeout.
 const fp400SettingSpecs: Fp400SettingSpec[] = [
     {
         name: "installation_mode",
         cluster: "aqaraFp400Config",
         attribute: "installationMode",
         values: {unknown: 0, wall: 1, ceiling: 2},
-        unset: 0,
         description: "Whether the sensor hangs on a wall or on the ceiling",
     },
     {
@@ -2490,7 +2485,6 @@ const fp400SettingSpecs: Fp400SettingSpec[] = [
         cluster: "aqaraFp400Config",
         attribute: "sideInstallation",
         values: {unknown: 0, wall: 1, left_corner: 2, right_corner: 3},
-        unset: 0,
         description: "On a wall, whether the sensor sits flat on it or across a corner, seen from the room",
     },
     {
@@ -2498,7 +2492,6 @@ const fp400SettingSpecs: Fp400SettingSpec[] = [
         cluster: "aqaraFp400Config",
         attribute: "installationHeight",
         range: [0, 65535, "mm"],
-        unset: 0,
         description: "Height of the sensor above the floor; installation_height_min and _max give the range it accepts",
     },
     {
@@ -2561,7 +2554,7 @@ const fp400SettingSpecs: Fp400SettingSpec[] = [
     },
 ];
 
-/** The settings, each kept for after a power cut and read from endpoint 1 only. */
+/** The settings, read from endpoint 1 only. */
 function fp400Settings(): ModernExtend[] {
     const common = {reporting: false, entityCategory: "config"} as const;
     const extend = (spec: Fp400SettingSpec): ModernExtend => {
@@ -2581,26 +2574,50 @@ function fp400Settings(): ModernExtend[] {
         return modernExtend.binary<string, AqaraFp400Config | AqaraFp400Sensitivity>({...base, valueOn: ["ON", 1], valueOff: ["OFF", 0]});
     };
     return [
-        ...fp400SettingSpecs.map((spec) => fp400Keep(fp400FromRoom(extend(spec)))),
-        fp400Keep(
-            fp400FromRoom(
-                modernExtend.numeric<"msOccupancySensing", undefined>({
-                    name: "absence_timeout",
-                    cluster: "msOccupancySensing",
-                    // Not in the ZCL definition of the cluster.
-                    attribute: {ID: 0x0003, type: Zcl.DataType.UINT16},
-                    // The sensor reports a minimum of 10 s (absence_timeout_bounds), yet takes 0 like the Aqara app sends.
-                    valueMin: 0,
-                    valueMax: 300,
-                    valueStep: 1,
-                    unit: "s",
-                    description: "Seconds without any detection before the room is reported empty",
-                    ...common,
-                }),
-            ),
+        ...fp400SettingSpecs.map((spec) => fp400FromRoom(extend(spec))),
+        fp400FromRoom(
+            modernExtend.numeric<"msOccupancySensing", undefined>({
+                name: "absence_timeout",
+                cluster: "msOccupancySensing",
+                // Not in the ZCL definition of the cluster.
+                attribute: {ID: 0x0003, type: Zcl.DataType.UINT16},
+                // The sensor reports a minimum of 10 s (absence_timeout_bounds), yet takes 0 like the Aqara app sends.
+                valueMin: 0,
+                valueMax: 300,
+                valueStep: 1,
+                unit: "s",
+                description: "Seconds without any detection before the room is reported empty",
+                ...common,
+            }),
         ),
+        {isModernExtend: true, onEvent: [fp400RestoreSettings]},
     ];
 }
+
+/**
+ * The sensor can lose settings in a power cut (firmware 63 turns off the people count and three AI options, 20260724
+ * forgets its mounting): write them back from the state when it announces itself, mounting first.
+ */
+const fp400RestoreSettings: OnEvent.Handler = async (event) => {
+    if (event.type !== "deviceAnnounce") return;
+    const {device, state} = event.data;
+    const writes: [string, KeyValueAny, {manufacturerCode?: number}][] = [];
+    for (const spec of fp400SettingSpecs) {
+        const value = state[spec.name];
+        const raw = spec.values ? spec.values[value as string] : spec.range ? value : {ON: 1, OFF: 0}[value as string];
+        if (raw !== undefined) writes.push([spec.cluster, {[spec.attribute]: raw}, spec.cluster === "aqaraFp400Config" ? {manufacturerCode} : {}]);
+    }
+    if (state.absence_timeout !== undefined) {
+        writes.push(["msOccupancySensing", {3: {value: state.absence_timeout, type: Zcl.DataType.UINT16}}, {}]);
+    }
+    for (const [cluster, payload, options] of writes) {
+        try {
+            await device.getEndpoint(1).write<string>(cluster, payload, options);
+        } catch (error) {
+            logger.warning(`FP400 '${device.ieeeAddr}': failed to restore ${Object.keys(payload)} (${error})`, NS);
+        }
+    }
+};
 
 /**
  * Room-level additions: the sensor's tilt reading and limits, people count and activity, the absence-timeout bounds,
@@ -2969,7 +2986,6 @@ function fp400Areas(): ModernExtend[] {
                             await meta.device
                                 .getEndpoint(1)
                                 .write<"aqaraFp400Config", AqaraFp400Config>("aqaraFp400Config", payload, {manufacturerCode});
-                            fp400SaveKept(meta.device, {[key]: value.toLowerCase()});
                             return {state: {[key]: value.toLowerCase()}};
                         },
                         convertGet: async (entity, key, meta) => {
@@ -3006,351 +3022,6 @@ function fp400Areas(): ModernExtend[] {
             ],
         },
     ];
-}
-
-/* ── Restoring settings after a power cut ─────────────────────────────────────────────────────────────────────────
- * Firmware 20260724 forgets its areas and mounting when it loses power (a community report). Firmware 63 keeps those,
- * but a power cut turned off its people count and three AI options (2026-12-01). Each setting made through Zigbee2MQTT
- * is kept in the device's database entry, and put back when the sensor powers up without it. */
-
-interface Fp400KeptSetting {
-    /** The setting's MQTT key. */
-    name: string;
-    cluster: "aqaraFp400Config" | "aqaraFp400Sensitivity" | "msOccupancySensing";
-    id: number;
-    /** The attribute's name in read answers; an attribute the cluster does not define comes by its ID. */
-    attribute?: string;
-    type: number;
-    manufacturerSpecific: boolean;
-    /** What a sensor that lost the setting reports: never taken over as the kept value. */
-    unset?: number;
-    mask?: boolean;
-}
-
-type Fp400KeptValue = number | string;
-
-function fp400KeptAttribute(
-    name: string,
-    cluster: "aqaraFp400Config" | "aqaraFp400Sensitivity",
-    attribute: string,
-    unset?: number,
-): Fp400KeptSetting {
-    const {ID, type} = fp400Clusters[cluster].attributes[attribute];
-    return {name, cluster, id: ID, attribute, type, manufacturerSpecific: cluster === "aqaraFp400Config", unset};
-}
-
-// Mounting first and areas last, in case a new mounting makes the sensor redo its areas.
-const fp400KeptSettings: Fp400KeptSetting[] = [
-    ...fp400SettingSpecs.map((spec) => fp400KeptAttribute(spec.name, spec.cluster, spec.attribute, spec.unset)),
-    {name: "absence_timeout", cluster: "msOccupancySensing", id: 0x0003, type: Zcl.DataType.UINT16, manufacturerSpecific: false},
-    ...(
-        [
-            ["entry_exit_mask_hex", "entryExitRegion"],
-            ["interference_mask_hex", "interferenceRegion"],
-            ["edge_mask_hex", "monitoringRegion"],
-        ] as const
-    ).map(([name, attribute]) => ({...fp400KeptAttribute(name, "aqaraFp400Config", attribute), mask: true})),
-];
-
-const fp400EmptyMask = (hex: Fp400KeptValue) => typeof hex === "string" && !/[^0]/.test(hex);
-
-// An area mask takes 40 bytes: 20 rows of 16 cells, one bit per cell.
-const FP400_MASK_BYTES = 40;
-
-/** Normalises a mask read from the sensor; an empty octet string means that no cell is set. */
-function fp400Mask(value: unknown): Buffer {
-    if (!Buffer.isBuffer(value)) throw new Error("Mask is not an octet string");
-    if (value.length === 0) return Buffer.alloc(FP400_MASK_BYTES);
-    if (value.length !== FP400_MASK_BYTES) throw new Error(`Mask has ${value.length} bytes, expected ${FP400_MASK_BYTES}`);
-    return Buffer.from(value);
-}
-
-function fp400IsUnset(setting: Fp400KeptSetting, value: Fp400KeptValue): boolean {
-    return setting.mask ? fp400EmptyMask(value) : value === setting.unset;
-}
-
-/** Keeps the latest publish function of a device, for the restore status, which changes without a message. */
-function fp400KeepPublish(device: Zh.Device, publish: Publish) {
-    globalStore.putValue(device.ieeeAddr, "fp400_publish", publish);
-}
-
-function fp400Publish(device: Zh.Device, state: KeyValue) {
-    const publish: Publish | undefined = globalStore.getValue(device.ieeeAddr, "fp400_publish");
-    publish?.(state);
-}
-
-/** Saves a converter-side value in the device's database entry, putting the old one back if saving fails. */
-function fp400SaveMeta(device: Zh.Device, key: string, value: unknown) {
-    const previous = device.meta[key];
-    device.meta[key] = value;
-    try {
-        device.save();
-    } catch (error) {
-        device.meta[key] = previous;
-        throw error;
-    }
-}
-
-/**
- * Runs `task` after the device's earlier ones. Zigbee2MQTT handles a device's set commands concurrently, and two
- * read-modify-write changes of the kept settings (such as two settings set at once, or a set during a restore) would
- * otherwise overwrite each other.
- */
-async function fp400Exclusive<T>(device: Zh.Device, task: () => Promise<T>): Promise<T> {
-    const previous: Promise<unknown> = globalStore.getValue(device.ieeeAddr, "fp400_lock") ?? Promise.resolve();
-    const run = previous.then(task);
-    globalStore.putValue(
-        device.ieeeAddr,
-        "fp400_lock",
-        run.catch(() => {}),
-    );
-    return await run;
-}
-
-/** Reads settings of one cluster in one request (masks one at a time: two would not fit an 80-byte frame). */
-async function fp400ReadKept(device: Zh.Device, settings: Fp400KeptSetting[]): Promise<Record<string, Fp400KeptValue | undefined>> {
-    const [{cluster, manufacturerSpecific}] = settings;
-    // By ID: one of the attributes is not in its cluster's definition.
-    const data: KeyValue = await device.getEndpoint(1).read<string>(
-        cluster,
-        settings.map((setting) => setting.id),
-        manufacturerSpecific ? {manufacturerCode} : {},
-    );
-    const values: Record<string, Fp400KeptValue | undefined> = {};
-    for (const setting of settings) {
-        const raw = data[setting.attribute ?? setting.id];
-        // Missing from the answer: this firmware does not have the setting.
-        if (raw === undefined) values[setting.name] = undefined;
-        else values[setting.name] = setting.mask ? fp400Mask(raw).toString("hex") : Number(raw);
-    }
-    return values;
-}
-
-async function fp400WriteKept(device: Zh.Device, setting: Fp400KeptSetting, value: Fp400KeptValue) {
-    const raw = setting.mask ? Buffer.from(String(value), "hex") : value;
-    await device
-        .getEndpoint(1)
-        .write<string>(setting.cluster, {[setting.id]: {value: raw, type: setting.type}}, setting.manufacturerSpecific ? {manufacturerCode} : {});
-}
-
-/** Keeps values the sensor confirmed. The sensor already has them, so a failure to save is logged, not thrown. */
-function fp400SaveKept(device: Zh.Device, values: Record<string, Fp400KeptValue | undefined>) {
-    const kept: Record<string, Fp400KeptValue> = {...(device.meta?.fp400Kept ?? {})};
-    for (const [name, value] of Object.entries(values)) {
-        if (value === undefined) delete kept[name];
-        else kept[name] = value;
-    }
-    try {
-        fp400SaveMeta(device, "fp400Kept", kept);
-    } catch (error) {
-        logger.warning(`FP400 '${device.ieeeAddr}': could not keep ${Object.keys(values).join(", ")} for after a power cut (${error})`, NS);
-    }
-}
-
-/**
- * Keeps the settings of an extend: after a set succeeds, the setting is read back and kept. A setting that cannot be
- * read back is dropped rather than kept with an old value; the next check takes it over from the sensor.
- */
-function fp400Keep(extend: ModernExtend): ModernExtend {
-    return {
-        ...extend,
-        toZigbee: extend.toZigbee?.map((converter) => {
-            const settings = fp400KeptSettings.filter((setting) => converter.key.includes(setting.name));
-            if (!settings.length || !converter.convertSet) return converter;
-            return {
-                ...converter,
-                convertSet: async (entity, key, value, meta) => {
-                    const setting = settings.find((setting) => setting.name === key);
-                    if (!setting) return await converter.convertSet(entity, key, value, meta);
-                    // After a restore check, never during one: it could put back the value this replaces.
-                    return await fp400Exclusive(meta.device, async () => {
-                        const result = await converter.convertSet(entity, key, value, meta);
-                        let read: Fp400KeptValue | undefined;
-                        try {
-                            read = (await fp400ReadKept(meta.device, [setting]))[setting.name];
-                        } catch (error) {
-                            logger.debug(`FP400 '${meta.device.ieeeAddr}': reading back ${key} failed (${error})`, NS);
-                        }
-                        fp400SaveKept(meta.device, {[key]: read});
-                        return result;
-                    });
-                },
-            } satisfies Tz.Converter;
-        }),
-    };
-}
-
-interface Fp400RestoreProgress {
-    status: "pending" | "complete" | "error";
-    error: string;
-    attempt: number;
-    running?: boolean;
-    timer?: ReturnType<typeof setTimeout>;
-}
-
-// Waits between checks that could not reach every setting; the last one repeats.
-const FP400_RESTORE_RETRY_MS = [10000, 30000, 60000, 300000];
-
-function fp400RestoreProgress(device: Zh.Device | {ieeeAddr: string}): Fp400RestoreProgress {
-    let progress: Fp400RestoreProgress = globalStore.getValue(device.ieeeAddr, "fp400_restore");
-    if (!progress) {
-        progress = {status: "pending", error: "", attempt: 0};
-        globalStore.putValue(device.ieeeAddr, "fp400_restore", progress);
-    }
-    return progress;
-}
-
-/**
- * Takes over settings not yet kept (unless the sensor reports them unset), then puts back each kept setting the sensor
- * reports differently and confirms it by reading it back. An area is put back only when the sensor's is empty: the
- * sensor's own recognition may have changed it since. Throws when the sensor does not answer.
- */
-async function fp400RestoreSettings(device: Zh.Device): Promise<{restored: string[]; failed: string[]; unsupported: string[]}> {
-    const kept: Record<string, Fp400KeptValue> = {...(device.meta?.fp400Kept ?? {})};
-    const restored: string[] = [];
-    const failed: string[] = [];
-    const unsupported: string[] = [];
-    const adopted: Record<string, Fp400KeptValue> = {};
-    const groups: Fp400KeptSetting[][] = [];
-    for (const setting of fp400KeptSettings) {
-        const group = groups.find(([first]) => !setting.mask && !first.mask && first.cluster === setting.cluster);
-        if (group) group.push(setting);
-        else groups.push([setting]);
-    }
-    for (const [index, group] of groups.entries()) {
-        let current: Record<string, Fp400KeptValue | undefined>;
-        try {
-            current = await fp400ReadKept(device, group);
-        } catch (error) {
-            // Every FP400 answers the first read (its mounting): without an answer the sensor is away.
-            if (index === 0) throw error;
-            failed.push(...group.map((setting) => `${setting.name}: ${(error as Error).message}`));
-            continue;
-        }
-        for (const setting of group) {
-            const value = current[setting.name];
-            const saved = kept[setting.name];
-            if (value === undefined) {
-                if (saved !== undefined) unsupported.push(setting.name);
-                continue;
-            }
-            if (saved === undefined) {
-                if (!fp400IsUnset(setting, value)) adopted[setting.name] = value;
-                continue;
-            }
-            if (value === saved || (setting.mask && !fp400EmptyMask(value))) continue;
-            try {
-                await fp400WriteKept(device, setting, saved);
-                if ((await fp400ReadKept(device, [setting]))[setting.name] !== saved) throw new Error("the sensor did not confirm it");
-                restored.push(setting.name);
-            } catch (error) {
-                if ((error as {code?: number}).code === Zcl.Status.UNSUPPORTED_ATTRIBUTE) unsupported.push(setting.name);
-                else failed.push(`${setting.name}: ${(error as Error).message}`);
-            }
-        }
-    }
-    if (Object.keys(adopted).length) {
-        try {
-            fp400SaveMeta(device, "fp400Kept", {...kept, ...adopted});
-        } catch (error) {
-            failed.push(`keeping the settings: ${(error as Error).message}`);
-        }
-    }
-    return {restored, failed, unsupported};
-}
-
-function fp400ScheduleRestore(device: Zh.Device, delay: number, fresh: boolean) {
-    const progress = fp400RestoreProgress(device);
-    clearTimeout(progress.timer);
-    if (fresh) progress.attempt = 0;
-    progress.timer = setTimeout(() => fp400RunRestore(device).catch(() => {}), delay);
-    progress.timer.unref?.();
-}
-
-async function fp400RunRestore(device: Zh.Device) {
-    const progress = fp400RestoreProgress(device);
-    if (progress.running) return;
-    progress.running = true;
-    let result: Awaited<ReturnType<typeof fp400RestoreSettings>>;
-    try {
-        result = await fp400Exclusive(device, () => fp400RestoreSettings(device));
-    } catch (error) {
-        result = {restored: [], failed: [`the sensor did not answer (${(error as Error).message})`], unsupported: []};
-    } finally {
-        progress.running = false;
-    }
-    const {restored, failed, unsupported} = result;
-    progress.attempt++;
-    progress.status = failed.length ? "pending" : unsupported.length ? "error" : "complete";
-    progress.error = [...failed, ...unsupported.map((name) => `${name}: this firmware does not have it`)].join("; ");
-    fp400Publish(device, {restore_status: progress.status, restore_error: progress.error});
-    if (restored.length) logger.info(`FP400 '${device.ieeeAddr}': put back settings it had lost, usually in a power cut: ${restored.join(", ")}`, NS);
-    if (failed.length) {
-        logger.warning(`FP400 '${device.ieeeAddr}': could not check or put back ${failed.join("; ")}`, NS);
-        fp400ScheduleRestore(device, FP400_RESTORE_RETRY_MS[Math.min(progress.attempt, FP400_RESTORE_RETRY_MS.length) - 1], false);
-    }
-}
-
-/**
- * Puts back kept settings the sensor lost. Checked 30 s after Zigbee2MQTT starts and 10 s after the sensor powers up,
- * which it announces.
- */
-function fp400Restore(): ModernExtend {
-    return {
-        isModernExtend: true,
-        exposes: [
-            e
-                .enum("restore_status", ea.STATE_GET, ["pending", "complete", "error"])
-                .withCategory("diagnostic")
-                .withHomeAssistant({enabledByDefault: false})
-                .withDescription(
-                    "Whether the settings kept for after a power cut were checked: pending until the sensor answers, error when it lacks one",
-                ),
-            e
-                .text("restore_error", ea.STATE_GET)
-                .withCategory("diagnostic")
-                .withHomeAssistant({enabledByDefault: false})
-                .withDescription("Kept settings that could not be checked or put back, empty when none"),
-        ],
-        fromZigbee: [
-            {
-                // For publishing the status: the room's presence is the message the sensor sends most. The status joins
-                // the state with it, so it shows without a get.
-                cluster: "msOccupancySensing",
-                type: ["attributeReport", "readResponse"],
-                convert: (model, msg, publish, options, meta) => {
-                    if (msg.endpoint.ID !== 1) return;
-                    fp400KeepPublish(msg.device, publish);
-                    const progress = fp400RestoreProgress(msg.device);
-                    const kept: KeyValue = {restore_status: progress.status, restore_error: progress.error};
-                    const missing = Object.entries(kept).filter(([key]) => meta.state?.[key] === undefined);
-                    if (missing.length) return Object.fromEntries(missing);
-                },
-            } satisfies Fz.Converter<"msOccupancySensing", undefined, ["attributeReport", "readResponse"]>,
-        ],
-        toZigbee: [
-            {
-                key: ["restore_status", "restore_error"],
-                convertGet: (entity, key, meta) => {
-                    const progress = fp400RestoreProgress(meta.device);
-                    meta.publish({restore_status: progress.status, restore_error: progress.error});
-                    return Promise.resolve();
-                },
-            },
-        ],
-        onEvent: [
-            (event) => {
-                if (event.type === "stop") {
-                    clearTimeout(globalStore.getValue(event.data.ieeeAddr, "fp400_restore")?.timer);
-                    globalStore.clearValue(event.data.ieeeAddr, "fp400_restore");
-                    globalStore.clearValue(event.data.ieeeAddr, "fp400_publish");
-                } else if (event.type === "start" || event.type === "deviceAnnounce") {
-                    if (String(event.data.device.interviewState) !== "SUCCESSFUL") return; // a new sensor is set up by configure
-                    fp400ScheduleRestore(event.data.device, event.type === "start" ? 30000 : 10000, true);
-                }
-            },
-        ],
-    };
 }
 
 /** The zone list (0xFC0A attribute 0x0010) in the fields native_zone takes; undefined unless every record is a whole zone. */
@@ -3565,7 +3236,6 @@ export const fp400 = {
     parseFrame: fp400ParseFrame,
     decodeTargets: fp400DecodeTargets,
     decodeAttributeSync: fp400DecodeAttributeSync,
-    restoreSettings: fp400RestoreSettings,
 };
 
 export const lumiModernExtend = {
@@ -3597,7 +3267,6 @@ export const lumiModernExtend = {
     fp400Areas,
     fp400NativeZones,
     fp400SoftwareZones,
-    fp400Restore,
     lumiLight: (
         args?: Omit<modernExtend.LightArgs, "colorTemp"> & {
             colorTemp?: true;

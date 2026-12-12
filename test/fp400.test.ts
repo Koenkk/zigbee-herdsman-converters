@@ -333,6 +333,21 @@ describe("FP400 definition", () => {
             expect(writes).toHaveBeenCalledTimes(5);
         });
 
+        it("writes the settings back from the state when the sensor announces itself, as it does after a power cut", async () => {
+            const device = withClusters();
+            const definition = await findByDevice(device);
+            const writes = vi.mocked(device.getEndpoint(1).write);
+            writes.mockRejectedValueOnce(new Error("timeout"));
+            const state = {installation_mode: "ceiling", human_count_enabled: "ON", presence_sensitivity: "high", absence_timeout: 60};
+            await definition.onEvent({type: "deviceAnnounce", data: {device, state, options: {}, deviceExposesChanged: vi.fn()}});
+            expect(writes.mock.calls.map(([cluster, payload, options]) => [cluster, payload, options?.manufacturerCode])).toStrictEqual([
+                ["aqaraFp400Config", {installationMode: 2}, 0x115f],
+                ["aqaraFp400Config", {humanCountEnabled: 1}, 0x115f],
+                ["aqaraFp400Sensitivity", {presenceSensitivity: 2}, undefined],
+                ["msOccupancySensing", {3: {value: 60, type: Zcl.DataType.UINT16}}, undefined],
+            ]);
+        });
+
         it.each([
             ["aqaraFp400Radar", {humanCount: 2}, {human_count: 2}],
             ["aqaraFp400Location", {activityState: 1}, {activity_state: "active"}],
@@ -467,205 +482,6 @@ describe("FP400 definition", () => {
             [2, "1c5f11078b000006"],
         ])("ignores endpoint %s frame %s", async (endpoint, frame) => {
             expect((await receive(sensor(), endpoint, "aqaraFp400Radar", "raw", hex(frame))).state).toStrictEqual({});
-        });
-    });
-
-    describe("restoring settings", () => {
-        const configNames = Object.fromEntries(Object.values(fp400.clusters.aqaraFp400Config.attributes).map((a) => [a.ID, a.name]));
-        const names: Record<string, Record<number, string>> = {
-            aqaraFp400Config: configNames,
-            aqaraFp400Sensitivity: {0: "presenceSensitivity"},
-            msOccupancySensing: {0: "occupancy"},
-        };
-        const ids = (cluster: string) => Object.fromEntries(Object.entries(names[cluster]).map(([id, name]) => [name, Number(id)]));
-        const MASK = `80${"00".repeat(39)}`;
-        const OTHER_MASK = `01${"00".repeat(39)}`;
-
-        /** A sensor holding `values` per cluster and attribute ID, answering reads like herdsman (names where known). */
-        function rememberingSensor(values: Record<string, Record<number, unknown>>) {
-            const device = sensor({
-                1: (cluster, attributes) => {
-                    const known = values[cluster as string] ?? {};
-                    const key = (a: string | number) => (typeof a === "number" ? a : ids(cluster as string)[a]);
-                    return Promise.resolve(
-                        Object.fromEntries(
-                            attributes
-                                .filter((a) => known[key(a)] !== undefined)
-                                .map((a) => [names[cluster as string]?.[key(a)] ?? a, known[key(a)]]),
-                        ),
-                    );
-                },
-            });
-            // As Zigbee2MQTT adds them at start, for converters that look for the endpoint with the cluster.
-            for (const [name, cluster] of Object.entries(fp400.clusters)) device.addCustomCluster(name, cluster);
-            vi.mocked(device.getEndpoint(1).write).mockImplementation((cluster, payload) => {
-                for (const [attribute, value] of Object.entries(payload as KeyValueAny)) {
-                    const id = /^\d+$/.test(attribute) ? Number(attribute) : ids(cluster as string)[attribute];
-                    values[cluster as string][id] = isRaw(value) ? value.value : value;
-                }
-                return Promise.resolve();
-            });
-            vi.spyOn(device, "interviewState", "get").mockReturnValue("SUCCESSFUL" as never);
-            return device;
-        }
-        const isRaw = (value: unknown): value is {value: unknown} =>
-            typeof value === "object" && value !== null && "type" in value && "value" in value;
-        /** What a sensor that lost its settings reports. */
-        const wiped = () => ({
-            aqaraFp400Config: {
-                0: 0,
-                2: 0,
-                4: 0,
-                35: 1,
-                41: 0,
-                42: 0,
-                43: 0,
-                44: 0,
-                45: 0,
-                46: 0,
-                47: 0,
-                18: Buffer.alloc(0),
-                19: Buffer.alloc(0),
-                20: Buffer.alloc(0),
-            },
-            aqaraFp400Sensitivity: {0: 1},
-            msOccupancySensing: {3: 30},
-        });
-        async function set(device: Zh.Device, key: string, value: unknown) {
-            const definition = await findByDevice(device);
-            const converter = definition.toZigbee.find((c) => c.key.includes(key));
-            // @ts-expect-error mock meta
-            return await converter.convertSet(device.getEndpoint(1), key, value, {
-                device,
-                message: {[key]: value},
-                options: {},
-                state: {},
-                mapped: definition,
-            });
-        }
-
-        afterEach(() => {
-            vi.useRealTimers();
-        });
-
-        it("keeps each setting once the sensor confirms it", async () => {
-            const values = wiped();
-            const device = rememberingSensor(values);
-            await set(device, "installation_mode", "ceiling");
-            await set(device, "installation_height", 2400);
-            await set(device, "presence_sensitivity", "high");
-            await set(device, "absence_timeout", 60);
-            await set(device, "edge_mask_hex", MASK);
-            expect(device.meta.fp400Kept).toStrictEqual({
-                installation_mode: 2,
-                installation_height: 2400,
-                presence_sensitivity: 2,
-                absence_timeout: 60,
-                edge_mask_hex: MASK,
-            });
-        });
-
-        it("drops a setting it could not read back rather than keep an old value", async () => {
-            const device = rememberingSensor(wiped());
-            device.meta.fp400Kept = {installation_height: 2000};
-            vi.mocked(device.getEndpoint(1).read).mockRejectedValueOnce(new Error("timeout"));
-            await set(device, "installation_height", 2400);
-            expect(device.meta.fp400Kept).toStrictEqual({});
-        });
-
-        it("puts back what the sensor lost, an area only when the sensor's is empty", async () => {
-            const values = wiped();
-            values.aqaraFp400Config[0x13] = Buffer.from(OTHER_MASK, "hex");
-            const device = rememberingSensor(values);
-            device.meta.fp400Kept = {
-                installation_mode: 1,
-                installation_height: 2400,
-                presence_sensitivity: 2,
-                absence_timeout: 60,
-                edge_mask_hex: MASK,
-                interference_mask_hex: MASK,
-            };
-            expect(await fp400.restoreSettings(device)).toStrictEqual({
-                restored: ["installation_mode", "installation_height", "presence_sensitivity", "absence_timeout", "edge_mask_hex"],
-                failed: [],
-                unsupported: [],
-            });
-            expect(values.aqaraFp400Config[0x00]).toBe(1);
-            expect(values.aqaraFp400Config[0x04]).toBe(2400);
-            expect(values.aqaraFp400Sensitivity[0]).toBe(2);
-            expect(values.msOccupancySensing[3]).toBe(60);
-            expect(values.aqaraFp400Config[0x14]).toStrictEqual(Buffer.from(MASK, "hex"));
-            // The sensor's own recognition may have changed this one since.
-            expect(values.aqaraFp400Config[0x13]).toStrictEqual(Buffer.from(OTHER_MASK, "hex"));
-            // Takes over the rest, but nothing a wiped sensor reports as unset.
-            expect(device.meta.fp400Kept).toMatchObject({human_count_enabled: 1, coordinate_reverse: 0, interference_mask_hex: MASK});
-            expect(device.meta.fp400Kept).not.toHaveProperty("side_installation");
-            expect(device.meta.fp400Kept).not.toHaveProperty("entry_exit_mask_hex");
-            expect(await fp400.restoreSettings(device)).toStrictEqual({restored: [], failed: [], unsupported: []});
-        });
-
-        it("tells a setting the firmware lacks from a sensor that does not answer", async () => {
-            const values = wiped();
-            delete values.aqaraFp400Config[0x2f];
-            const device = rememberingSensor(values);
-            device.meta.fp400Kept = {proximity_distance: 2};
-            expect(await fp400.restoreSettings(device)).toMatchObject({unsupported: ["proximity_distance"], failed: []});
-            vi.mocked(device.getEndpoint(1).read).mockRejectedValueOnce(new Error("timeout"));
-            await expect(fp400.restoreSettings(device)).rejects.toThrow("timeout");
-        });
-
-        it("checks after the sensor powers up, and again later while it does not answer", async () => {
-            vi.useFakeTimers();
-            const device = rememberingSensor(wiped());
-            device.meta.fp400Kept = {installation_height: 2400};
-            const definition = await findByDevice(device);
-            const {publish} = await receive(device, 1, "msOccupancySensing", "attributeReport", {occupancy: 1});
-            const reads = vi.mocked(device.getEndpoint(1).read);
-            reads.mockRejectedValueOnce(new Error("timeout"));
-            await definition.onEvent({type: "deviceAnnounce", data: {device, state: {}, options: {}, deviceExposesChanged: vi.fn()}});
-            await vi.advanceTimersByTimeAsync(10000);
-            expect(publish).toHaveBeenLastCalledWith({restore_status: "pending", restore_error: "the sensor did not answer (timeout)"});
-            await vi.advanceTimersByTimeAsync(10000);
-            expect(publish).toHaveBeenLastCalledWith({restore_status: "complete", restore_error: ""});
-            expect(device.getEndpoint(1).write).toHaveBeenCalledWith(
-                "aqaraFp400Config",
-                {4: {value: 2400, type: Zcl.DataType.UINT16}},
-                {manufacturerCode: 0x115f},
-            );
-            // The next power-up finds nothing to put back.
-            const writes = vi.mocked(device.getEndpoint(1).write).mock.calls.length;
-            await definition.onEvent({type: "deviceAnnounce", data: {device, state: {}, options: {}, deviceExposesChanged: vi.fn()}});
-            await vi.advanceTimersByTimeAsync(10000);
-            expect(reads.mock.calls.length).toBeGreaterThan(6);
-            expect(vi.mocked(device.getEndpoint(1).write).mock.calls).toHaveLength(writes);
-            await definition.onEvent({type: "stop", data: {ieeeAddr: device.ieeeAddr}});
-        });
-
-        it("adds the restore status to the state once, without a get", async () => {
-            const device = sensor();
-            expect(await exposedProperties(device)).toEqual(expect.arrayContaining(["restore_status", "restore_error"]));
-            const {state} = await receive(device, 1, "msOccupancySensing", "attributeReport", {occupancy: 1});
-            expect(state).toMatchObject({restore_status: "pending", restore_error: ""});
-            const definition = await findByDevice(device);
-            const msg = {device, endpoint: device.getEndpoint(1), data: {occupancy: 0}, type: "attributeReport", cluster: "msOccupancySensing"};
-            const known = {restore_status: "complete", restore_error: ""};
-            const results = await Promise.all(
-                definition.fromZigbee
-                    .filter((c) => c.cluster === "msOccupancySensing")
-                    // @ts-expect-error mock message
-                    .map((c) => c.convert(definition, msg, vi.fn(), {}, {device, state: known, deviceExposesChanged: vi.fn()})),
-            );
-            expect(Object.keys(Object.assign({}, ...results))).not.toEqual(expect.arrayContaining(["restore_status"]));
-        });
-
-        it("leaves a sensor that is still being interviewed alone", async () => {
-            vi.useFakeTimers();
-            const device = rememberingSensor(wiped());
-            vi.spyOn(device, "interviewState", "get").mockReturnValue("IN_PROGRESS" as never);
-            const definition = await findByDevice(device);
-            await definition.onEvent({type: "deviceAnnounce", data: {device, state: {}, options: {}, deviceExposesChanged: vi.fn()}});
-            await vi.advanceTimersByTimeAsync(60000);
-            expect(device.getEndpoint(1).read).not.toHaveBeenCalled();
         });
     });
 
