@@ -1261,6 +1261,21 @@ const tzEdge = {
     } satisfies Tz.Converter,
 };
 // ─── Namron Zigbee Edge Thermostat END ───────────────────────────────────────
+
+// Override genDeviceTempCfg to relax currentTemperature min/max constraints
+// for Namron devices (manufacturer ID 0x126A) reporting in 0.01°C units,
+// which exceed the ZCL spec limit of [-200, 200] before converter scaling runs.
+const deviceTempCfgCentiDegreeCluster = () =>
+    m.deviceAddCustomCluster("genDeviceTempCfg", {
+        ID: 0x0002,
+        name: "genDeviceTempCfg",
+        attributes: {
+            currentTemperature: {ID: 0x0000, name: "currentTemperature", type: Zcl.DataType.INT16, min: -20000, max: 20000},
+        },
+        commands: {},
+        commandsResponse: {},
+    });
+
 export const definitions: DefinitionWithExtend[] = [
     {
         zigbeeModel: ["4566702", "4566703", "4512783", "4512784"],
@@ -1584,14 +1599,28 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Namron",
         description: "Zigbee smart plug 16A",
         ota: true,
-        extend: [m.onOff(), m.electricityMeter()],
+        extend: [
+            deviceTempCfgCentiDegreeCluster(),
+            m.deviceTemperature({
+                fzConvert: (model, msg, publish, options, meta) => {
+                    const value = msg.data.currentTemperature;
+                    if (value !== undefined) {
+                        utils.assertNumber(value);
+                        // Manufacturer ID 0x126A (4714) reports centi-degrees; older 0x1002 (4098) reports whole degrees.
+                        return {device_temperature: meta.device?.manufacturerID === 0x126a ? value / 100 : value};
+                    }
+                },
+            }),
+            m.onOff(),
+            m.electricityMeter(),
+        ],
     },
     {
         zigbeeModel: ["4512789"],
         model: "4512789",
         vendor: "Namron",
         description: "Zigbee smart plug 16A IP44",
-        extend: [m.deviceTemperature({scale: 100}), m.onOff(), m.electricityMeter()],
+        extend: [deviceTempCfgCentiDegreeCluster(), m.deviceTemperature({scale: 100}), m.onOff(), m.electricityMeter()],
     },
     {
         zigbeeModel: ["1402767"],
@@ -3263,6 +3292,8 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Simplify 1-2p relay (Zigbee / BT)",
         version: "0.0.1",
         extend: [
+            deviceTempCfgCentiDegreeCluster(),
+            m.deviceTemperature({scale: 100}),
             m.onOff(),
             m.electricityMeter({
                 power: {multiplier: 1, divisor: 1}, // W
