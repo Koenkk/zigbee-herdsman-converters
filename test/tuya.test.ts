@@ -1573,7 +1573,7 @@ describe("TS0201 _TZ3210_ncw88jfq humidity", () => {
         expect(await convert(616, 1, false)).toStrictEqual({humidity: 61.6});
         expect(await convert(623, 1)).toStrictEqual({humidity: 62.3});
         expect(await convert(5770, 1, true, "_TZ3210_ncw88jfq", "readResponse")).toBeUndefined();
-        // Other manufacturer
+        // Other TS0201 manufacturerName: 0xFFE4 has no effect
         expect(await convert(606, 1, true, "_TZ3000_isw9u95y")).toStrictEqual({humidity: 60.6});
     });
 });
