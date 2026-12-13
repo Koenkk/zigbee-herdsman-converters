@@ -12,6 +12,7 @@ import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
 import * as globalStore from "../lib/store";
 import * as tuya from "../lib/tuya";
+import {createTuyaLedColorSupport} from "../lib/tuyaLedColor";
 import type {DefinitionWithExtend, Expose, Fz, KeyValue, KeyValueAny, Tuya, Tz, Zh} from "../lib/types";
 import * as utils from "../lib/utils";
 import {addActionGroup, hasAlreadyProcessedMessage, isDummyDevice, postfixWithEndpointName} from "../lib/utils";
@@ -19,6 +20,7 @@ import * as zosung from "../lib/zosung";
 
 const NS = "zhc:tuya";
 const {tuyaLight, tuyaBase, tuyaMagicPacket, dpBinary, dpNumeric, dpEnumLookup, tuyaWeatherForecast} = tuya.modernExtend;
+const singleGangLedColorSupport = createTuyaLedColorSupport({datapoint: 107, gangCount: 1});
 
 const e = exposes.presets;
 const ea = exposes.access;
@@ -8676,8 +8678,11 @@ export const definitions: DefinitionWithExtend[] = [
             e.power(),
             e.power_on_behavior().withAccess(ea.STATE_SET),
             tuya.exposes.backlightModeOffOn().withAccess(ea.STATE_SET),
+            ...singleGangLedColorSupport.exposes,
         ],
         extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        fromZigbee: [singleGangLedColorSupport.fromZigbee],
+        toZigbee: [singleGangLedColorSupport.toZigbee],
         meta: {
             tuyaDatapoints: [
                 [1, "state", tuya.valueConverter.onOff],
