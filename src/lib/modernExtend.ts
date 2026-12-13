@@ -932,19 +932,19 @@ export function customTimeResponse(start: "1970_UTC" | "2000_LOCAL"): ModernExte
 /**
  * Some remotes (e.g. Lutron Aurora) read the `onOff` attribute from the bound device
  * (the coordinator with default bindings) when a button is pressed, and only send their command once that read is answered.
- * The answer is always "off", so the remote always sends its "on" command; toggling has to be handled by the automation.
- *
- * The reply can be disabled with the `onoff_read_response` option.
+ * The answer can be selected with the `onoff_read_response` option: `off` (default), `on`, or `disabled` (no answer).
+ * A constant answer makes the remote always send the same command so toggling has to be handled by the automation.
  */
 export function onOffReadResponse(): ModernExtend {
     const optionKey = "onoff_read_response";
     const storeKey = "onOffReadResponse";
 
     const option = e
-        .binary(optionKey, ea.SET, true, false)
+        .enum(optionKey, ea.SET, ["on", "off", "disabled"])
         .withDescription(
-            "Answer the 'onOff' attribute read that the device sends to the coordinator when a button is pressed. " +
-                "Without an answer the device often does not send its command. The answer is always 'off'. Enabled by default.",
+            "Answer to the 'onOff' attribute read that the device sends to the coordinator when a button is pressed. " +
+                "Without an answer the device often does not send its command. " +
+                "'off' (default) and 'on' answer with that state, 'disabled' does not answer.",
         );
 
     const onEvent: OnEvent.Handler[] = [
@@ -953,7 +953,9 @@ export function onOffReadResponse(): ModernExtend {
                 const {device} = event.data;
                 const previous = globalStore.getValue(device.ieeeAddr, storeKey);
 
-                if (event.data.options[optionKey] === false) {
+                const mode = event.data.options[optionKey] ?? "off";
+
+                if (mode === "disabled") {
                     if (previous !== undefined && device.customReadResponse === previous) {
                         device.customReadResponse = undefined;
                     }
@@ -968,7 +970,7 @@ export function onOffReadResponse(): ModernExtend {
                         frame.payload.some((i: {attrId: number}) => i.attrId === Zcl.Clusters.genOnOff.attributes.onOff.ID)
                     ) {
                         // XXX: we're replying to specific attribute, which could be incorrect (not based on the request attrIds)
-                        endpoint.readResponse("genOnOff", frame.header.transactionSequenceNumber, {onOff: 0}).catch((e) => {
+                        endpoint.readResponse("genOnOff", frame.header.transactionSequenceNumber, {onOff: mode === "on" ? 1 : 0}).catch((e) => {
                             logger.warning(`Custom onOff response failed for '${device.ieeeAddr}': ${e}`, NS);
                         });
 
