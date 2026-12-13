@@ -145,11 +145,12 @@ export const definitions: DefinitionWithExtend[] = [
     },
     {
         fingerprint: [
-            {modelID: "RGBW light ", manufacturerName: "Paulmann Licht GmbH ", softwareBuildID: "1218-0909", dateCode: "Jan 24 2019", priority: 1},
+            {modelID: "RGBW light ", manufacturerName: "Paulmann Licht GmbH ", softwareBuildID: "1218-0909", dateCode: "Jan 24 2019", priority: 1}, // 500.54
+            {modelID: "RGBW light ", manufacturerName: "Paulmann Licht GmbH ", softwareBuildID: "1218-0909", dateCode: "20160712", priority: 1}, // older Paulmann RGBW
         ],
-        model: "500.54",
+        model: "500.54", // subject to be changed, maybe to `RGB_CCT Light 2700-6500K`
         vendor: "Paulmann",
-        description: "SmartHome E27 Bulb Opal 7,5W 650lm, RGB and tuneable white 2700K-6500K",
+        description: "SmartHome Bulb RGB and tuneable white 2700K-6500K",
         extend: [
             m.identify(),
             m.light({powerOnBehavior: false, colorTemp: {range: [153, 370], startup: false}, color: {modes: ["xy", "hs"], enhancedHue: true}}),
