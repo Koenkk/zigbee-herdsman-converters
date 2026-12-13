@@ -1537,8 +1537,15 @@ describe("valueConverterBasic.divideBy", () => {
 });
 
 describe("TS0201 _TZ3210_ncw88jfq humidity", () => {
-    const convert = async (measuredValue: number, options: KeyValueAny, disableDefaultResponse = true, manufacturerName = "_TZ3210_ncw88jfq") => {
-        const device = mockDevice({modelID: "TS0201", manufacturerName, endpoints: [{ID: 1, inputClusters: ["msRelativeHumidity"]}]});
+    const convert = async (
+        measuredValue: number,
+        tuya0xffe4: number | undefined,
+        disableDefaultResponse = true,
+        manufacturerName = "_TZ3210_ncw88jfq",
+        type = "attributeReport",
+    ) => {
+        const attributes = tuya0xffe4 === undefined ? {} : {genBasic: {attributes: {[0xffe4]: tuya0xffe4}}};
+        const device = mockDevice({modelID: "TS0201", manufacturerName, endpoints: [{ID: 1, inputClusters: ["msRelativeHumidity"], attributes}]});
         const definition = await findByDevice(device);
         const converter = definition.fromZigbee.find((c) => c.cluster === "msRelativeHumidity");
         const msg = {
@@ -1546,22 +1553,27 @@ describe("TS0201 _TZ3210_ncw88jfq humidity", () => {
             endpoint: device.getEndpoint(1),
             device,
             meta: {frameControl: {disableDefaultResponse}},
-            type: "attributeReport",
+            type,
             cluster: "msRelativeHumidity",
         };
         // biome-ignore lint/suspicious/noExplicitAny: test message
-        return converter?.convert(definition, msg as any, () => {}, options, {state: {}, device, deviceExposesChanged: () => {}});
+        return converter?.convert(definition, msg as any, () => {}, {}, {state: {}, device, deviceExposesChanged: () => {}});
     };
 
     it("converts humidity", async () => {
-        const hundredths = {humidity_firmware_variant: "hundredths"};
-        expect(await convert(577, {})).toStrictEqual({humidity: 57.7});
-        expect(await convert(5770, hundredths)).toStrictEqual({humidity: 57.7});
-        expect(await convert(6, hundredths)).toStrictEqual({humidity: 65.6});
-        expect(await convert(3446, hundredths)).toStrictEqual({humidity: 100});
-        expect(await convert(620, hundredths, false)).toStrictEqual({humidity: 62});
-        expect(await convert(616, hundredths, false)).toStrictEqual({humidity: 61.6});
-        expect(await convert(623, hundredths)).toStrictEqual({humidity: 62.3});
-        expect(await convert(606, hundredths, true, "_TZ3000_isw9u95y")).toStrictEqual({humidity: 60.6});
+        // 0.1 % firmware (0xFFE4 = 0 or not known)
+        expect(await convert(577, undefined)).toStrictEqual({humidity: 57.7});
+        expect(await convert(577, 0)).toStrictEqual({humidity: 57.7});
+        expect(await convert(577, undefined, true, "_TZ3210_ncw88jfq", "readResponse")).toStrictEqual({humidity: 57.7});
+        // 0.01 % firmware (0xFFE4 = 1)
+        expect(await convert(5770, 1)).toStrictEqual({humidity: 57.7});
+        expect(await convert(6, 1)).toStrictEqual({humidity: 65.6});
+        expect(await convert(3446, 1)).toStrictEqual({humidity: 100});
+        expect(await convert(620, 1, false)).toStrictEqual({humidity: 62});
+        expect(await convert(616, 1, false)).toStrictEqual({humidity: 61.6});
+        expect(await convert(623, 1)).toStrictEqual({humidity: 62.3});
+        expect(await convert(5770, 1, true, "_TZ3210_ncw88jfq", "readResponse")).toBeUndefined();
+        // Other manufacturer
+        expect(await convert(606, 1, true, "_TZ3000_isw9u95y")).toStrictEqual({humidity: 60.6});
     });
 });

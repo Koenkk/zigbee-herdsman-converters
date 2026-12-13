@@ -1948,14 +1948,10 @@ const fzLocal = {
     // biome-ignore lint/style/useNamingConvention: ignored using `--suppress`
     TS0201_humidity: {
         ...fz.humidity,
-        options: [
-            e
-                .enum("humidity_firmware_variant", ea.SET, ["tenths", "hundredths"])
-                .withDescription("Only for _TZ3210_ncw88jfq: set to hundredths when humidity is missing or wrong above 65.5 % (default tenths)"),
-        ],
         convert: (model, msg, publish, options, meta) => {
-            if (meta.device.manufacturerName === "_TZ3210_ncw88jfq" && options.humidity_firmware_variant === "hundredths") {
-                // Firmware reports in 0.01 % steps (last digit 0) and overflows from 65.6 % (last digit 6, add 6554).
+            if (meta.device.manufacturerName === "_TZ3210_ncw88jfq" && msg.endpoint.clusters.genBasic?.attributes?.[0xffe4] === 1) {
+                // Firmware variant with Tuya genBasic attribute 0xFFE4 = 1 (reported by the device itself):
+                // reports in 0.01 % steps (last digit 0) and overflows from 65.6 % (last digit 6, add 6554).
                 // Fast changes are additionally reported in 0.1 % steps with disableDefaultResponse = false.
                 // Read response format is unknown, ignore them. https://github.com/zigpy/zha-device-handlers/issues/3097
                 if (msg.type !== "attributeReport") return;
