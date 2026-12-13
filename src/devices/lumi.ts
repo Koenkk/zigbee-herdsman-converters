@@ -536,9 +536,6 @@ function fp310DetectionRange(): ModernExtend {
 type C4Side = "left" | "right";
 type C4CoverCommand = "upOpen" | "downClose" | "stop";
 
-const c4Aimed = new Map<string, number>();
-const c4JustClosed = new Map<string, boolean>();
-const c4Displayed = new Map<string, number>();
 const c4Calibrating = new Map<string, boolean>();
 const c4CalibrationEnds = new Map<string, {open: boolean; closed: boolean}>();
 
@@ -618,56 +615,14 @@ async function c4Command(device: Zh.Device, side: C4Side, value: string): Promis
     const command = c4WireCommand(side, value, device);
     if (!command) return;
     await c4Endpoint(device, side).command("closuresWindowCovering", command, {});
-    const motion = value.toLowerCase();
-    if (motion === "open") c4Aimed.set(c4AimKey(device, side), 100);
-    if (motion === "close") c4Aimed.set(c4AimKey(device, side), 0);
-    if (motion !== "stop") c4WatchPosition(device, side);
+    if (value.toLowerCase() !== "stop") c4WatchPosition(device, side);
 }
 
 async function c4Position(device: Zh.Device, side: C4Side, value: unknown): Promise<void> {
-    const endpoint = c4Endpoint(device, side);
     const ui = Math.max(0, Math.min(100, Number(value)));
-    // A position percentage from the closed stop runs the reversed motor past that limit.
-    if (c4Reversed(device, side)) {
-        const key = c4AimKey(device, side);
-        const reported = c4Displayed.get(key);
-        const current = reported !== undefined ? reported : c4Aimed.has(key) ? c4Aimed.get(key) : 0;
-        // 0 and 100 have to run to the calibrated stop. A timed move stops early, then the
-        // next request for that end is skipped while the panel is still part way.
-        if (ui === 0) {
-            await c4Command(device, side, "CLOSE");
-            c4JustClosed.set(key, true);
-            return;
-        }
-        if (ui === 100) {
-            await c4Command(device, side, "OPEN");
-            c4JustClosed.set(key, false);
-            return;
-        }
-        if (current !== undefined && Math.abs(ui - current) < 1) return;
-        if (c4JustClosed.get(key)) {
-            if (current !== undefined && ui <= current) return;
-            const command = c4WireCommand(side, "OPEN", device);
-            if (!command) return;
-            await endpoint.command("closuresWindowCovering", command, {});
-            await sleep(1500);
-            await endpoint.command("closuresWindowCovering", "stop", {});
-            c4JustClosed.set(key, false);
-            c4WatchPosition(device, side);
-            return;
-        }
-        const opening = current === undefined || ui > current;
-        if (!opening && (current ?? 0) <= 0) return;
-        const command = c4WireCommand(side, opening ? "OPEN" : "CLOSE", device);
-        if (!command) return;
-        const ms = Math.min(4000, Math.max(1000, Math.abs(ui - (current ?? 0)) * 40));
-        await endpoint.command("closuresWindowCovering", command, {});
-        await sleep(ms);
-        await endpoint.command("closuresWindowCovering", "stop", {});
-        c4WatchPosition(device, side);
-        return;
-    }
-    await endpoint.command("closuresWindowCovering", "goToLiftPercentage", {percentageliftvalue: ui});
+    // The reversed motor's position command uses its raw scale: 0 is open, 100 is closed.
+    const wire = c4Reversed(device, side) ? 100 - ui : ui;
+    await c4Endpoint(device, side).command("closuresWindowCovering", "goToLiftPercentage", {percentageliftvalue: wire});
     c4WatchPosition(device, side);
 }
 
@@ -682,7 +637,6 @@ const fzC4Position = {
         // The reversed motor reports 0 at fully open and 100 at fully closed.
         const position = c4Reversed(meta.device, side) ? 100 - raw : raw;
         // A cover group treats CLOSE as fully closed. Any position above 0 is open.
-        c4Displayed.set(`${meta.device.ieeeAddr}:${msg.endpoint.ID}`, position);
         // Home Assistant disables Open at 100% and Close at 0%. During calibration
         // the ends are not known yet, so keep both buttons available.
         if (c4Calibrating.get(c4AimKey(meta.device, side))) {
@@ -758,23 +712,13 @@ const tzC4Calibration: Tz.Converter = {
         );
         const remembered = c4AimKey(device, side);
         if (value === "reset") {
-            c4Aimed.delete(remembered);
-            c4JustClosed.delete(remembered);
             c4CalibrationEnds.set(remembered, {open: false, closed: false});
             c4Calibrating.set(remembered, true);
             return c4Result(meta, side, {position: 50, state: "STOP"});
         }
         const ends = c4CalibrationEnds.get(remembered) ?? {open: false, closed: false};
-        if (value === "start") {
-            c4Aimed.set(remembered, 100);
-            c4JustClosed.set(remembered, false);
-            ends.open = true;
-        }
-        if (value === "end") {
-            c4Aimed.set(remembered, 0);
-            c4JustClosed.set(remembered, true);
-            ends.closed = true;
-        }
+        if (value === "start") ends.open = true;
+        if (value === "end") ends.closed = true;
         c4CalibrationEnds.set(remembered, ends);
         c4Calibrating.set(remembered, !(ends.open && ends.closed));
         if (c4Calibrating.get(remembered)) return c4Result(meta, side, {position: 50, state: "STOP"});
