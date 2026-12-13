@@ -12710,7 +12710,8 @@ export const definitions: DefinitionWithExtend[] = [
                 .withSetpoint("current_heating_setpoint", 5, 45, 0.5, ea.STATE_SET)
                 .withLocalTemperature(ea.STATE)
                 .withPreset(["schedule", "holiday", "manual", "comfort", "eco"])
-                .withSystemMode(["off", "heat"], ea.STATE)
+                .withSystemMode(["heat"], ea.STATE)
+                .withRunningState(["idle", "heat"], ea.STATE)
                 .withLocalTemperatureCalibration(-12, 12, 1, ea.STATE_SET),
             ...tuya.exposes.scheduleAllDays(ea.STATE_SET, "HH:MM/C HH:MM/C HH:MM/C HH:MM/C HH:MM/C HH:MM/C"),
             e.holiday_temperature().withValueMin(5).withValueMax(45),
@@ -12767,11 +12768,13 @@ export const definitions: DefinitionWithExtend[] = [
                 [47, "local_temperature_calibration", tuya.valueConverter.raw],
                 [
                     49,
-                    "system_mode",
-                    tuya.valueConverterBasic.lookup({
-                        off: tuya.enum(0),
-                        heat: tuya.enum(1),
-                    }),
+                    null,
+                    {
+                        from: (v: number) => ({
+                            running_state: v === 0 ? "heat" : "idle",
+                            system_mode: "heat",
+                        }),
+                    },
                 ],
             ],
         },
