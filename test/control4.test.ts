@@ -119,3 +119,90 @@ describe("Control4 SR260", () => {
         ]);
     });
 });
+
+describe("Control4 SR260 screen", () => {
+    // The bytes a zclCommand call puts on the air, as the remote reads them, with the sequence number masked.
+    const sent = (zclCommand: ReturnType<typeof vi.fn>) =>
+        zclCommand.mock.calls.map(([cluster, command, payload, options]) =>
+            Zcl.Frame.create(
+                Zcl.FrameType.GLOBAL,
+                Zcl.Direction.CLIENT_TO_SERVER,
+                options.disableDefaultResponse,
+                undefined,
+                options.transactionSequenceNumber,
+                command,
+                cluster,
+                payload,
+                {},
+                options.reservedBits,
+            )
+                .toBuffer()
+                .toString("latin1")
+                .replace(/^0(.)[0-9a-f]{4}/, "0$1####"),
+        );
+
+    it("sends its rows, messages, beep and screen settings", async () => {
+        const {device, definition} = await sr260();
+        const zclCommand = vi.spyOn(device.getEndpoint(1), "zclCommand").mockResolvedValue(undefined);
+        const tz = (key: string) => definition.toZigbee.find((c) => c.key?.includes(key));
+        const meta = (key: string, state = {}) => ({device, state, message: {}, mapped: definition}) as never;
+        const set = (key: string, value: unknown, state = {}) => tz(key)?.convertSet?.(device.getEndpoint(1), key, value, meta(key, state));
+        expect(await set("room_name", "Den")).toStrictEqual({state: {room_name: "Den"}});
+        await set("active_source", "Radio", {room_name: "Den"});
+        await set("message", 'Hi "there"');
+        await set("beep", 3);
+        expect(await set("screen_brightness", 100)).toStrictEqual({state: {screen_brightness: 100}});
+        await tz("awake_time")?.convertGet?.(device.getEndpoint(1), "awake_time", meta("awake_time"));
+        expect(sent(zclCommand)).toStrictEqual([
+            '0s#### c4.ln.ri "Den" ""\r\n',
+            '0s#### c4.ln.ri "Den" "Radio"\r\n',
+            '0i#### c4.ln.dm 05 "Hi there"\r\n',
+            "0i#### c4.zr.fr 01 03\r\n",
+            "0s#### c4.zr.blb 64\r\n",
+            "0g#### c4.zr.st\r\n",
+        ]);
+        const fzRaw = definition.fromZigbee.find((c) => c.type.includes("raw"));
+        const msg = {
+            data: text("0r0207 000 c4.zr.st 0f"),
+            endpoint: device.getEndpoint(0xc5),
+            device,
+            type: "raw",
+            meta: {},
+        } as unknown as Fz.Message;
+        expect(await fzRaw?.convert(definition, msg, () => {}, {}, {state: {}, device} as unknown as Fz.Meta)).toStrictEqual({awake_time: 15});
+    });
+
+    it("puts the clock and rows back when it reads the identity after a rejoin", async () => {
+        const {device, definition} = await sr260();
+        device.meta.c4Coordinator = COORDINATOR;
+        vi.spyOn(device, "save").mockImplementation(() => {});
+        const zclCommand = vi.spyOn(device.getEndpoint(1), "zclCommand").mockResolvedValue(undefined);
+        vi.spyOn(device.getEndpoint(2), "readResponse").mockResolvedValue(undefined);
+        await definition.toZigbee
+            .find((c) => c.key?.includes("room_name"))
+            ?.convertSet?.(device.getEndpoint(1), "room_name", "Den", {
+                device,
+                state: {active_source: "Radio"},
+                message: {},
+                mapped: definition,
+            } as never);
+        await definition.onEvent?.({type: "start", data: {device, state: {}, options: {}, deviceExposesChanged: () => {}}});
+        zclCommand.mockClear();
+        const read = Zcl.Frame.create(
+            0,
+            0,
+            false,
+            undefined,
+            0x75,
+            "read",
+            "genPowerCfg",
+            [8, 9, 10].map((attrId) => ({attrId})),
+            {},
+        );
+        expect(device.customReadResponse?.(read, device.getEndpoint(2))).toBe(true);
+        await vi.waitFor(() => expect(zclCommand).toHaveBeenCalledTimes(2));
+        const lines = sent(zclCommand);
+        expect(lines[0]).toMatch(/^0s#### c4\.zr\.tm [0-9a-f]{2} [0-9a-f]{2} [0-9a-f]{2} 01\r\n$/);
+        expect(lines[1]).toBe('0s#### c4.ln.ri "Den" "Radio"\r\n');
+    });
+});

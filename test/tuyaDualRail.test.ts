@@ -467,6 +467,26 @@ describe("TS0301 dual rail", () => {
         expect(vi.mocked(endpoint.command).mock.calls[1][2]).toEqual({seq: 1, dpValues: [{dp: 101, datatype: 2, data: Buffer.from([0, 0, 0, 37])}]});
     });
 
+    it.each([
+        {position_top: 21, position_bottom: 63},
+        {position_bottom: 63, position_top: 21},
+    ])("submits both Yooksmart commands before the first resolves: %j", async (message) => {
+        const {endpoint, set} = await setup("Yooksmart");
+        const first = Promise.withResolvers<void>();
+        vi.mocked(endpoint.command).mockReturnValueOnce(first.promise);
+        const pending = set(message);
+        try {
+            await vi.waitFor(() => expect(endpoint.command).toHaveBeenCalledTimes(2));
+            expect(vi.mocked(endpoint.command).mock.calls.map((call) => call[2])).toEqual([
+                {seq: 1, dpValues: [{dp: 2, datatype: 2, data: Buffer.from([0, 0, 0, 21])}]},
+                {seq: 1, dpValues: [{dp: 101, datatype: 2, data: Buffer.from([0, 0, 0, 37])}]},
+            ]);
+        } finally {
+            first.resolve();
+            await pending;
+        }
+    });
+
     it("allows concurrent independent rail targets without waiting for arrival reports", async () => {
         const {endpoint, set} = await setup();
         let acknowledge: () => void;
