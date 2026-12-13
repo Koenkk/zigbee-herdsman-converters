@@ -8,7 +8,7 @@ import type {ManuSpecificLumi} from "../lib/lumi";
 import * as lumi from "../lib/lumi";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
-import type {DefinitionWithExtend, KeyValueAny, ModernExtend, Tz, Zh} from "../lib/types";
+import type {DefinitionWithExtend, Fz, KeyValueAny, ModernExtend, Tz, Zh} from "../lib/types";
 import * as utils from "../lib/utils";
 import {assertNumber, sleep} from "../lib/utils";
 
@@ -532,6 +532,272 @@ function fp310DetectionRange(): ModernExtend {
         ],
     };
 }
+
+type C4Side = "left" | "right";
+type C4CoverCommand = "upOpen" | "downClose" | "stop";
+
+const c4Aimed = new Map<string, number>();
+const c4JustClosed = new Map<string, boolean>();
+const c4Displayed = new Map<string, number>();
+const c4Calibrating = new Map<string, boolean>();
+const c4CalibrationEnds = new Map<string, {open: boolean; closed: boolean}>();
+
+function c4EndpointId(side: C4Side): number {
+    return side === "left" ? 2 : 3;
+}
+
+function c4SideFromEndpoint(endpointId: number): C4Side | undefined {
+    if (endpointId === 2) return "left";
+    if (endpointId === 3) return "right";
+    return undefined;
+}
+
+function c4AimKey(device: Zh.Device, side: C4Side): string {
+    return `${device.ieeeAddr}:${c4EndpointId(side)}`;
+}
+
+function c4Endpoint(device: Zh.Device, side: C4Side): Zh.Endpoint {
+    const endpoint = device.getEndpoint(c4EndpointId(side));
+    if (!endpoint) throw new Error(`DSKDJ11LM has no endpoint ${c4EndpointId(side)}`);
+    return endpoint;
+}
+
+function c4Reversed(device: Zh.Device, side: C4Side): boolean {
+    return side === "right" && !!device.meta?.reverse_right;
+}
+
+function c4SideFromCommand(key: string, meta: Tz.Meta): C4Side | undefined {
+    if (meta.endpoint_name === "left" || meta.endpoint_name === "right") return meta.endpoint_name;
+    const match = key.match(/_(left|right)$/);
+    if (match?.[1] === "left" || match?.[1] === "right") return match[1];
+    return undefined;
+}
+
+// Zigbee2MQTT adds the endpoint suffix when endpoint_name is set.
+function c4Result(meta: Tz.Meta, side: C4Side, payload: KeyValueAny): Tz.ConvertSetResult {
+    if (meta.endpoint_name) return {state: payload};
+    const prefixed: KeyValueAny = {};
+    for (const [name, value] of Object.entries(payload)) prefixed[`${name}_${side}`] = value;
+    return {state: prefixed};
+}
+
+function c4WireCommand(side: C4Side, value: string, device: Zh.Device): C4CoverCommand | undefined {
+    const commands: Record<string, C4CoverCommand> = {
+        OPEN: "upOpen",
+        CLOSE: "downClose",
+        STOP: "stop",
+        open: "upOpen",
+        close: "downClose",
+        stop: "stop",
+    };
+    let command = commands[value];
+    if (c4Reversed(device, side) && command === "upOpen") command = "downClose";
+    else if (c4Reversed(device, side) && command === "downClose") command = "upOpen";
+    return command;
+}
+
+async function c4ReadPosition(device: Zh.Device, side: C4Side): Promise<void> {
+    await c4Endpoint(device, side).read("closuresWindowCovering", ["currentPositionLiftPercentage"]);
+}
+
+function c4WatchPosition(device: Zh.Device, side: C4Side): void {
+    const run = async () => {
+        for (let i = 0; i < 8; i++) {
+            await sleep(500);
+            try {
+                await c4ReadPosition(device, side);
+            } catch {
+                // The motor often ignores a position read while it is moving.
+            }
+        }
+    };
+    void run();
+}
+
+async function c4Command(device: Zh.Device, side: C4Side, value: string): Promise<void> {
+    const command = c4WireCommand(side, value, device);
+    if (!command) return;
+    await c4Endpoint(device, side).command("closuresWindowCovering", command, {});
+    const motion = value.toLowerCase();
+    if (motion === "open") c4Aimed.set(c4AimKey(device, side), 100);
+    if (motion === "close") c4Aimed.set(c4AimKey(device, side), 0);
+    if (motion !== "stop") c4WatchPosition(device, side);
+}
+
+async function c4Position(device: Zh.Device, side: C4Side, value: unknown): Promise<void> {
+    const endpoint = c4Endpoint(device, side);
+    const ui = Math.max(0, Math.min(100, Number(value)));
+    // A position percentage from the closed stop runs the reversed motor past that limit.
+    if (c4Reversed(device, side)) {
+        const key = c4AimKey(device, side);
+        const reported = c4Displayed.get(key);
+        const current = reported !== undefined ? reported : c4Aimed.has(key) ? c4Aimed.get(key) : 0;
+        // 0 and 100 have to run to the calibrated stop. A timed move stops early, then the
+        // next request for that end is skipped while the panel is still part way.
+        if (ui === 0) {
+            await c4Command(device, side, "CLOSE");
+            c4JustClosed.set(key, true);
+            return;
+        }
+        if (ui === 100) {
+            await c4Command(device, side, "OPEN");
+            c4JustClosed.set(key, false);
+            return;
+        }
+        if (current !== undefined && Math.abs(ui - current) < 1) return;
+        if (c4JustClosed.get(key)) {
+            if (current !== undefined && ui <= current) return;
+            const command = c4WireCommand(side, "OPEN", device);
+            if (!command) return;
+            await endpoint.command("closuresWindowCovering", command, {});
+            await sleep(1500);
+            await endpoint.command("closuresWindowCovering", "stop", {});
+            c4JustClosed.set(key, false);
+            c4WatchPosition(device, side);
+            return;
+        }
+        const opening = current === undefined || ui > current;
+        if (!opening && (current ?? 0) <= 0) return;
+        const command = c4WireCommand(side, opening ? "OPEN" : "CLOSE", device);
+        if (!command) return;
+        const ms = Math.min(4000, Math.max(1000, Math.abs(ui - (current ?? 0)) * 40));
+        await endpoint.command("closuresWindowCovering", command, {});
+        await sleep(ms);
+        await endpoint.command("closuresWindowCovering", "stop", {});
+        c4WatchPosition(device, side);
+        return;
+    }
+    await endpoint.command("closuresWindowCovering", "goToLiftPercentage", {percentageliftvalue: ui});
+    c4WatchPosition(device, side);
+}
+
+const fzC4Position = {
+    cluster: "closuresWindowCovering",
+    type: ["attributeReport", "readResponse"],
+    convert: (_model, msg, _publish, _options, meta) => {
+        const raw = msg.data.currentPositionLiftPercentage;
+        if (typeof raw !== "number" || raw > 100) return;
+        const side = c4SideFromEndpoint(msg.endpoint.ID);
+        if (!side) return;
+        // The reversed motor reports 0 at fully open and 100 at fully closed.
+        const position = c4Reversed(meta.device, side) ? 100 - raw : raw;
+        // A cover group treats CLOSE as fully closed. Any position above 0 is open.
+        c4Displayed.set(`${meta.device.ieeeAddr}:${msg.endpoint.ID}`, position);
+        // Home Assistant disables Open at 100% and Close at 0%. During calibration
+        // the ends are not known yet, so keep both buttons available.
+        if (c4Calibrating.get(c4AimKey(meta.device, side))) {
+            return {[`position_${side}`]: 50, [`state_${side}`]: "STOP"};
+        }
+        return {[`position_${side}`]: position, [`state_${side}`]: position === 0 ? "CLOSE" : "OPEN"};
+    },
+} satisfies Fz.Converter<"closuresWindowCovering", undefined, ["attributeReport", "readResponse"]>;
+
+// Home Assistant only uses an expose named motor_state for the cover movement.
+// lumiCurtainStatus publishes `status` and does not ignore the side endpoints.
+const fzC4MotorState = {
+    cluster: "manuSpecificLumi",
+    type: ["attributeReport", "readResponse"],
+    convert: (_model, msg) => {
+        const value = msg.data[0x0421];
+        if (typeof value !== "number" || msg.endpoint.ID !== 1) return;
+        const motorState = {0: "Closing", 1: "Opening", 2: "Stopped", 3: "Blocked"}[value];
+        if (motorState) return {motor_state: motorState};
+        return undefined;
+    },
+} satisfies Fz.Converter<"manuSpecificLumi", ManuSpecificLumi, ["attributeReport", "readResponse"]>;
+
+const tzC4Move: Tz.Converter = {
+    key: ["state", "state_left", "state_right"],
+    convertSet: async (_entity, key, value, meta) => {
+        const device = meta.device;
+        const side = c4SideFromCommand(key, meta);
+        if (!device || !side || typeof value !== "string") return;
+        await c4Command(device, side, value);
+        const motion = value.toUpperCase();
+        if (motion === "STOP") return;
+        if (c4Calibrating.get(c4AimKey(device, side))) return c4Result(meta, side, {position: 50, state: "STOP"});
+        return c4Result(meta, side, {position: motion === "OPEN" ? 100 : 0, state: motion});
+    },
+};
+
+const tzC4Position: Tz.Converter = {
+    key: ["position", "position_left", "position_right"],
+    convertSet: async (_entity, key, value, meta) => {
+        const device = meta.device;
+        const side = c4SideFromCommand(key, meta);
+        if (!device || !side) return;
+        await c4Position(device, side, value);
+        if (c4Calibrating.get(c4AimKey(device, side))) return c4Result(meta, side, {position: 50, state: "STOP"});
+        return c4Result(meta, side, {position: Number(value)});
+    },
+    convertGet: async (_entity, key, meta) => {
+        const device = meta.device;
+        const side = c4SideFromCommand(key, meta);
+        if (!device || !side) return;
+        await c4ReadPosition(device, side);
+    },
+};
+
+const tzC4Calibration: Tz.Converter = {
+    key: ["calibration", "calibration_left", "calibration_right"],
+    convertSet: async (_entity, key, value, meta) => {
+        const device = meta.device;
+        const side = c4SideFromCommand(key, meta);
+        if (!device || !side || typeof value !== "string") return;
+        const reversed = c4Reversed(device, side);
+        // 0x01 is the motor's open end and 0x02 is its closed end. Reverse right
+        // flips that direction, so start and end are swapped. Unswapped, the motor
+        // stores the window as the open end, refuses Open, and runs Close past it.
+        const lookup: Record<string, number> = {start: reversed ? 0x02 : 0x01, end: reversed ? 0x01 : 0x02, reset: 0x00};
+        const code = lookup[value];
+        if (code === undefined) return;
+        await c4Endpoint(device, side).write<"manuSpecificLumi", ManuSpecificLumi>(
+            "manuSpecificLumi",
+            {[0x0407]: {value: code, type: 0x20}},
+            {manufacturerCode: lumi.manufacturerCode, disableDefaultResponse: true},
+        );
+        const remembered = c4AimKey(device, side);
+        if (value === "reset") {
+            c4Aimed.delete(remembered);
+            c4JustClosed.delete(remembered);
+            c4CalibrationEnds.set(remembered, {open: false, closed: false});
+            c4Calibrating.set(remembered, true);
+            return c4Result(meta, side, {position: 50, state: "STOP"});
+        }
+        const ends = c4CalibrationEnds.get(remembered) ?? {open: false, closed: false};
+        if (value === "start") {
+            c4Aimed.set(remembered, 100);
+            c4JustClosed.set(remembered, false);
+            ends.open = true;
+        }
+        if (value === "end") {
+            c4Aimed.set(remembered, 0);
+            c4JustClosed.set(remembered, true);
+            ends.closed = true;
+        }
+        c4CalibrationEnds.set(remembered, ends);
+        c4Calibrating.set(remembered, !(ends.open && ends.closed));
+        if (c4Calibrating.get(remembered)) return c4Result(meta, side, {position: 50, state: "STOP"});
+        return c4Result(meta, side, {
+            position: value === "start" ? 100 : 0,
+            state: value === "start" ? "OPEN" : "CLOSE",
+        });
+    },
+};
+
+const tzC4ReverseRight: Tz.Converter = {
+    key: ["reverse_right"],
+    convertSet: (entity, key, value, meta) => {
+        const device = meta.device;
+        if (!device) return;
+        device.meta.reverse_right = value;
+        device.save();
+        return {state: {reverse_right: value}};
+    },
+    convertGet: (entity, key, meta) => {
+        return Promise.resolve({state: {reverse_right: !!meta.device?.meta?.reverse_right}});
+    },
+};
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -3259,32 +3525,52 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
+        // The first converter was proposed by hippoxd91 in Koenkk/zigbee2mqtt#30985 and was closed without being merged.
         zigbeeModel: ["lumi.curtain.acn010"],
         model: "DSKDJ11LM",
         vendor: "Aqara",
         description: "Curtain motor C4",
+        fromZigbee: [fzC4Position, fzC4MotorState],
+        toZigbee: [tzC4Move, tzC4Position, tzC4Calibration, tzC4ReverseRight],
+        exposes: [
+            e.cover_position().withEndpoint("left"),
+            e.cover_position().withEndpoint("right"),
+            e
+                .enum("calibration", ea.SET, ["start", "end", "reset"])
+                .withDescription("Calibrate the position limits: start = fully open, end = fully closed")
+                .withEndpoint("left"),
+            e
+                .enum("calibration", ea.SET, ["start", "end", "reset"])
+                .withDescription("Calibrate the position limits: start = fully open, end = fully closed")
+                .withEndpoint("right"),
+            e.enum("motor_state", ea.STATE, ["Opening", "Closing", "Stopped", "Blocked"]).withDescription("Current motor state"),
+            e
+                .binary("reverse_right", ea.STATE_SET, true, false)
+                .withDescription("Open, Close, and the position slider are backwards on the right motor")
+                .withCategory("config"),
+        ],
         extend: [
             lumi.modernExtend.addManuSpecificLumiCluster(),
             m.deviceEndpoints({endpoints: {left: 2, right: 3}}),
-            m.windowCovering({controls: ["lift"], coverInverted: true, endpointNames: ["left", "right"]}),
-            ...["left", "right"].map((endpointName) =>
-                m.enumLookup<"manuSpecificLumi", ManuSpecificLumi>({
-                    name: "limits_calibration",
-                    lookup: {start: 1, end: 2, reset: 0},
-                    cluster: "manuSpecificLumi",
-                    attribute: {ID: 0x0407, type: 0x20},
-                    description: "Calibrate the position limits: start = fully open, end = fully closed",
-                    zigbeeCommandOptions: {manufacturerCode: lumi.manufacturerCode},
-                    access: "SET",
-                    endpointName,
-                    entityCategory: "config",
-                }),
-            ),
-            lumiCurtainCalibrated({endpointName: ["left", "right"]}),
-            lumiCurtainSpeed(),
-            lumiCurtainStatus(),
             lumiCurtainManualOpenClose(),
+            lumiCurtainSpeed(),
+            lumiCurtainCalibrated({endpointName: ["left", "right"]}),
         ],
+        configure: async (device, coordinatorEndpoint) => {
+            for (const endpointId of [1, 2, 3]) {
+                const endpoint = device.getEndpoint(endpointId);
+                if (!endpoint) continue;
+                await endpoint.bind("closuresWindowCovering", coordinatorEndpoint);
+                await endpoint.configureReporting("closuresWindowCovering", [
+                    {
+                        attribute: "currentPositionLiftPercentage",
+                        minimumReportInterval: 1,
+                        maximumReportInterval: 65000,
+                        reportableChange: 1,
+                    },
+                ]);
+            }
+        },
     },
     {
         zigbeeModel: ["lumi.curtain.acn018"],
