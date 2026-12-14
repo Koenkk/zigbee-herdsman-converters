@@ -466,6 +466,11 @@ export const definitions: DefinitionWithExtend[] = [
                 manufacturerName: "Paulmann Licht GmbH",
                 softwareBuildID: "PIIC51109",
             },
+            {
+                modelID: "RGBWW",
+                manufacturerName: "Paulmann Licht GmbH",
+                softwareBuildID: "PIIC5120",
+            },
         ],
         model: "291.46",
         vendor: "Paulmann",
