@@ -12197,23 +12197,23 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "EFEKTA",
         description: "Automatic smart air freshener.",
         extend: [
-            onOff({
+            m.onOff({
                 powerOnBehavior: false,
                 configureReporting: false,
             }),
-            illuminance({
+            m.illuminance({
                 illuminance_raw: true,
                 access: "STATE",
                 reporting: false,
             }),
-            battery({
+            m.battery({
                 percentage: true,
                 lowStatus: true,
                 voltage: true,
                 percentageReporting: false,
                 voltageReporting: false,
             }),
-            numeric({
+            m.numeric({
                 name: "freshener_interval",
                 unit: "min",
                 valueMin: 5,
@@ -12223,7 +12223,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Setting the sensor freshener_interval in minutes, by default 30 minutes",
                 access: "STATE_SET",
             }),
-            binary({
+            m.binary({
                 name: "double_zilch",
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
@@ -12232,7 +12232,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Вouble zilch",
                 access: "STATE_SET",
             }),
-            binary({
+            m.binary({
                 name: "automatic_mode_by_time",
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
@@ -12241,7 +12241,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Enabling automatic mode by time",
                 access: "STATE_SET",
             }),
-            binary({
+            m.binary({
                 name: "automatic_mode_by_light",
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
@@ -12250,7 +12250,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Enabling automatic mode by light",
                 access: "STATE_SET",
             }),
-            binary({
+            m.binary({
                 name: "illuminance_report",
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
@@ -12259,7 +12259,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Enabling light reporting",
                 access: "STATE_SET",
             }),
-            numeric({
+            m.numeric({
                 name: "illuminance_border",
                 cluster: "msIlluminanceMeasurement",
                 attribute: {ID: 0x0390, type: 0x21},
@@ -12268,7 +12268,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Light level border",
                 access: "STATE_SET",
             }),
-            binary({
+            m.binary({
                 name: "aerosol_can_replacing",
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
@@ -12277,7 +12277,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Replacing the air freshener can",
                 access: "STATE_SET",
             }),
-            numeric({
+            m.numeric({
                 name: "aerosol_can_triger_counting",
                 cluster: "genPowerCfg",
                 attribute: {ID: 0x0294, type: 0x21},
@@ -12285,7 +12285,7 @@ export const definitions: DefinitionWithExtend[] = [
                 access: "STATE_GET",
                 reporting: false,
             }),
-            numeric({
+            m.numeric({
                 name: "aerosol_can_capasity",
                 cluster: "genPowerCfg",
                 attribute: {ID: 0x0292, type: 0x20},
@@ -12293,7 +12293,7 @@ export const definitions: DefinitionWithExtend[] = [
                 access: "STATE_GET",
                 reporting: false,
             }),
-            binary({
+            m.binary({
                 name: "night_mode_onoff",
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
@@ -12302,7 +12302,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Night mode",
                 access: "STATE_SET",
             }),
-            numeric({
+            m.numeric({
                 name: "night_mode_on",
                 unit: "Hr",
                 valueMin: 0,
@@ -12312,7 +12312,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Night mode activation time",
                 access: "STATE_SET",
             }),
-            numeric({
+            m.numeric({
                 name: "night_mode_off",
                 unit: "Hr",
                 valueMin: 0,
