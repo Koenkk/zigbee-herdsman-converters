@@ -12202,7 +12202,6 @@ export const definitions: DefinitionWithExtend[] = [
                 configureReporting: false,
             }),
             m.illuminance({
-                illuminance_raw: true,
                 access: "STATE",
                 reporting: false,
             }),
