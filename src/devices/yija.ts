@@ -2,10 +2,19 @@ import * as exposes from "../lib/exposes";
 import * as tuya from "../lib/tuya";
 import type {DefinitionWithExtend, Tuya} from "../lib/types";
 
+// Device datapoint specification shared by YIJA: https://github.com/zhao00111/yija-zigbee2mqtt
+// The device support and display workarounds are contributed with permission from YIJA.
 const e = exposes.presets;
 const ea = exposes.access;
 
-const language = tuya.valueConverterBasic.lookup({English: tuya.enum(0), French: tuya.enum(1), Spain: tuya.enum(2), Portugal: tuya.enum(3), Russia: tuya.enum(4), Lithuania: tuya.enum(5)});
+const language = tuya.valueConverterBasic.lookup({
+    English: tuya.enum(0),
+    French: tuya.enum(1),
+    Spain: tuya.enum(2),
+    Portugal: tuya.enum(3),
+    Russia: tuya.enum(4),
+    Lithuania: tuya.enum(5),
+});
 const mode = tuya.valueConverterBasic.lookup({switch: tuya.enum(0), scene: tuya.enum(1), dimmer: tuya.enum(2), curtain: tuya.enum(3)});
 const powerOnBehavior = tuya.valueConverterBasic.lookup({off: tuya.enum(0), on: tuya.enum(1), memory: tuya.enum(2)});
 const sceneValue = tuya.valueConverterBasic.lookup({scene: tuya.enum(0)});
@@ -136,8 +145,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withValueMax(43200)
                 .withValueStep(1)
                 .withDescription("Switch 4 countdown"),
-            e.enum("language", ea.STATE_SET, ["English", "French", "Spain", "Portugal", "Russia", "Lithuania"])
-                .withDescription("Language settings"),
+            e.enum("language", ea.STATE_SET, ["English", "French", "Spain", "Portugal", "Russia", "Lithuania"]).withDescription("Language settings"),
             e.binary("time_display", ea.STATE_SET, "ON", "OFF").withDescription("Time display switch"),
             e.text("scene_id_group_id", ea.STATE_SET).withDescription("Standard scene"),
             e.enum("mode", ea.STATE_SET, ["switch", "scene", "dimmer", "curtain"]).withEndpoint("l1").withDescription("Mode 1"),
@@ -154,7 +162,18 @@ export const definitions: DefinitionWithExtend[] = [
             e.enum("power_on_behavior", ea.STATE_SET, ["off", "on", "memory"]).withEndpoint("l3").withDescription("Switch 3 power-on behavior"),
             e.enum("power_on_behavior", ea.STATE_SET, ["off", "on", "memory"]).withEndpoint("l4").withDescription("Switch 4 power-on behavior"),
             e.binary("backlight", ea.STATE_SET, "ON", "OFF").withDescription("Backlight switch 1"),
-            e.enum("scene_switch", ea.STATE_SET, ["switch_1", "switch_2", "switch_3", "switch_4", "switch_5", "switch_6", "switch_7", "switch_8", "switch_9"])
+            e
+                .enum("scene_switch", ea.STATE_SET, [
+                    "switch_1",
+                    "switch_2",
+                    "switch_3",
+                    "switch_4",
+                    "switch_5",
+                    "switch_6",
+                    "switch_7",
+                    "switch_8",
+                    "switch_9",
+                ])
                 .withDescription("Button"),
             e.text("name", ea.SET).withEndpoint("l1").withDescription("Switch 1 name"),
             e.text("name", ea.SET).withEndpoint("l2").withDescription("Switch 2 name"),
@@ -181,8 +200,28 @@ export const definitions: DefinitionWithExtend[] = [
             e.binary("light_switch", ea.STATE_SET, "ON", "OFF").withEndpoint("l3").withDescription("Dimmer 3"),
             e.binary("light_switch", ea.STATE_SET, "ON", "OFF").withEndpoint("l4").withDescription("Dimmer 4"),
             e.binary("radar", ea.STATE_SET, "ON", "OFF").withDescription("Radar switch"),
-            e.action(["scene_1", "scene_2", "scene_3", "scene_4", "group_1", "group_2", "group_3", "group_4", "group_5", "group_6", "group_7", "group_8", "group_9"]),
-            e.numeric("temperature_0", ea.STATE_SET).withValueMin(-65).withValueMax(99).withValueStep(1).withUnit("°C").withDescription("Current temperature"),
+            e.action([
+                "scene_1",
+                "scene_2",
+                "scene_3",
+                "scene_4",
+                "group_1",
+                "group_2",
+                "group_3",
+                "group_4",
+                "group_5",
+                "group_6",
+                "group_7",
+                "group_8",
+                "group_9",
+            ]),
+            e
+                .numeric("temperature_0", ea.STATE_SET)
+                .withValueMin(-65)
+                .withValueMax(99)
+                .withValueStep(1)
+                .withUnit("°C")
+                .withDescription("Current temperature"),
             e.enum("condition_0", ea.STATE_SET, Object.keys(weatherConditionMap)).withDescription("Current weather condition"),
         ],
         meta: {
