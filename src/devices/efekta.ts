@@ -10736,7 +10736,7 @@ export const definitions: DefinitionWithExtend[] = [
     {
         zigbeeModel: ["EFEKTA_T2_v3"],
         model: "EFEKTA_T2_v3",
-        vendor: "EfektaLab",
+        vendor: "EFEKTA",
         description: "Temperature smart monitor with two sensors, AA batteries",
         extend: [
             m.identify(),
@@ -10920,7 +10920,7 @@ export const definitions: DefinitionWithExtend[] = [
     {
         zigbeeModel: ["EFEKTA_T2_v3_LR"],
         model: "EFEKTA_T2_v3_LR",
-        vendor: "EfektaLab",
+        vendor: "EFEKTA",
         description: "Temperature smart monitor with two sensors and a signal amplifier, AA batteries",
         extend: [
             m.identify(),
