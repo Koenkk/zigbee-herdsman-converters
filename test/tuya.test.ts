@@ -1535,3 +1535,49 @@ describe("valueConverterBasic.divideBy", () => {
         expect(divideBy100Limited.to(0.29)).toBe(29);
     });
 });
+
+describe("TS0601_cover_4 (Moes AM43) moving", () => {
+    let seq = 1000;
+    const report = async (manufacturerName: string, dpValues: {dp: number; datatype: number; data: number[]}[]) => {
+        const device = mockDevice({modelID: "TS0601", manufacturerName, endpoints: [{ID: 1}]});
+        const definition = await findByDevice(device);
+        expect(definition.model).toBe("AM43-0.45/40-ES-EB");
+        const msg = {
+            data: {dpValues: dpValues.map(({dp, datatype, data}) => ({dp, datatype, data: Buffer.from(data)}))},
+            device,
+            endpoint: device.getEndpoint(1),
+            meta: {zclTransactionSequenceNumber: ++seq},
+        } as unknown as Fz.Message;
+        return await tuya.fz.datapoints.convert(definition, msg, null, {}, {state: {}, device, deviceExposesChanged: () => {}});
+    };
+
+    it("exposes moving", async () => {
+        const device = mockDevice({modelID: "TS0601", manufacturerName: "_TZE200_zah67ekd", endpoints: [{ID: 1}]});
+        const definition = await findByDevice(device);
+        const exposes = typeof definition.exposes === "function" ? definition.exposes(device, {}) : definition.exposes;
+        expect(exposes.map((expose) => expose.property)).toContain("moving");
+    });
+
+    it.each([
+        [0, "UP"],
+        [1, "STOP"],
+        [2, "DOWN"],
+    ])("reports moving from the control DP 1 = %s", async (value, moving) => {
+        expect(await report("_TZE200_icka1clh", [{dp: 1, datatype: 4, data: [value]}])).toStrictEqual({moving});
+    });
+
+    it.each([
+        [0, "UP"],
+        [1, "DOWN"],
+    ])("reports moving from the work state DP 7 = %s", async (value, moving) => {
+        expect(await report("_TZE200_zah67ekd", [{dp: 7, datatype: 4, data: [value]}])).toStrictEqual({moving});
+    });
+
+    it("reports STOP with the position when the motor stops", async () => {
+        expect(await report("_TZE200_zah67ekd", [{dp: 3, datatype: 2, data: [0, 0, 0, 40]}])).toStrictEqual({
+            position: 40,
+            state: "OPEN",
+            moving: "STOP",
+        });
+    });
+});

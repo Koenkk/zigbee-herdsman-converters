@@ -2788,11 +2788,18 @@ function hhst001Schedule(day: number): Tuya.ValueConverterSingle {
 }
 
 const am43OpeningMode = tuya.valueConverterBasic.lookup({tilt: tuya.enum(0), lift: tuya.enum(1)});
-const am43Position = (converter: Tuya.ValueConverterSingle): Tuya.ValueConverterSingle => ({
+const am43Position = (converter: Tuya.ValueConverterSingle, extra: KeyValue = {}): Tuya.ValueConverterSingle => ({
     from: (v, meta, options, publish, msg) => {
         const value = converter.from(v, meta, options, publish, msg);
-        return {[meta.device.meta.openingMode === "tilt" ? "tilt" : "position"]: value, state: value === 0 ? "CLOSE" : "OPEN"};
+        return {[meta.device.meta.openingMode === "tilt" ? "tilt" : "position"]: value, state: value === 0 ? "CLOSE" : "OPEN", ...extra};
     },
+});
+
+// The AM43 reports the start and end of every movement, also when using the physical button:
+// dp1 (control) 0 = starts opening, 1 = stopped, 2 = starts closing; dp7 (work_state, only some
+// manufacturers) 0 = opening, 1 = closing. The real position (dp3) is only reported when the motor stops.
+const am43Moving = (lookup: KeyValue): Tuya.ValueConverterSingle => ({
+    from: (v: number) => (lookup[v] !== undefined ? {moving: lookup[v]} : {}),
 });
 
 // _TZE284_fzo2pocs has always used the inverted mapping, _TZE200_fzo2pocs reports the position as is
@@ -12193,6 +12200,7 @@ export const definitions: DefinitionWithExtend[] = [
             !isDummyDevice(device) && device.meta?.openingMode === "tilt" ? e.cover_tilt().setAccess("tilt", ea.STATE_SET) : te.coverPosition(),
             te.motorDirection(),
             e.numeric("motor_speed", ea.STATE_SET).withValueMin(0).withValueMax(255).withDescription("Motor speed").withUnit("rpm"),
+            e.enum("moving", ea.STATE, ["UP", "STOP", "DOWN"]).withDescription("Motor movement, also when using the physical button"),
             e.enum("opening_mode", ea.STATE_SET, ["tilt", "lift"]).withDescription("Opening mode"),
             e.enum("set_upper_limit", ea.SET, ["SET"]).withDescription("Set the upper limit, to reset limits use factory_reset"),
             e.enum("set_bottom_limit", ea.SET, ["SET"]).withDescription("Set the bottom limit, to reset limits use factory_reset"),
@@ -12205,14 +12213,15 @@ export const definitions: DefinitionWithExtend[] = [
         },
         meta: {
             tuyaDatapoints: [
-                [1, null, null], // last control command, not the actual state, which is derived from the position instead
+                // last control command, not the actual state, which is derived from the position instead
+                [1, null, am43Moving({0: "UP", 1: "STOP", 2: "DOWN"})],
                 [1, "state", tuya.valueConverter.coverAction],
                 [2, null, am43Position(tuya.valueConverter.coverPosition)],
-                [3, null, am43Position(tuya.valueConverter.raw)],
+                [3, null, am43Position(tuya.valueConverter.raw, {moving: "STOP"})], // reported when the motor stops
                 [2, "position", tuya.valueConverter.coverPosition],
                 [2, "tilt", tuya.valueConverter.coverPosition],
                 [5, "motor_direction", tuya.valueConverter.tubularMotorDirection],
-                [7, null, null], // work_state, not useful, ignore
+                [7, null, am43Moving({0: "UP", 1: "DOWN"})], // work_state
                 [
                     101,
                     null,
