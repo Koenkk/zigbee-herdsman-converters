@@ -139,7 +139,12 @@ const fzLocal = {
             // map running *mode* to *state*, as that's what used
             // in homeAssistant climate ui card (red background)
             if (msg.data.runningMode !== undefined) msg.data.runningState = runningModeStateMap[msg.data.runningMode];
-            return fz.thermostat.convert(model, msg, publish, options, meta); // as KeyValue;
+            const result = fz.thermostat.convert(model, msg, publish, options, meta) as KeyValue;
+            // localTemperatureCalibration is in whole °C, not 0.1 °C
+            if (result && msg.data.localTemperatureCalibration !== undefined) {
+                result.local_temperature_calibration = msg.data.localTemperatureCalibration;
+            }
+            return result;
         },
     } satisfies Fz.Converter<"hvacThermostat", undefined, ["attributeReport", "readResponse"]>,
     namronSimplifyRemote: {
@@ -239,6 +244,19 @@ function parseNamronBytes(msg: Fz.Message<"namronPrivateE004", NamronPrivateE004
 }
 // END SimplifyBryter
 const tzLocal = {
+    namron_thermostat2_local_temperature_calibration: {
+        key: ["local_temperature_calibration"],
+        convertSet: async (entity, key, value, meta) => {
+            utils.assertNumber(value);
+            // localTemperatureCalibration is in whole °C, not 0.1 °C
+            const calibration = Math.round(value);
+            await entity.write("hvacThermostat", {localTemperatureCalibration: calibration});
+            return {state: {local_temperature_calibration: calibration}};
+        },
+        convertGet: async (entity, key, meta) => {
+            await entity.read("hvacThermostat", ["localTemperatureCalibration"]);
+        },
+    } satisfies Tz.Converter,
     namron_panelheater: {
         key: ["display_brightnesss", "display_auto_off", "power_up_status", "window_detection", "hysterersis", "window_open"],
         convertSet: async (entity, key, value, meta) => {
@@ -1243,6 +1261,21 @@ const tzEdge = {
     } satisfies Tz.Converter,
 };
 // ─── Namron Zigbee Edge Thermostat END ───────────────────────────────────────
+
+// Override genDeviceTempCfg to relax currentTemperature min/max constraints
+// for Namron devices (manufacturer ID 0x126A) reporting in 0.01°C units,
+// which exceed the ZCL spec limit of [-200, 200] before converter scaling runs.
+const deviceTempCfgCentiDegreeCluster = () =>
+    m.deviceAddCustomCluster("genDeviceTempCfg", {
+        ID: 0x0002,
+        name: "genDeviceTempCfg",
+        attributes: {
+            currentTemperature: {ID: 0x0000, name: "currentTemperature", type: Zcl.DataType.INT16, min: -20000, max: 20000},
+        },
+        commands: {},
+        commandsResponse: {},
+    });
+
 export const definitions: DefinitionWithExtend[] = [
     {
         zigbeeModel: ["4566702", "4566703", "4512783", "4512784"],
@@ -1566,14 +1599,28 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Namron",
         description: "Zigbee smart plug 16A",
         ota: true,
-        extend: [m.onOff(), m.electricityMeter()],
+        extend: [
+            deviceTempCfgCentiDegreeCluster(),
+            m.deviceTemperature({
+                fzConvert: (model, msg, publish, options, meta) => {
+                    const value = msg.data.currentTemperature;
+                    if (value !== undefined) {
+                        utils.assertNumber(value);
+                        // Manufacturer ID 0x126A (4714) reports centi-degrees; older 0x1002 (4098) reports whole degrees.
+                        return {device_temperature: meta.device?.manufacturerID === 0x126a ? value / 100 : value};
+                    }
+                },
+            }),
+            m.onOff(),
+            m.electricityMeter(),
+        ],
     },
     {
         zigbeeModel: ["4512789"],
         model: "4512789",
         vendor: "Namron",
         description: "Zigbee smart plug 16A IP44",
-        extend: [m.deviceTemperature({scale: 100}), m.onOff(), m.electricityMeter()],
+        extend: [deviceTempCfgCentiDegreeCluster(), m.deviceTemperature({scale: 100}), m.onOff(), m.electricityMeter()],
     },
     {
         zigbeeModel: ["1402767"],
@@ -2425,7 +2472,7 @@ export const definitions: DefinitionWithExtend[] = [
                         attribute: "windowOpenCheck2",
                         minimumReportInterval: 0,
                         maximumReportInterval: constants.repInterval.HOUR,
-                        reportableChange: null,
+                        reportableChange: 1,
                     },
                 ],
                 sunricherManufacturer,
@@ -2438,7 +2485,7 @@ export const definitions: DefinitionWithExtend[] = [
                         attribute: "hysterersis",
                         minimumReportInterval: 0,
                         maximumReportInterval: constants.repInterval.HOUR,
-                        reportableChange: null,
+                        reportableChange: 1,
                     },
                 ],
                 sunricherManufacturer,
@@ -2682,7 +2729,7 @@ export const definitions: DefinitionWithExtend[] = [
             // tz.thermostat_min_cool_setpoint_limit,
             // tz.thermostat_max_cool_setpoint_limit,
             // tz.thermostat_pi_heating_demand,
-            tz.thermostat_local_temperature_calibration,
+            tzLocal.namron_thermostat2_local_temperature_calibration,
             // tz.thermostat_occupied_cooling_setpoint,
             tz.thermostat_occupied_heating_setpoint,
             tz.thermostat_control_sequence_of_operation,
@@ -3245,6 +3292,8 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Simplify 1-2p relay (Zigbee / BT)",
         version: "0.0.1",
         extend: [
+            deviceTempCfgCentiDegreeCluster(),
+            m.deviceTemperature({scale: 100}),
             m.onOff(),
             m.electricityMeter({
                 power: {multiplier: 1, divisor: 1}, // W

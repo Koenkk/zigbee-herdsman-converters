@@ -471,4 +471,12 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.deviceEndpoints({endpoints: {"1": 1, "3": 3}}), m.light()],
         whiteLabel: [{vendor: "EGLO", model: "110285"}],
     },
+    {
+        fingerprint: [{modelID: "EGLO-ZMB-TW", manufacturerName: "AwoX"}],
+        model: "110385",
+        vendor: "AwoX",
+        description: "EGLO Connect.Z E27 tunable white filament bulb, 1055 lm",
+        extend: [m.identify(), m.light({colorTemp: {range: [153, 370]}, effect: false})],
+        whiteLabel: [{vendor: "EGLO", model: "110385"}],
+    },
 ];

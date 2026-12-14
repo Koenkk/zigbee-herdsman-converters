@@ -1044,6 +1044,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Sunricher",
         description: "Zigbee 8 button wall switch",
         extend: [
+            m.deviceEndpoints({endpoints: {"1": 1, "2": 2, "3": 3, "4": 4}}),
             m.commandsOnOff({
                 endpointNames: ["1", "2", "3", "4"],
             }),
@@ -1054,7 +1055,6 @@ export const definitions: DefinitionWithExtend[] = [
             }),
         ],
         whiteLabel: [{vendor: "Sunricher", model: "SR-ZG9001NK8-DIM"}],
-        meta: {multiEndpoint: true},
     },
     {
         zigbeeModel: ["ZGRC-KEY-008"],
@@ -2180,14 +2180,14 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZG9101SAC-HP-Switch",
         vendor: "Sunricher",
         description: "Zigbee AC in wall switch",
-        extend: [m.onOff({powerOnBehavior: false, configureReporting: true}), sunricher.extend.externalSwitchType()],
+        extend: [m.identify(), m.onOff({configureReporting: true}), sunricher.extend.externalSwitchType()],
     },
     {
         zigbeeModel: ["ON/OFF -M"],
         model: "ZG9101SAC-HP-Switch-B",
         vendor: "Sunricher",
         description: "Zigbee AC in wall switch with metering",
-        extend: [m.onOff({powerOnBehavior: false, configureReporting: true}), sunricher.extend.externalSwitchType(), m.electricityMeter()],
+        extend: [m.identify(), m.onOff({configureReporting: true}), sunricher.extend.externalSwitchType(), m.electricityMeter()],
     },
     {
         zigbeeModel: ["Micro Smart Dimmer", "SM311", "HK-SL-RDIM-A", "HK-SL-DIM-EU-A"],

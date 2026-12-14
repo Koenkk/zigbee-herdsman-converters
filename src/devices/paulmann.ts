@@ -106,6 +106,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Paulmann",
         description: "RGBW light",
         extend: [m.light({colorTemp: {range: [153, 500]}, color: {modes: ["xy", "hs"]}})],
+        // range max 500 is most likely too much, could be 454 or 370 or 333
     },
     {
         zigbeeModel: ["H036-0007"],
@@ -143,7 +144,9 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.light({colorTemp: {range: [153, 370]}, color: {modes: ["xy", "hs"], enhancedHue: true, applyRedFix: true}})],
     },
     {
-        fingerprint: [{modelID: "RGBW light ", manufacturerName: "Paulmann Licht GmbH ", softwareBuildID: "1218-0909", dateCode: "Jan 24 2019"}],
+        fingerprint: [
+            {modelID: "RGBW light ", manufacturerName: "Paulmann Licht GmbH ", softwareBuildID: "1218-0909", dateCode: "Jan 24 2019", priority: 1},
+        ],
         model: "500.54",
         vendor: "Paulmann",
         description: "SmartHome E27 Bulb Opal 7,5W 650lm, RGB and tuneable white 2700K-6500K",
@@ -175,22 +178,39 @@ export const definitions: DefinitionWithExtend[] = [
     },
     {
         fingerprint: [
-            {modelID: "CCT Light", manufacturerName: "Paulmann lamp", dateCode: "20200710", hardwareVersion: 21, softwareBuildID: "00.00.01"},
+            {
+                modelID: "CCT Light",
+                manufacturerName: "Paulmann lamp",
+                dateCode: "20190916", // 503.91 503.93
+                hardwareVersion: 21,
+                softwareBuildID: "00.00.01",
+                priority: 3,
+            },
+            {
+                modelID: "CCT Light",
+                manufacturerName: "Paulmann lamp",
+                dateCode: "20200710", // 503.92 503.94 503.95 503.96
+                hardwareVersion: 21,
+                softwareBuildID: "00.00.01",
+                priority: 3,
+            },
+            {modelID: "CCT light bulb", priority: 0}, // matching very loose - from commit 2f4c0d7 for 50394
+            {modelID: "CCT_light_bulb", priority: 0}, // matching very loose - from commit 2f4c0d7 for 50394
         ],
-        model: "503.95",
+        model: "Paulmann_CCT_Light_2200-6500K", // icon was not displayed, maybe because of spaces in model
         vendor: "Paulmann",
-        description: "SmartHome E27 Edison Bulb Filament 7W 806lm, tuneable white 2200K-6500K",
+        description: "Paulmann tuneable white 2200-6500K", // shortened description, as requested by customer
         extend: [m.identify(), m.light({colorTemp: {range: [153, 454]}})],
     },
     {
         fingerprint: [
-            {modelID: "CCT Light", manufacturerName: "Paulmann lamp"},
-            {modelID: "CCT", manufacturerName: "Paulmann Licht GmbH"},
+            //{modelID: "CCT Light", manufacturerName: "Paulmann lamp"}, // unnecessary is 503.94 - PR 4384
+            {modelID: "CCT", manufacturerName: "Paulmann Licht GmbH"}, // these match too loose
         ],
-        zigbeeModel: ["CCT light", "CCT_light", "CCT light "],
-        model: "50064",
+        zigbeeModel: ["CCT light", "CCT_light", "CCT light "], // these match way too broad
+        model: "50064", // model is wrong - the 500.64 are actually down lights behind 500.46 CCT controller
         vendor: "Paulmann",
-        description: "SmartHome led spot",
+        description: "SmartHome LED spot",
         extend: [m.light({colorTemp: {range: undefined}})],
     },
     {
@@ -230,12 +250,13 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.light({colorTemp: {range: undefined}})],
     },
     {
-        fingerprint: [{modelID: "RGBW", manufacturerName: "Paulmann Licht"}],
+        fingerprint: [{modelID: "RGBW", manufacturerName: "Paulmann Licht"}], // looks more like 500.47 MaxLED RGBW controller
         zigbeeModel: ["371000002"],
         model: "371000002",
         vendor: "Paulmann",
-        description: "Amaris LED panels",
+        description: "Amaris LED panels", // panels are connected to controller module
         extend: [m.light({colorTemp: {range: undefined}, color: {modes: ["xy", "hs"]}})],
+        // color temp range undefined = 150-500, which is too much should be most likely 153-370 instead
     },
     {
         zigbeeModel: ["371050043"],
@@ -252,24 +273,31 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.light({colorTemp: {range: [153, 350]}, color: {modes: ["xy", "hs"]}})],
     },
     {
-        zigbeeModel: ["500.43"],
+        zigbeeModel: ["500.43"], // 500.43 is cephei Master Switch Controller
         model: "500.43",
         vendor: "Paulmann",
         description: "SmartHome controller (Relay)",
         extend: [m.onOff({powerOnBehavior: false})],
     },
     {
-        zigbeeModel: ["500.44"],
+        zigbeeModel: ["500.44"], // 500.44 is cephei Master Switch/Dimm Controller
         model: "500.44",
         vendor: "Paulmann",
         description: "URail power supply",
         extend: [m.light({color: {applyRedFix: true}})],
     },
     {
-        zigbeeModel: ["500.45"],
+        zigbeeModel: ["500.45"], // 500.45 is MaxLED Switch/Dimm Controller
         model: "500.45",
         vendor: "Paulmann",
-        description: "SmartHome Zigbee Pendulum Light Aptare",
+        description: "SmartHome Zigbee Switch/Dimm Controller",
+        extend: [m.light()],
+    },
+    {
+        zigbeeModel: ["798.15"], // dummy, Aptare pendulum light is connected to the 500.45 controller
+        model: "798.15",
+        vendor: "Paulmann",
+        description: "Aptare pendulum light",
         extend: [m.light()],
     },
     {
@@ -280,7 +308,7 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.light()],
     },
     {
-        fingerprint: [{manufacturerName: "Paulmann Licht GmbH", modelID: "Dimmable"}],
+        fingerprint: [{manufacturerName: "Paulmann Licht GmbH", modelID: "Dimmable"}], // this matches very loose
         zigbeeModel: ["H036-0001"],
         model: "93999",
         vendor: "Paulmann",
@@ -433,6 +461,11 @@ export const definitions: DefinitionWithExtend[] = [
                 manufacturerName: "Paulmann Licht GmbH",
                 softwareBuildID: "PIIC51104",
             },
+            {
+                modelID: "RGBWW",
+                manufacturerName: "Paulmann Licht GmbH",
+                softwareBuildID: "PIIC51109",
+            },
         ],
         model: "291.46",
         vendor: "Paulmann",
@@ -488,12 +521,5 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Azalena Smart Home Zigbee LED Light with motion detection (HF)",
         extend: [m.light({colorTemp: {range: [153, 370]}})],
         whiteLabel: [{vendor: "Paulmann", model: "984.43", fingerprint: [{modelID: "98443"}]}],
-    },
-    {
-        zigbeeModel: ["CCT light bulb", "CCT_light_bulb"],
-        model: "50394",
-        vendor: "Paulmann",
-        description: "LED Filament Bulb tuneable white",
-        extend: [m.light({colorTemp: {range: [153, 454]}})],
     },
 ];

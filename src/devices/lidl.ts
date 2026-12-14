@@ -331,7 +331,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "FB20-002",
         vendor: "Lidl",
         description: "Livarno Lux switch and dimming light remote control",
-        extend: [tuya.clusters.addTuyaGenOnOffCluster()],
+        extend: [tuya.clusters.addTuyaGenOnOffCluster(), m.battery({voltage: true, voltageReporting: true})],
         exposes: [
             e.action(["on", "off", "brightness_stop", "brightness_step_up", "brightness_step_down", "brightness_move_up", "brightness_move_down"]),
         ],
@@ -343,7 +343,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "FB21-001",
         vendor: "Lidl",
         description: "Livarno Lux switch and dimming light remote control",
-        extend: [tuya.clusters.addTuyaGenOnOffCluster()],
+        extend: [tuya.clusters.addTuyaGenOnOffCluster(), m.battery({voltage: true, voltageReporting: true})],
         exposes: [
             e.action([
                 "on",

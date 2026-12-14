@@ -115,6 +115,7 @@ import {definitions as feibit} from "./feibit";
 import {definitions as fireangel} from "./fireangel";
 import {definitions as fontastic} from "./fontastic";
 import {definitions as frankever} from "./frankever";
+import {definitions as freelux} from "./freelux";
 import {definitions as frient} from "./frient";
 import {definitions as futurehome} from "./futurehome";
 import {definitions as ge} from "./ge";
@@ -353,6 +354,7 @@ import {definitions as stuckatprototype} from "./stuckatprototype";
 import {definitions as sunricher} from "./sunricher";
 import {definitions as superled} from "./superled";
 import {definitions as swann} from "./swann";
+import {definitions as sygonix} from "./sygonix";
 import {definitions as sylvania} from "./sylvania";
 import {definitions as tapestry} from "./tapestry";
 import {definitions as taskLighting} from "./task_lighting";
@@ -528,6 +530,7 @@ const definitions: DefinitionWithExtend[] = [
     ...fireangel,
     ...fontastic,
     ...frankever,
+    ...freelux,
     ...frient,
     ...futurehome,
     ...ge,
@@ -763,6 +766,7 @@ const definitions: DefinitionWithExtend[] = [
     ...sunricher,
     ...superled,
     ...swann,
+    ...sygonix,
     ...sylvania,
     ...taskLighting,
     ...tapestry,
