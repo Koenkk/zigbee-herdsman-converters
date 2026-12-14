@@ -12192,28 +12192,28 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
-        zigbeeModel: ['Efekta_Air_Freshener'],
-        model: 'Efekta_Air_Freshener',
-        vendor: 'EFEKTA',
-        description: 'Automatic smart air freshener.',
-	        extend: [
+        zigbeeModel: ["Efekta_Air_Freshener"],
+        model: "Efekta_Air_Freshener",
+        vendor: "EFEKTA",
+        description: "Automatic smart air freshener.",
+        extend: [
             onOff({
                 powerOnBehavior: false,
                 configureReporting: false,
             }),
-			illuminance({
-				illuminance_raw: true,
-                access: 'STATE',
+            illuminance({
+                illuminance_raw: true,
+                access: "STATE",
                 reporting: false,
             }),
-			battery({
+            battery({
                 percentage: true,
                 lowStatus: true,
                 voltage: true,
                 percentageReporting: false,
                 voltageReporting: false,
             }),
-			numeric({
+            numeric({
                 name: "freshener_interval",
                 unit: "min",
                 valueMin: 5,
@@ -12223,7 +12223,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Setting the sensor freshener_interval in minutes, by default 30 minutes",
                 access: "STATE_SET",
             }),
-			binary({
+            binary({
                 name: "double_zilch",
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
@@ -12232,7 +12232,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Вouble zilch",
                 access: "STATE_SET",
             }),
-			binary({
+            binary({
                 name: "automatic_mode_by_time",
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
@@ -12241,7 +12241,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Enabling automatic mode by time",
                 access: "STATE_SET",
             }),
-			binary({
+            binary({
                 name: "automatic_mode_by_light",
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
@@ -12250,7 +12250,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Enabling automatic mode by light",
                 access: "STATE_SET",
             }),
-			binary({
+            binary({
                 name: "illuminance_report",
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
@@ -12259,16 +12259,16 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Enabling light reporting",
                 access: "STATE_SET",
             }),
-			numeric({
-                name: 'illuminance_border',
-                cluster: 'msIlluminanceMeasurement',
+            numeric({
+                name: "illuminance_border",
+                cluster: "msIlluminanceMeasurement",
                 attribute: {ID: 0x0390, type: 0x21},
-				valueMin: 1,
+                valueMin: 1,
                 valueMax: 1000,
-                description: 'Light level border',
+                description: "Light level border",
                 access: "STATE_SET",
             }),
-			binary({
+            binary({
                 name: "aerosol_can_replacing",
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
@@ -12277,23 +12277,23 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Replacing the air freshener can",
                 access: "STATE_SET",
             }),
-			numeric({
-                name: 'aerosol_can_triger_counting',
-                cluster: 'genPowerCfg',
+            numeric({
+                name: "aerosol_can_triger_counting",
+                cluster: "genPowerCfg",
                 attribute: {ID: 0x0294, type: 0x21},
-                description: 'How many times did the air freshener work',
+                description: "How many times did the air freshener work",
                 access: "STATE_GET",
-				reporting: false,
+                reporting: false,
             }),
-			numeric({
-                name: 'aerosol_can_capasity',
-                cluster: 'genPowerCfg',
+            numeric({
+                name: "aerosol_can_capasity",
+                cluster: "genPowerCfg",
                 attribute: {ID: 0x0292, type: 0x20},
-                description: 'Air freshener can capacity',
+                description: "Air freshener can capacity",
                 access: "STATE_GET",
-				reporting: false,
+                reporting: false,
             }),
-			binary({
+            binary({
                 name: "night_mode_onoff",
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
@@ -12302,25 +12302,25 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Night mode",
                 access: "STATE_SET",
             }),
-			numeric({
-                name: 'night_mode_on',
-                unit: 'Hr',
+            numeric({
+                name: "night_mode_on",
+                unit: "Hr",
                 valueMin: 0,
                 valueMax: 23,
-                cluster: 'msIlluminanceMeasurement',
+                cluster: "msIlluminanceMeasurement",
                 attribute: {ID: 0x0105, type: 0x20},
-                description: 'Night mode activation time',
-				access: 'STATE_SET',
+                description: "Night mode activation time",
+                access: "STATE_SET",
             }),
-			numeric({
-                name: 'night_mode_off',
-                unit: 'Hr',
+            numeric({
+                name: "night_mode_off",
+                unit: "Hr",
                 valueMin: 0,
                 valueMax: 23,
-                cluster: 'msIlluminanceMeasurement',
+                cluster: "msIlluminanceMeasurement",
                 attribute: {ID: 0x0106, type: 0x20},
-                description: 'Night mode deactivation time',
-				access: 'STATE_SET',
+                description: "Night mode deactivation time",
+                access: "STATE_SET",
             }),
         ],
     },
