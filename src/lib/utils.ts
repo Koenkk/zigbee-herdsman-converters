@@ -88,7 +88,7 @@ export function numberWithinRange(number: number, min: number, max: number) {
 
 /**
  * Maps number from one range to another. In other words it performs a linear interpolation.
- * Note that this function can interpolate values outside source range (linear extrapolation).
+ * Values outside the source range are clamped to the source range bounds.
  * @param value - value to map
  * @param fromLow - source range lower value
  * @param fromHigh - source range upper value
@@ -98,7 +98,8 @@ export function numberWithinRange(number: number, min: number, max: number) {
  * @returns value mapped to new range
  */
 export function mapNumberRange(value: number, fromLow: number, fromHigh: number, toLow: number, toHigh: number, precision = 0): number {
-    const mappedValue = toLow + ((value - fromLow) * (toHigh - toLow)) / (fromHigh - fromLow);
+    const clampedValue = Math.min(Math.max(value, Math.min(fromLow, fromHigh)), Math.max(fromLow, fromHigh));
+    const mappedValue = toLow + ((clampedValue - fromLow) * (toHigh - toLow)) / (fromHigh - fromLow);
     return precisionRound(mappedValue, precision);
 }
 
