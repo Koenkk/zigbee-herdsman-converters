@@ -403,7 +403,6 @@ import {definitions as xinghuoyuan} from "./xinghuoyuan";
 import {definitions as xyzroe} from "./xyzroe";
 import {definitions as yale} from "./yale";
 import {definitions as yandex} from "./yandex";
-import {definitions as yija} from "./yija";
 import {definitions as ynoa} from "./ynoa";
 import {definitions as yokis} from "./yokis";
 import {definitions as yookee} from "./yookee";
@@ -815,7 +814,6 @@ const definitions: DefinitionWithExtend[] = [
     ...xyzroe,
     ...yale,
     ...yandex,
-    ...yija,
     ...ynoa,
     ...yokis,
     ...yookee,
