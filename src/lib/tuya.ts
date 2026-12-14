@@ -346,6 +346,14 @@ export const dataTypes = {
 
 export interface TuyaWeatherCondition {
     sunny?: number;
+    clear?: number;
+    // biome-ignore lint/style/useNamingConvention: weather condition identifier
+    partly_cloudy?: number;
+    overcast?: number;
+    storm?: number;
+    ice?: number;
+    hail?: number;
+    sand?: number;
     // biome-ignore lint/style/useNamingConvention: ignored using `--suppress`
     heavy_rain?: number;
     cloudy?: number;
@@ -5825,6 +5833,8 @@ const tuyaModernExtend = {
             includeCurrentWeather?: boolean;
             numberOfForecastDays?: number;
             correctForNegativeValues?: boolean;
+            /** Optional device-specific wire temperature transform; takes precedence over correctForNegativeValues. */
+            temperatureTransform?: (value: number) => number;
             weatherConditionMap?: TuyaWeatherCondition;
             /**
              * Layout of the `tuyaWeatherSync` reply.
@@ -5842,6 +5852,7 @@ const tuyaModernExtend = {
             includeCurrentWeather = true,
             numberOfForecastDays = 3,
             correctForNegativeValues = false,
+            temperatureTransform,
             weatherConditionMap = M8ProTuyaWeatherCondition,
             replyFormat = "default",
         } = args;
@@ -5855,6 +5866,7 @@ const tuyaModernExtend = {
         }
 
         function _vCorr(val: number): number {
+            if (temperatureTransform) return temperatureTransform(val);
             if (correctForNegativeValues && val < 1) {
                 return val - 1;
             }
@@ -5980,13 +5992,15 @@ const tuyaModernExtend = {
         const tzConverter: Tz.Converter = {
             key: tz_fileds,
             convertSet: (entity, key, value, meta) => {
-                meta.state[key] = value;
+                // Zigbee2MQTT invokes each set converter only once per endpoint/message.
+                const state = Object.fromEntries(Object.entries({...meta.message, [key]: value}).filter(([field]) => tz_fileds.includes(field)));
+                Object.assign(meta.state, state);
 
                 const sequencePrefix = replyFormat === "requestSequence" ? globalStore.getValue(meta.device, "weatherSequencePrefix") : undefined;
                 if (replyFormat === "requestSequence" && sequencePrefix === undefined) {
                     // Nothing to echo back yet: the device polls for the weather on its own,
                     // the new value is picked up with the next request.
-                    return {state: {[key]: value}};
+                    return {state};
                 }
 
                 const pld = _prepareTuyaWeatherSyncPayload(meta, numberOfForecastDays, includeCurrentWeather, sequencePrefix);
@@ -5998,7 +6012,7 @@ const tuyaModernExtend = {
                             logger.warning(`Failed to sync weather for '${utils.isGroup(entity) ? entity.groupID : entity.ID}' (${error})`, NS),
                     );
 
-                return {state: {[key]: value}};
+                return {state};
             },
         };
 
