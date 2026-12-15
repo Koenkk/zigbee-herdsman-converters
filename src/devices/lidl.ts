@@ -367,6 +367,7 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZ3000_4uf3d0ax",
             "_TZ3000_vzopcetz",
             "_TZ3000_vmpbygs5",
+            "_TZ3000_rzrykyhb",
         ]),
         model: "HG06338",
         vendor: "Lidl",
