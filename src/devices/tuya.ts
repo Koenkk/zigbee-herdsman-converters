@@ -10111,12 +10111,12 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [
             tuya.modernExtend.tuyaBase(),
             tuya.modernExtend.tuyaOnOff({
-                powerOnBehavior2: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3"].includes(m),
-                switchType: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_udl7uyd2"].includes(m),
+                powerOnBehavior2: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_ysiog9xi"].includes(m),
+                switchType: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_udl7uyd2", "_TZ3000_ysiog9xi"].includes(m),
                 backlightModeOffOn: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_udl7uyd2"].includes(m),
                 indicatorMode: (m) => ["_TZ3000_p26flek3", "_TZ3000_udl7uyd2"].includes(m),
-                onOffCountdown: (m) => m === "_TZ3000_udl7uyd2",
-                inchingSwitch: (m) => m === "_TZ3000_udl7uyd2",
+                onOffCountdown: (m) => ["_TZ3000_udl7uyd2", "_TZ3000_ysiog9xi"].includes(m),
+                inchingSwitch: (m) => ["_TZ3000_udl7uyd2", "_TZ3000_ysiog9xi"].includes(m),
             }),
             tuya.clusters.addTuyaCommonPrivateCluster(),
         ],
