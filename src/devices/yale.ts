@@ -951,6 +951,9 @@ export const definitions: DefinitionWithExtend[] = [
                     {ID: 196, profileID: 260, deviceID: 10, inputClusters: [1], outputClusters: []},
                 ],
             },
+            // Some modules report a model ID; definitions are looked up by model ID first,
+            // so without this they never reach the fingerprint above.
+            {modelID: "Cap", manufacturerName: "Yale"},
         ],
         model: "ZYA-C4-MOD-S",
         vendor: "Yale",
