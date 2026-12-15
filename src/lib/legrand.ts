@@ -309,14 +309,20 @@ export const tzLegrand = {
             // Run the standard cover_state converter and preserve any state it returns, adding the optimistic moving info.
             const result = (await tz.cover_state.convertSet?.(entity, key, value, meta)) as KeyValueAny | undefined;
             const cmd = (value as string).toLowerCase();
+            const pos = meta.state?.position as number | undefined;
             if (cmd === "open") {
+                if (pos !== undefined && pos >= 100) {
+                    return {...result, state: {...(result?.state ?? {}), state: "OPEN", action: "stopped", moving: false}};
+                }
                 return {...result, state: {...(result?.state ?? {}), state: "opening", action: "opening", moving: true}};
             }
             if (cmd === "close") {
+                if (pos !== undefined && pos <= 0) {
+                    return {...result, state: {...(result?.state ?? {}), state: "CLOSE", action: "stopped", moving: false}};
+                }
                 return {...result, state: {...(result?.state ?? {}), state: "closing", action: "closing", moving: true}};
             }
             if (cmd === "stop") {
-                const pos = meta.state?.position as number | undefined;
                 const stoppedState = pos !== undefined && pos <= 0 ? "CLOSE" : "OPEN";
                 return {...result, state: {...(result?.state ?? {}), state: stoppedState, action: "stopped", moving: false}};
             }
@@ -594,13 +600,25 @@ export const fzLegrand = {
         cluster: "closuresWindowCovering",
         type: ["attributeReport", "readResponse"],
         convert: (model, msg, publish, options, meta) => {
+            const reportedLift = (msg.data as KeyValueAny).currentPositionLiftPercentage;
+
             if (msg.data.tuyaMovingState === undefined) {
-                // A position-only report doesn't mean the cover stopped, keep the direction
-                return meta.state.moving === true ? {state: meta.state.state} : undefined;
+                if (meta.state.moving === true) {
+                    if (reportedLift !== undefined && reportedLift <= 100) {
+                        const invert = Boolean(model.meta?.coverInverted ? !options.invert_cover : options.invert_cover);
+                        const currentPos = invert ? reportedLift : 100 - reportedLift;
+                        if ((meta.state.state === "closing" && currentPos <= 0) || (meta.state.state === "opening" && currentPos >= 100)) {
+                            // Reached the end-stop in the direction of travel; state is set by fz.cover_position_tilt
+                            return {action: "stopped", moving: false};
+                        }
+                    }
+                    // A position-only report doesn't mean the cover stopped, keep the direction
+                    return {state: meta.state.state};
+                }
+                return undefined;
             }
 
             const targetPos = 100 - msg.data.tuyaMovingState;
-            const reportedLift = (msg.data as KeyValueAny).currentPositionLiftPercentage;
 
             // If both target and current position are available in the same frame,
             // we can determine whether the cover is still moving or has stopped.
