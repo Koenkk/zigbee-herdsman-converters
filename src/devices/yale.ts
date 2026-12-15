@@ -1,15 +1,14 @@
 import {createHash} from "node:crypto";
 import type {Types as ZHTypes} from "zigbee-herdsman";
 import {Zcl} from "zigbee-herdsman";
-import type {Cluster} from "zigbee-herdsman/dist/zspec/zcl/definition/tstype";
 import * as fz from "../converters/fromZigbee";
 import * as tz from "../converters/toZigbee";
 import * as exposes from "../lib/exposes";
 import {logger} from "../lib/logger";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
-import type {DefinitionWithExtend, Expose, Fz, KeyValue, ModernExtend, Option, Reporting, Tz, Zh} from "../lib/types";
-import {getFromLookup, isEndpoint} from "../lib/utils";
+import type {DefinitionWithExtend, Fz, KeyValue, ModernExtend, Reporting, Tz, Zh} from "../lib/types";
+import {assertObject, getFromLookup, getFromLookupByValue} from "../lib/utils";
 
 const NS = "zhc:yale";
 const e = exposes.presets;
@@ -154,6 +153,23 @@ interface ManuSpecificAssaDoorLock {
             /** type=UINT8 | max=255 */
             status: number;
         };
+    };
+}
+
+interface YaleDoormanCluster {
+    attributes: never;
+    commands: {
+        deleteUser: {user: number};
+        integrationRequest: {payload: Buffer};
+        getParameter: {id: number};
+        setParameter: {id: number; value: number};
+        challengeResponse: {digest: Buffer};
+    };
+    commandResponses: {
+        parameter: {status: number; error: number; id: number; value: number};
+        alarm: {status: number; error: number; type: number; level: number};
+        sessionEstablished: Record<string, never>;
+        challenge: {challenge: Buffer};
     };
 }
 
@@ -686,643 +702,148 @@ const tzLocal = {
     } satisfies Tz.Converter,
 };
 
-// 0x25 and 0xFE exist in both directions; the frame control direction bit selects the map.
-interface ManuSpecificDoormanEacc {
-    attributes: never;
-    commands: {
-        /** 0x01 | one byte: userID & 0xff */
-        datekDeleteUser: {payload: Buffer};
-        /** 0x25 | 17 bytes: slot, 0x00, three packed code bytes, 12 x 0xff */
-        integrationModeActivation: {payload: Buffer};
-        /** 0xfc | one byte: parameter id */
-        getConfigurationParameter: {payload: Buffer};
-        /** 0xfd | two bytes: parameter id, value */
-        setConfigurationParameter: {payload: Buffer};
-        /** 0xfe | 32 bytes: SHA256(challenge || BE16(module nwk) || enable key) */
-        authResponse: {payload: Buffer};
-    };
-    commandResponses: {
-        /** 0x19 | statusBits, errorCode, parameterId, value */
-        paramRsp: {statusBits: number; errorCode: number; parameterId: number; value: number};
-        /** 0x1b | versions are packed BCD, productCode is a table index */
-        productData: {
-            statusBits: number;
-            errorCode: number;
-            firmwareVersion: number;
-            productCode: number;
-            hardwareVersion: number;
-            apiVersion: number;
-        };
-        /** 0x25 | two bytes, no decoded meaning */
-        integrationModeAct: {ignored: number; integrationState: number};
-        /** 0x30 | statusBits, errorCode, alarmType, alarmLevel */
-        alarmReport: {statusBits: number; errorCode: number; alarmType: number; alarmLevel: number};
-        /** 0x31 | statusBits, errorCode, slot */
-        userAdded: {statusBits: number; errorCode: number; slot: number};
-        /** 0x32 | statusBits, errorCode, slot */
-        userRemoved: {statusBits: number; errorCode: number; slot: number};
-        /** 0x3b | no data bytes */
-        sessionEstablished: Record<string, never>;
-        /** 0xfe | 16 PRNG bytes */
-        challenge: {payload: Buffer};
-    };
-}
-
-type DoormanCommand = keyof ManuSpecificDoormanEacc["commands"];
-
-interface DoormanParam {
-    id: number;
-    min: number;
-    max: number;
-    values?: number[];
-    /** Set for a binary expose: the wire value that means true. */
-    onValue?: number;
-    readOnly?: boolean;
-}
-
-interface DoormanChallenge {
-    challenge: Buffer;
-    nwk: number;
-    receivedAt: number;
-    answeredAt?: number;
-}
-
-type DoorLockCommand = Parameters<Zh.Endpoint["zclCommand"]>[1];
-
-const doorman = {
-    clusterName: "manuSpecificDoormanEacc",
-    // Under the ~60 s interval between challenges, so a cached challenge never outlives the next one.
-    challengeTtl: 55,
-    // The lock never sends the default response these commands declare, so the wait is disabled for them.
-    doorLockOptions: {disableDefaultResponse: true, disableResponse: true},
-    // Module enable keys by build: EVA units ship the first, FutureHome-flashed units the second.
-    enableKeys: {
-        eva: "D7A532FA1DA83B937B9FDD1C899EA763DE2407704DE9DD447024FA9EA73FE484",
-        futurehome: "101112131404050607081a1b1c1d15161718191e1f00010203090a0b0c0d0e0f",
-    } as {[build: string]: string},
-
-    statusBits: {broken: 0x02, boltOut: 0x04, secureOn: 0x08, autolock: 0x20, threeMinLock: 0x40, batteryLow: 0x80},
-
-    alarms: {
-        [0x09]: "jammed",
-        [0x12]: "keypad_lock",
-        [0x13]: "keypad_unlock",
-        [0x15]: "manual_lock",
-        [0x16]: "manual_unlock",
-        [0x18]: "rf_lock",
-        [0x19]: "rf_unlock",
-        [0x1b]: "auto_relock_complete",
-        [0x20]: "tag_lock",
-        [0x21]: "tag_unlock",
-        [0x24]: "long_pressed",
-        [0x25]: "user_blocked",
-        [0x26]: "user_enabled",
-        [0x27]: "bad_float_id",
-        [0x28]: "failed_to_lock",
-        [0x29]: "lever_pressed",
-        [0x2a]: "hook_bolt_change",
-        [0xa7]: "replace_now",
-        [0xb1]: "door_comm_error",
-    } as {[type: number]: string},
-
-    levelAlarms: {
-        [0x23]: {0: "door_opened", 1: "door_closed"},
-        [0x2b]: {1: "alarm_mode_home", 2: "alarm_mode_away"},
-        [0xa1]: {
-            1: "tamper_invalid_code",
-            2: "tamper_cover_removed",
-            3: "tamper_force_open",
-            4: "3min_lock_cleared",
-            5: "alert_cleared",
-            6: "alert_home",
-            7: "alert_away",
-        },
-    } as {[type: number]: {[level: number]: string}},
-
-    levelFallbacks: {[0x23]: "door_invalid", [0x2b]: "alarm_mode_invalid", [0xa1]: "tamper_unknown"} as {[type: number]: string},
-
-    get actions(): string[] {
-        return [
-            ...Object.values(doorman.alarms),
-            ...Object.values(doorman.levelAlarms).flatMap((labels) => Object.values(labels)),
-            ...Object.values(doorman.levelFallbacks),
-            "unknown",
-        ];
-    },
-
-    lockAlarms: [0x12, 0x15, 0x18, 0x1b, 0x20],
-
-    unlockAlarms: [0x13, 0x16, 0x19, 0x21],
-
-    // 0xB1/0xB3/0xB4 arrive together every ~66 s: the module's link heartbeat to the lock.
-    linkStatus: [0xb1, 0xb3, 0xb4],
-
-    productCodes: {[0x02]: "V2x", [0x03]: "V2xFinland", [0x58]: "L3"} as {[code: number]: string},
-
-    params: {
-        silent_mode: {id: 0x01, min: 1, max: 3, values: [1, 2, 3]},
-        auto_relock: {id: 0x02, min: 0x00, max: 0xff, values: [0x00, 0xff], onValue: 0xff},
-        language: {id: 0x05, min: 1, max: 6, values: [1, 4, 5, 6]},
-        arm_hold_time: {id: 0x10, min: 10, max: 200},
-        alarm_mode: {id: 0x11, min: 0, max: 2, values: [0, 1, 2]},
-        part_alarm_enabled: {id: 0x12, min: 0, max: 1, values: [0, 1], onValue: 1},
-        user_code_blocking: {id: 0x13, min: 0, max: 1, values: [0, 1], readOnly: true},
-    } as {[name: string]: DoormanParam},
-
-    number: (value: unknown): number =>
-        typeof value === "string" && /^\d+$/.test(value) ? Number(value) : typeof value === "number" ? value : Number.NaN,
-
-    slot: (value: unknown, max: number, what: string): number => {
-        const slot = doorman.number(value);
-        if (!Number.isInteger(slot) || slot < 0 || slot > max) throw new Error(`${what} must be an integer 0..${max}`);
-        return slot;
-    },
-
-    // The status bits are an alarm snapshot: they can read 0 while the bolt is locked and the door closed.
-    status: (bits: number): KeyValue => ({
-        doorman_status_bits: bits,
-        broken: (bits & doorman.statusBits.broken) !== 0,
-        bolt_out: (bits & doorman.statusBits.boltOut) !== 0,
-        secure_on: (bits & doorman.statusBits.secureOn) !== 0,
-        autolock: (bits & doorman.statusBits.autolock) !== 0,
-        "3minlock": (bits & doorman.statusBits.threeMinLock) !== 0,
-        battery_low: (bits & doorman.statusBits.batteryLow) !== 0,
-    }),
-
-    action: (type: number, level: number): string => doorman.levelAlarms[type]?.[level] ?? doorman.levelFallbacks[type] ?? doorman.alarms[type],
-
-    alarmState: (type: number, level: number): KeyValue => {
-        if (doorman.lockAlarms.includes(type)) return {state: "LOCK", lock_state: "locked"};
-        if (doorman.unlockAlarms.includes(type)) return {state: "UNLOCK", lock_state: "unlocked"};
-        if (type === 0x23) return {door_state: level === 0 ? "open" : level === 1 ? "closed" : "error_jammed"};
-        if (type === 0x09 && level === 0) return {door_state: "error_jammed"};
-        if (type === 0xa1 && level === 3) return {door_state: "error_forced_open"};
-        return {};
-    },
-
-    product: (code: number) => doorman.productCodes[code] ?? `Unknown(0x${code.toString(16).padStart(2, "0")})`,
-
-    bcd: (value: number): string => (value >> 4 <= 9 && (value & 0x0f) <= 9 ? `${value >> 4}.${value & 0x0f}` : undefined),
-
-    paramName: (id: number): string => Object.keys(doorman.params).find((name) => doorman.params[name].id === id),
-
-    // The module drops a refused set silently, so values are checked against the same table the lock uses.
-    paramCode: (name: string, value: unknown): number => {
-        const param = doorman.params[name];
-        const numeric = typeof value === "boolean" ? (value ? param.values?.at(-1) : param.values?.at(0)) : doorman.number(value);
-
-        if (!Number.isInteger(numeric) || (param.values && !param.values.includes(numeric)) || numeric < param.min || numeric > param.max) {
-            throw new Error(`${name} accepts ${param.values ? param.values.join("/") : `${param.min}..${param.max}`}`);
-        }
-
-        return numeric;
-    },
-
-    // Binary params publish booleans, the others the wire value.
-    paramState: (name: string, value: number): KeyValue => {
-        const onValue = doorman.params[name].onValue;
-        return {[name]: onValue === undefined ? value : value === onValue};
-    },
-
-    packDigits: (code: string, length: 4 | 6, what: string): Buffer => {
-        if (code.length !== length || !/^\d+$/.test(code)) throw new Error(`${what} must be ${length} digits`);
-
-        const packed = Buffer.alloc(length / 2);
-        for (let i = 0; i < length; i += 2) packed[i / 2] = Number(code[i]) * 0x10 + Number(code[i + 1]);
-        return packed;
-    },
-
-    packCode: (code: string): Buffer => {
-        if (!/^(\d{4}|\d{6})$/.test(code)) throw new Error("pin_code must be 4 or 6 digits");
-        return doorman.packDigits(code, code.length as 4 | 6, "pin_code");
-    },
-
-    integrationPayload: (slot: number, code: string): Buffer => {
-        if (!/^\d{5,6}$/.test(code)) throw new Error("integration code must be 5 or 6 digits");
-
-        // The 0x25 payload carries three code bytes: a 5-digit code ends with an 0xff nibble, "12345" -> 12 34 5f.
-        const packed =
-            code.length === 6
-                ? doorman.packDigits(code, 6, "integration code")
-                : Buffer.concat([doorman.packDigits(code.slice(0, 4), 4, "integration code"), Buffer.from([Number(code[4]) * 0x10 + 0x0f])]);
-        return Buffer.concat([Buffer.from([slot, 0x00]), packed, Buffer.alloc(12, 0xff)]);
-    },
-
-    rfidBytes: (value: string): Buffer => {
-        const hex = value.replace(/\s+/g, "");
-        if (!/^([0-9a-fA-F]{2})+$/.test(hex) || hex.length > 64) throw new Error("rfid_code must be the tag UID as up to 32 hex bytes");
-        return Buffer.from(hex, "hex");
-    },
-
-    send: async (endpoint: Zh.Endpoint, command: DoormanCommand, payload: Buffer) => {
-        await endpoint.command<typeof doorman.clusterName, DoormanCommand, ManuSpecificDoormanEacc>(
-            doorman.clusterName,
-            command,
-            {payload},
-            {
-                disableDefaultResponse: true,
-            },
-        );
-    },
-
-    // closuresDoorLock declares pincodevalue as a required OCTET_STR, so the generic command path cannot
-    // express the frame the lock accepts: lockDoor/unlockDoor with zero data bytes and no PIN.
-    lock: async (endpoint: Zh.Endpoint, state: "LOCK" | "UNLOCK") => {
-        const locked = state === "LOCK";
-        const command = {ID: locked ? 0x00 : 0x01, name: locked ? "lockDoor" : "unlockDoor", parameters: []} as unknown as DoorLockCommand;
-        await endpoint.zclCommand("closuresDoorLock", command, {}, doorman.doorLockOptions, undefined, false, Zcl.FrameType.SPECIFIC);
-    },
-
-    target: (entity: Zh.Endpoint | Zh.Group): Zh.Endpoint => {
-        if (!isEndpoint(entity)) throw new Error("Yale Doorman converters cannot target a group");
-        return entity;
-    },
-
-    clearSlot: async (endpoint: Zh.Endpoint, slot: number, command: "clearPinCode" | "clearRfidCode", options: KeyValue) => {
-        if (doorman.option(options, "modern_code_clear")) {
-            await endpoint.command("closuresDoorLock", command, {userid: slot}, doorman.doorLockOptions);
-            return;
-        }
-
-        // Legacy DATEK delete: one byte, userID & 0xff.
-        await doorman.send(endpoint, "datekDeleteUser", Buffer.from([slot & 0xff]));
-    },
-
-    enableKey: (options: KeyValue): Buffer => {
-        const value = options?.enable_key == null ? "eva" : String(options.enable_key).trim();
-        const key = doorman.enableKeys[value.toLowerCase()] ?? (/^[0-9a-fA-F]{64}$/.test(value) ? value : undefined);
-        return key === undefined ? undefined : Buffer.from(key, "hex");
-    },
-
-    // The integration code is a lock PIN, so it comes from the device options: that survives a restart
-    // without a PIN ever reaching z2m's database.
-    integration: (options: KeyValue): {slot: number; code: string} => {
-        const slot = doorman.number(options?.integration_slot);
-        const code = options?.integration_code == null ? undefined : String(options.integration_code).trim();
-        if (!Number.isInteger(slot) || slot < 0 || slot > 19 || !/^\d{5,6}$/.test(code ?? "")) return undefined;
-        return {slot, code};
-    },
-
-    option: (options: KeyValue, name: string) => options?.[name] === true,
-
-    challenges: new Map<string, DoormanChallenge>(),
-
-    // 0x25 sent, then 0x3B received. What this process has seen, never the module's own state.
-    sessions: new Map<string, "requested" | "established">(),
-
-    cacheKey: (device: Zh.Device): string => device.ieeeAddr.toLowerCase(),
-
-    digest: (cached: DoormanChallenge, key: Buffer): Buffer => {
-        const nwk = Buffer.alloc(2);
-        nwk.writeUInt16BE(cached.nwk);
-        return createHash("sha256").update(cached.challenge).update(nwk).update(key).digest();
-    },
-
-    answer: async (endpoint: Zh.Endpoint, challenge: DoormanChallenge, options: KeyValue) => {
-        const key = doorman.enableKey(options);
-        if (!key) return;
-        await doorman.send(endpoint, "authResponse", doorman.digest(challenge, key));
-        challenge.answeredAt = Date.now();
-    },
-
-    gate: (device: Zh.Device, options: KeyValue): KeyValue => {
-        const cacheKey = doorman.cacheKey(device);
-        const challenge = doorman.challenges.get(cacheKey);
-
-        let gateState = "awaiting_challenge";
-        if (!doorman.enableKey(options)) gateState = "enable_key_invalid";
-        else if (challenge) gateState = challenge.answeredAt === undefined ? "challenge_cached" : "ack_sent";
-
-        const result: KeyValue = {gate_state: gateState, integration_session: doorman.sessions.get(cacheKey) ?? "inactive"};
-        if (challenge) result.challenge_age = Math.max(0, Math.floor((Date.now() - challenge.receivedAt) / 1000));
-        return result;
-    },
-
-    // Every report the module answers carries the status bits, the error code and the gate fields.
-    report: (device: Zh.Device, options: KeyValue, statusBits: number, errorCode: number): KeyValue => ({
-        ...doorman.status(statusBits),
-        doorman_error_code: errorCode,
-        ...doorman.gate(device, options),
-    }),
-
-    get clusterDefinition(): Cluster {
-        const u8 = (name: string) => ({name, type: Zcl.DataType.UINT8});
-        const buffer = (name: string) => ({name, type: Zcl.BuffaloZclDataType.BUFFER});
-
-        return {
-            name: doorman.clusterName,
-            ID: 0xeacc,
-            attributes: {},
-            commands: {
-                datekDeleteUser: {name: "datekDeleteUser", ID: 0x01, parameters: [buffer("payload")]},
-                integrationModeActivation: {name: "integrationModeActivation", ID: 0x25, parameters: [buffer("payload")]},
-                getConfigurationParameter: {name: "getConfigurationParameter", ID: 0xfc, parameters: [buffer("payload")]},
-                setConfigurationParameter: {name: "setConfigurationParameter", ID: 0xfd, parameters: [buffer("payload")]},
-                authResponse: {name: "authResponse", ID: 0xfe, parameters: [buffer("payload")]},
-            },
-            commandsResponse: {
-                paramRsp: {
-                    name: "paramRsp",
-                    ID: 0x19,
-                    parameters: [u8("statusBits"), u8("errorCode"), u8("parameterId"), u8("value")],
-                },
-                productData: {
-                    name: "productData",
-                    ID: 0x1b,
-                    parameters: [
-                        u8("statusBits"),
-                        u8("errorCode"),
-                        u8("firmwareVersion"),
-                        u8("productCode"),
-                        u8("hardwareVersion"),
-                        u8("apiVersion"),
-                    ],
-                },
-                integrationModeAct: {name: "integrationModeAct", ID: 0x25, parameters: [u8("ignored"), u8("integrationState")]},
-                alarmReport: {
-                    name: "alarmReport",
-                    ID: 0x30,
-                    parameters: [u8("statusBits"), u8("errorCode"), u8("alarmType"), u8("alarmLevel")],
-                },
-                userAdded: {name: "userAdded", ID: 0x31, parameters: [u8("statusBits"), u8("errorCode"), u8("slot")]},
-                userRemoved: {name: "userRemoved", ID: 0x32, parameters: [u8("statusBits"), u8("errorCode"), u8("slot")]},
-                sessionEstablished: {name: "sessionEstablished", ID: 0x3b, parameters: []},
-                challenge: {name: "challenge", ID: 0xfe, parameters: [buffer("payload")]},
-            },
-        };
-    },
+const doormanEnableKeys = {
+    eva: "D7A532FA1DA83B937B9FDD1C899EA763DE2407704DE9DD447024FA9EA73FE484",
+    futurehome: "101112131404050607081a1b1c1d15161718191e1f00010203090a0b0c0d0e0f",
 };
 
-const doormanFz = {
-    alarmReport: {
-        cluster: doorman.clusterName,
-        type: ["commandAlarmReport"],
-        convert: (model, msg, publish, options) => {
-            const {alarmLevel, alarmType, errorCode, statusBits} = msg.data;
-            const result: KeyValue = {
-                ...doorman.report(msg.device, options, statusBits, errorCode),
-                doorman_alarm_type: alarmType,
-                doorman_alarm_level: alarmLevel,
-                ...doorman.alarmState(alarmType, alarmLevel),
-            };
+const doormanParameters: Record<string, {id: number; values: Record<string, number>}> = {
+    volume: {id: 0x01, values: {silent: 1, low: 2, high: 3}},
+    auto_relock: {id: 0x02, values: {OFF: 0x00, ON: 0xff}},
+    language: {id: 0x05, values: {english: 1, danish: 4, norwegian: 5, swedish: 6}},
+    alarm_mode: {id: 0x11, values: {off: 0, home: 1, away: 2}},
+    part_alarm: {id: 0x12, values: {OFF: 0, ON: 1}},
+};
 
-            if (alarmType === 0xa7) result.battery_low = true;
-            if (alarmType !== 0 && !doorman.linkStatus.includes(alarmType)) result.action = doorman.action(alarmType, alarmLevel) ?? "unknown";
-            return result;
-        },
-    } satisfies Fz.Converter<typeof doorman.clusterName, ManuSpecificDoormanEacc, ["commandAlarmReport"]>,
-    paramRsp: {
-        cluster: doorman.clusterName,
-        type: ["commandParamRsp"],
-        convert: (model, msg, publish, options) => {
-            const {errorCode, parameterId, statusBits, value} = msg.data;
-            const name = doorman.paramName(parameterId);
-            return {...doorman.report(msg.device, options, statusBits, errorCode), ...(name ? doorman.paramState(name, value) : {})};
-        },
-    } satisfies Fz.Converter<typeof doorman.clusterName, ManuSpecificDoormanEacc, ["commandParamRsp"]>,
-    productData: {
-        cluster: doorman.clusterName,
-        type: ["commandProductData"],
-        convert: (model, msg, publish, options) => {
-            const {apiVersion, errorCode, firmwareVersion, hardwareVersion, productCode, statusBits} = msg.data;
-            const result: KeyValue = {
-                ...doorman.report(msg.device, options, statusBits, errorCode),
-                doorman_product: doorman.product(productCode),
-            };
+const doormanAlarms: Record<number, {action: string} & KeyValue> = {
+    9: {action: "jammed"},
+    18: {action: "keypad_lock", state: "LOCK", lock_state: "locked"},
+    19: {action: "keypad_unlock", state: "UNLOCK", lock_state: "unlocked"},
+    21: {action: "manual_lock", state: "LOCK", lock_state: "locked"},
+    22: {action: "manual_unlock", state: "UNLOCK", lock_state: "unlocked"},
+    24: {action: "rf_lock", state: "LOCK", lock_state: "locked"},
+    25: {action: "rf_unlock", state: "UNLOCK", lock_state: "unlocked"},
+    27: {action: "auto_lock", state: "LOCK", lock_state: "locked"},
+    32: {action: "tag_lock", state: "LOCK", lock_state: "locked"},
+    33: {action: "tag_unlock", state: "UNLOCK", lock_state: "unlocked"},
+    40: {action: "failed_to_lock"},
+};
 
-            const versions = {firmware_version: firmwareVersion, doorman_hardware_version: hardwareVersion, doorman_api_version: apiVersion};
-            for (const [name, version] of Object.entries(versions)) {
-                const decoded = doorman.bcd(version);
-                if (decoded) result[name] = decoded;
-            }
+const doormanTamperAlarms: Record<number, {action: string} & KeyValue> = {
+    1: {action: "tamper_invalid_code"},
+    2: {action: "tamper_cover_removed"},
+    3: {action: "tamper_force_open", door_state: "error_forced_open"},
+};
 
-            return result;
-        },
-    } satisfies Fz.Converter<typeof doorman.clusterName, ManuSpecificDoormanEacc, ["commandProductData"]>,
-    userSlot: {
-        cluster: doorman.clusterName,
-        type: ["commandUserAdded", "commandUserRemoved"],
-        convert: (model, msg, publish, options) => {
-            const {errorCode, slot, statusBits} = msg.data;
-            return {...doorman.report(msg.device, options, statusBits, errorCode), doorman_last_user_slot: slot};
-        },
-    } satisfies Fz.Converter<typeof doorman.clusterName, ManuSpecificDoormanEacc, ["commandUserAdded", "commandUserRemoved"]>,
-    sessionEstablished: {
-        cluster: doorman.clusterName,
-        type: ["commandSessionEstablished"],
-        convert: (model, msg, publish, options) => {
-            doorman.sessions.set(doorman.cacheKey(msg.device), "established");
+const doormanCommandOptions = {disableDefaultResponse: true};
 
-            // A reseat or the module's own RFM reset re-opens the lock session, and the request has to follow
-            // it, so the request is re-sent from the device options on every 0x3B.
-            const request = doorman.integration(options);
-            if (request) {
-                void doorman.send(msg.endpoint, "integrationModeActivation", doorman.integrationPayload(request.slot, request.code)).catch(() => {
-                    // Best effort: an unreachable module needs the re-send again on its next 0x3B.
-                });
-            }
+/** Activates the module in the lock, the code becomes a user PIN in the given slot */
+const doormanRequestIntegration = async (endpoint: Zh.Endpoint, options: KeyValue) => {
+    if (options.integration_slot == null || options.integration_code == null) return;
+    const code = String(options.integration_code);
+    if (!/^\d{5,6}$/.test(code)) throw new Error("integration_code must be 5 or 6 digits");
+    const payload = Buffer.from([Number(options.integration_slot), 0x00, ...Buffer.from(code.padEnd(6, "f"), "hex"), ...Buffer.alloc(12, 0xff)]);
+    await endpoint.command<"yaleDoorman", "integrationRequest", YaleDoormanCluster>(
+        "yaleDoorman",
+        "integrationRequest",
+        {payload},
+        doormanCommandOptions,
+    );
+};
 
-            return doorman.gate(msg.device, options);
-        },
-    } satisfies Fz.Converter<typeof doorman.clusterName, ManuSpecificDoormanEacc, ["commandSessionEstablished"]>,
-    integrationModeAct: {
-        cluster: doorman.clusterName,
-        type: ["commandIntegrationModeAct"],
-        convert: (model, msg, publish, options) => doorman.gate(msg.device, options),
-    } satisfies Fz.Converter<typeof doorman.clusterName, ManuSpecificDoormanEacc, ["commandIntegrationModeAct"]>,
+const fzDoorman = {
     challenge: {
-        cluster: doorman.clusterName,
+        cluster: "yaleDoorman",
         type: ["commandChallenge"],
-        // A converter cannot return a payload and publish at once, so the diagnostics go through publish.
-        convert: async (model, msg, publish, options): Promise<void> => {
-            const {payload} = msg.data;
-            // A digest over anything but 16 bytes is a frame the module rejects, so it is not cached either.
-            if (payload.length === 16) {
-                const challenge = {challenge: Buffer.from(payload), nwk: msg.device.networkAddress, receivedAt: Date.now()};
-                doorman.challenges.set(doorman.cacheKey(msg.device), challenge);
-
-                try {
-                    await doorman.answer(msg.endpoint, challenge, options);
-                } catch {
-                    // asleep or unroutable: gate_state stays challenge_cached and the next challenge arrives in ~60 s
-                }
-            }
-
-            publish(doorman.gate(msg.device, options));
-        },
-    } satisfies Fz.Converter<typeof doorman.clusterName, ManuSpecificDoormanEacc, ["commandChallenge"]>,
-};
-
-const doormanCodeSlot = (name: "pin_code" | "rfid_code"): Tz.Converter => {
-    const setCommand = name === "pin_code" ? "setPinCode" : "setRfidCode";
-    const clearCommand = name === "pin_code" ? "clearPinCode" : "clearRfidCode";
-    const encode = name === "pin_code" ? doorman.packCode : doorman.rfidBytes;
-    const maxSlot = name === "pin_code" ? 9 : 0xff;
-
-    return {
-        key: [name],
-        convertSet: async (entity, key, value, meta) => {
-            const endpoint = doorman.target(entity);
-            const params = (value ?? {}) as KeyValue;
-            const code = params[name] == null ? "" : String(params[name]);
-            // Clearing may address any slot the lock has, including one beyond the pin slot range.
-            const slot = doorman.slot(params.user, code === "" ? 0xff : maxSlot, `${name} user`);
-
-            if (code === "") {
-                await doorman.clearSlot(endpoint, slot, clearCommand, meta.options);
-                return {state: {[name]: {user: slot}}};
-            }
-
-            await endpoint.command(
-                "closuresDoorLock",
-                setCommand,
-                {userid: slot, userstatus: 0x01, usertype: 0x00, pincodevalue: encode(code)},
-                doorman.doorLockOptions,
+        convert: async (model, msg, publish, options, meta) => {
+            // The module ignores all messages after boot until its challenge is answered
+            const networkAddress = Buffer.alloc(2);
+            networkAddress.writeUInt16BE(msg.device.networkAddress);
+            const digest = createHash("sha256")
+                .update(msg.data.challenge)
+                .update(networkAddress)
+                .update(Buffer.from(getFromLookup(options.enable_key ?? "eva", doormanEnableKeys), "hex"))
+                .digest();
+            await msg.endpoint.command<"yaleDoorman", "challengeResponse", YaleDoormanCluster>(
+                "yaleDoorman",
+                "challengeResponse",
+                {digest},
+                doormanCommandOptions,
             );
-            return {state: {[name]: {user: slot}}};
+            await doormanRequestIntegration(msg.endpoint, options);
         },
-    };
+    } satisfies Fz.Converter<"yaleDoorman", YaleDoormanCluster, ["commandChallenge"]>,
+    session_established: {
+        cluster: "yaleDoorman",
+        type: ["commandSessionEstablished"],
+        convert: async (model, msg, publish, options, meta) => {
+            // Integration has to be requested again each time the module (re)connects to the lock
+            await doormanRequestIntegration(msg.endpoint, options);
+        },
+    } satisfies Fz.Converter<"yaleDoorman", YaleDoormanCluster, ["commandSessionEstablished"]>,
+    alarm: {
+        cluster: "yaleDoorman",
+        type: ["commandAlarm"],
+        convert: (model, msg, publish, options, meta) => {
+            const {status, type, level} = msg.data;
+            const result: KeyValue = {battery_low: (status & 0x80) !== 0 || type === 0xa7};
+            if (type === 0x23 && level <= 1) result.door_state = level === 0 ? "open" : "closed";
+            return {...result, ...(type === 0xa1 ? doormanTamperAlarms[level] : doormanAlarms[type])};
+        },
+    } satisfies Fz.Converter<"yaleDoorman", YaleDoormanCluster, ["commandAlarm"]>,
+    parameter: {
+        cluster: "yaleDoorman",
+        type: ["commandParameter"],
+        convert: (model, msg, publish, options, meta) => {
+            const parameter = Object.entries(doormanParameters).find(([, {id}]) => id === msg.data.id);
+            if (parameter) return {[parameter[0]]: getFromLookupByValue(msg.data.value, parameter[1].values)};
+        },
+    } satisfies Fz.Converter<"yaleDoorman", YaleDoormanCluster, ["commandParameter"]>,
 };
 
-const doormanTz = {
-    state: {
-        key: ["state"],
+const tzDoorman = {
+    parameter: {
+        key: Object.keys(doormanParameters),
         convertSet: async (entity, key, value, meta) => {
-            const state = String(value).toUpperCase();
-            if (state !== "LOCK" && state !== "UNLOCK") throw new Error("state accepts LOCK or UNLOCK");
-            await doorman.lock(doorman.target(entity), state);
-            return {state: {state}};
+            const {id, values} = doormanParameters[key];
+            await entity.command<"yaleDoorman", "setParameter", YaleDoormanCluster>(
+                "yaleDoorman",
+                "setParameter",
+                {id, value: getFromLookup(value, values)},
+                doormanCommandOptions,
+            );
+            return {state: {[key]: value}};
         },
-        // Reads are swallowed while the gate is closed; the ALL access on `state` still needs a get.
         convertGet: async (entity, key, meta) => {
-            await doorman.target(entity).read("closuresDoorLock", ["lockState"]);
+            await entity.command<"yaleDoorman", "getParameter", YaleDoormanCluster>(
+                "yaleDoorman",
+                "getParameter",
+                {id: doormanParameters[key].id},
+                doormanCommandOptions,
+            );
         },
     } satisfies Tz.Converter,
-    pinCode: doormanCodeSlot("pin_code"),
-    rfidCode: doormanCodeSlot("rfid_code"),
-    clearAll: {
-        key: ["clear_all"],
+    pin_code: {
+        key: ["pin_code"],
         convertSet: async (entity, key, value, meta) => {
-            if (value !== true) throw new Error("clear_all only accepts true");
-            const endpoint = doorman.target(entity);
-            await endpoint.command("closuresDoorLock", "clearAllPinCodes", {}, doorman.doorLockOptions);
-            await endpoint.command("closuresDoorLock", "clearAllRfidCodes", {}, doorman.doorLockOptions);
-        },
-    } satisfies Tz.Converter,
-    commission: {
-        key: ["commission"],
-        convertSet: async (entity, key, value, meta) => {
-            const endpoint = doorman.target(entity);
-            const device = endpoint.getDevice();
-            const request = doorman.integration(meta.options);
-            if (!request) throw new Error("commission needs the integration_slot (0..19) and integration_code (5 or 6 digits) device options");
-
-            // The module drops the request while its gate is closed, and it only sends a challenge while it is.
-            const challenge = doorman.challenges.get(doorman.cacheKey(device));
-            const age = challenge && Math.max(0, Math.floor((Date.now() - challenge.receivedAt) / 1000));
-            if (challenge && age <= doorman.challengeTtl) await doorman.answer(endpoint, challenge, meta.options);
-
-            await doorman.send(endpoint, "integrationModeActivation", doorman.integrationPayload(request.slot, request.code));
-            doorman.sessions.set(doorman.cacheKey(device), "requested");
-
-            return {state: doorman.gate(device, meta.options)};
+            assertObject(value, key);
+            const {user, pin_code: pinCode} = value;
+            if (!Number.isInteger(user) || user < 0 || user > 9) throw new Error("user must be in range 0-9");
+            if (!pinCode) {
+                await entity.command<"yaleDoorman", "deleteUser", YaleDoormanCluster>("yaleDoorman", "deleteUser", {user}, doormanCommandOptions);
+            } else {
+                if (!/^(\d{4}|\d{6})$/.test(pinCode)) throw new Error("pin_code must be 4 or 6 digits");
+                await entity.command(
+                    "closuresDoorLock",
+                    "setPinCode",
+                    // Lock expects the digits packed as BCD
+                    {userid: user, userstatus: 1, usertype: 0, pincodevalue: Buffer.from(String(pinCode), "hex")},
+                    {...doormanCommandOptions, disableResponse: true},
+                );
+            }
         },
     } satisfies Tz.Converter,
 };
-
-const doormanParam = (name: string): Tz.Converter => {
-    const param = doorman.params[name];
-    const converter: Tz.Converter = {
-        key: [name],
-        convertGet: async (entity, key, meta) => {
-            await doorman.send(doorman.target(entity), "getConfigurationParameter", Buffer.from([param.id]));
-        },
-    };
-
-    if (!param.readOnly) {
-        converter.convertSet = async (entity, key, value, meta) => {
-            const numeric = doorman.paramCode(name, value);
-            await doorman.send(doorman.target(entity), "setConfigurationParameter", Buffer.from([param.id, numeric]));
-            return {state: doorman.paramState(name, numeric)};
-        };
-    }
-
-    return converter;
-};
-
-const doormanExposes: Expose[] = [
-    e.lock(),
-    e.door_state(),
-    e.action(doorman.actions),
-    e.binary("broken", ea.STATE, true, false),
-    e.binary("bolt_out", ea.STATE, true, false),
-    e.binary("secure_on", ea.STATE, true, false),
-    e.binary("autolock", ea.STATE, true, false),
-    e.binary("3minlock", ea.STATE, true, false).withLabel("3 min lock"),
-    e.battery_low(),
-    e.numeric("doorman_status_bits", ea.STATE).withCategory("diagnostic"),
-    e.numeric("doorman_error_code", ea.STATE).withCategory("diagnostic"),
-    e.numeric("doorman_alarm_type", ea.STATE).withCategory("diagnostic"),
-    e.numeric("doorman_alarm_level", ea.STATE).withCategory("diagnostic"),
-    e.numeric("doorman_last_user_slot", ea.STATE).withCategory("diagnostic"),
-    e.text("doorman_product", ea.STATE).withCategory("diagnostic"),
-    e.text("firmware_version", ea.STATE).withCategory("diagnostic"),
-    e.text("doorman_hardware_version", ea.STATE).withCategory("diagnostic"),
-    e.text("doorman_api_version", ea.STATE).withCategory("diagnostic"),
-    e.enum("gate_state", ea.STATE, ["enable_key_invalid", "awaiting_challenge", "challenge_cached", "ack_sent"]).withCategory("diagnostic"),
-    e.numeric("challenge_age", ea.STATE).withUnit("s").withCategory("diagnostic"),
-    e.enum("integration_session", ea.STATE, ["inactive", "requested", "established"]).withCategory("diagnostic"),
-    e.numeric("user_code_blocking", ea.STATE_GET).withCategory("diagnostic"),
-    e.enum("silent_mode", ea.ALL, [1, 2, 3]).withDescription("1 quiet, 2 low, 3 high").withCategory("config"),
-    e.binary("auto_relock", ea.ALL, true, false).withCategory("config"),
-    e.enum("language", ea.ALL, [1, 4, 5, 6]).withDescription("1 English, 4 Danish, 5 Norwegian, 6 Swedish").withCategory("config"),
-    e.numeric("arm_hold_time", ea.ALL).withValueMin(10).withValueMax(200).withDescription("Hold time in 100 ms units").withCategory("config"),
-    e.enum("alarm_mode", ea.ALL, [0, 1, 2]).withDescription("0 off, 1 home, 2 away").withCategory("config"),
-    e
-        .binary("part_alarm_enabled", ea.ALL, true, false)
-        .withDescription("Part alarm supervision. On, every unlocking entry waits ~9 s for a disarm nobody answers; off, it unlocks immediately.")
-        .withCategory("config"),
-    e
-        .composite("pin_code", "pin_code", ea.SET)
-        .withFeature(new exposes.Numeric("user", ea.SET).withValueMin(0).withValueMax(9))
-        .withFeature(new exposes.Text("pin_code", ea.SET).withDescription("4 or 6 digit PIN; an empty value clears the slot")),
-    e
-        .composite("rfid_code", "rfid_code", ea.SET)
-        .withFeature(new exposes.Numeric("user", ea.SET).withValueMin(0).withValueMax(255))
-        .withFeature(new exposes.Text("rfid_code", ea.SET).withDescription("Tag UID as hex; an empty value clears the slot")),
-    e
-        .binary("commission", ea.SET, true, false)
-        .withDescription(
-            "Send the integration request from the integration_slot / integration_code options, answering the module's challenge first when one is cached",
-        ),
-    e.binary("clear_all", ea.SET, true, false).withDescription("Send clearAllPinCodes 0x08 and clearAllRfidCodes 0x19"),
-];
-
-const doormanOptions: Option[] = [
-    e
-        .text("enable_key", ea.SET)
-        .withLabel("Module enable key")
-        .withDescription(
-            "The module's 32-byte enable key: 64 hex characters, or one of the presets eva / futurehome, default eva. A wrong key only fails the gate, nothing is written to the device.",
-        ),
-    e
-        .numeric("integration_slot", ea.SET)
-        .withValueMin(0)
-        .withValueMax(19)
-        .withLabel("Integration slot")
-        .withDescription("Slot the integration code is written to. The code becomes a real user PIN in it."),
-    e
-        .text("integration_code", ea.SET)
-        .withLabel("Integration code")
-        .withDescription(
-            "5 or 6 digit code written to integration_slot. Held here so a module reseat re-activates without a manual step, and so the PIN never reaches z2m's database.",
-        ),
-    e
-        .binary("modern_code_clear", ea.SET, true, false)
-        .withDescription(
-            "Opt in to clearPinCode 0x07 / clearRfidCode 0x18; the default is the legacy DATEK delete 0x01, the only clear this firmware accepts",
-        ),
-];
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -1620,43 +1141,116 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        // The module answers no Basic read until its gate is open, so the ZCL identity of a fresh unit stays empty
-        // and the interview fails. Node and simple descriptors are read before that step and identify it alone:
-        // the ASSA ABLOY code, an end device, one endpoint with the door lock device id.
+        zigbeeModel: ["Yale YMZB-100", "YMZB-100"],
+        // Doesn't respond to genBasic reads until its challenge is answered, so modelID is missing after the first interview
         fingerprint: [
             {manufacturerID: Zcl.ManufacturerCode.ASSA_ABLOY, type: "EndDevice", endpoints: [{ID: 1, profileID: 0x0104, deviceID: 0x000a}]},
-            {manufacturerName: "ASSA ABLOY", modelID: "Yale YMZB-100"},
-            {modelID: "YMZB-100"},
         ],
         model: "YMZB-100",
         vendor: "Yale",
         description: "Doorman V2N lock module",
-        options: doormanOptions,
-        extend: [m.deviceAddCustomCluster(doorman.clusterName, doorman.clusterDefinition), m.skipDefaultResponse()],
-        fromZigbee: [
-            fz.lock,
-            doormanFz.alarmReport,
-            doormanFz.paramRsp,
-            doormanFz.productData,
-            doormanFz.userSlot,
-            doormanFz.sessionEstablished,
-            doormanFz.integrationModeAct,
-            doormanFz.challenge,
+        extend: [
+            m.deviceAddCustomCluster("yaleDoorman", {
+                name: "yaleDoorman",
+                ID: 0xeacc,
+                attributes: {},
+                commands: {
+                    deleteUser: {name: "deleteUser", ID: 0x01, parameters: [{name: "user", type: Zcl.DataType.UINT8}]},
+                    integrationRequest: {
+                        name: "integrationRequest",
+                        ID: 0x25,
+                        parameters: [{name: "payload", type: Zcl.BuffaloZclDataType.BUFFER}],
+                    },
+                    getParameter: {name: "getParameter", ID: 0xfc, parameters: [{name: "id", type: Zcl.DataType.UINT8}]},
+                    setParameter: {
+                        name: "setParameter",
+                        ID: 0xfd,
+                        parameters: [
+                            {name: "id", type: Zcl.DataType.UINT8},
+                            {name: "value", type: Zcl.DataType.UINT8},
+                        ],
+                    },
+                    challengeResponse: {
+                        name: "challengeResponse",
+                        ID: 0xfe,
+                        parameters: [{name: "digest", type: Zcl.BuffaloZclDataType.BUFFER}],
+                    },
+                },
+                commandsResponse: {
+                    parameter: {
+                        name: "parameter",
+                        ID: 0x19,
+                        parameters: [
+                            {name: "status", type: Zcl.DataType.UINT8},
+                            {name: "error", type: Zcl.DataType.UINT8},
+                            {name: "id", type: Zcl.DataType.UINT8},
+                            // Not UINT8 since 0xff (auto relock on) would be parsed as invalid
+                            {name: "value", type: Zcl.DataType.DATA8},
+                        ],
+                    },
+                    alarm: {
+                        name: "alarm",
+                        ID: 0x30,
+                        parameters: [
+                            {name: "status", type: Zcl.DataType.UINT8},
+                            {name: "error", type: Zcl.DataType.UINT8},
+                            {name: "type", type: Zcl.DataType.UINT8},
+                            {name: "level", type: Zcl.DataType.UINT8},
+                        ],
+                    },
+                    sessionEstablished: {name: "sessionEstablished", ID: 0x3b, parameters: []},
+                    challenge: {name: "challenge", ID: 0xfe, parameters: [{name: "challenge", type: Zcl.BuffaloZclDataType.BUFFER}]},
+                },
+            }),
+            // Lock only accepts lock/unlock without a pincode field and doesn't respond to it
+            m.deviceAddCustomCluster("closuresDoorLock", {
+                name: "closuresDoorLock",
+                ID: Zcl.Clusters.closuresDoorLock.ID,
+                attributes: {},
+                commands: {
+                    lockDoor: {name: "lockDoor", ID: 0x00, parameters: []},
+                    unlockDoor: {name: "unlockDoor", ID: 0x01, parameters: []},
+                },
+                commandsResponse: {},
+            }),
+            m.skipDefaultResponse(),
         ],
-        toZigbee: [
-            doormanTz.state,
-            doormanTz.pinCode,
-            doormanTz.rfidCode,
-            doormanTz.commission,
-            doormanTz.clearAll,
-            doormanParam("silent_mode"),
-            doormanParam("auto_relock"),
-            doormanParam("language"),
-            doormanParam("arm_hold_time"),
-            doormanParam("alarm_mode"),
-            doormanParam("part_alarm_enabled"),
-            doormanParam("user_code_blocking"),
+        fromZigbee: [fz.lock, fzDoorman.challenge, fzDoorman.session_established, fzDoorman.alarm, fzDoorman.parameter],
+        toZigbee: [tz.lock, tzDoorman.parameter, tzDoorman.pin_code],
+        meta: {disableDefaultResponse: true},
+        onEvent: async (event) => {
+            if (event.type === "deviceOptionsChanged") await doormanRequestIntegration(event.data.device.getEndpoint(1), event.data.to);
+        },
+        options: [
+            e.enum("enable_key", ea.SET, Object.keys(doormanEnableKeys)).withDescription("Firmware variant of the module (default: eva)"),
+            e
+                .numeric("integration_slot", ea.SET)
+                .withValueMin(0)
+                .withValueMax(19)
+                .withDescription("User slot in which the integration code is stored, required to control the lock"),
+            e
+                .text("integration_code", ea.SET)
+                .withDescription(
+                    "5 or 6 digit code used to activate the module, required to control the lock. Becomes a valid PIN code for the lock",
+                ),
         ],
-        exposes: doormanExposes,
+        exposes: [
+            e.lock(),
+            e.door_state(),
+            e.battery_low(),
+            e.action([...Object.values(doormanAlarms), ...Object.values(doormanTamperAlarms)].map((a) => a.action)),
+            e.enum("volume", ea.ALL, Object.keys(doormanParameters.volume.values)).withCategory("config"),
+            e.binary("auto_relock", ea.ALL, "ON", "OFF").withCategory("config"),
+            e.enum("language", ea.ALL, Object.keys(doormanParameters.language.values)).withCategory("config"),
+            e.enum("alarm_mode", ea.ALL, Object.keys(doormanParameters.alarm_mode.values)).withCategory("config"),
+            e
+                .binary("part_alarm", ea.ALL, "ON", "OFF")
+                .withDescription("When enabled, unlocking is delayed by ~9 seconds to allow disarming an alarm")
+                .withCategory("config"),
+            e
+                .composite("pin_code", "pin_code", ea.SET)
+                .withFeature(e.numeric("user", ea.SET).withValueMin(0).withValueMax(9))
+                .withFeature(e.text("pin_code", ea.SET).withDescription("4 or 6 digits, leave empty to clear")),
+        ],
     },
 ];
