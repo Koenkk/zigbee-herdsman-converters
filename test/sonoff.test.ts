@@ -581,6 +581,38 @@ describe("Sonoff TRVZB", () => {
             });
         });
     });
+
+    describe("timer_mode_target_temp", () => {
+        it("publishes null when temporaryModeTemp is 0 or string '0' and ignores unrelated attributes", () => {
+            const fzConverter = trv.fromZigbee.find(
+                (c) => c.cluster === "customSonoffTrvzb" && c.type.includes("attributeReport") && c.convert.name === "trvzbTimerModeTempFzConvert",
+            );
+            expect(fzConverter).toBeDefined();
+
+            const meta: Fz.Meta = {
+                state: {},
+                device: null,
+                deviceExposesChanged: null,
+            };
+
+            // biome-ignore lint/suspicious/noExplicitAny: generic
+            const makeMsg = (data: Record<string, unknown>): Fz.Message<any, any, any> => ({
+                data,
+                endpoint: null,
+                device: null,
+                meta: null,
+                groupID: null,
+                type: "attributeReport",
+                cluster: "customSonoffTrvzb",
+                linkquality: 0,
+            });
+
+            expect(fzConverter.convert(trv, makeMsg({temporaryModeTemp: 0}), null, null, meta)).toEqual({timer_mode_target_temp: null});
+            expect(fzConverter.convert(trv, makeMsg({temporaryModeTemp: "0"}), null, null, meta)).toEqual({timer_mode_target_temp: null});
+            expect(fzConverter.convert(trv, makeMsg({temporaryModeTemp: 2150}), null, null, meta)).toEqual({timer_mode_target_temp: 21.5});
+            expect(fzConverter.convert(trv, makeMsg({temporaryMode: 0}), null, null, meta)).toBeUndefined();
+        });
+    });
 });
 
 describe("Sonoff SWV", () => {
