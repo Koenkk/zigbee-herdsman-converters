@@ -560,7 +560,7 @@ describe("toZigbee converters", () => {
                 1,
                 "genLevelCtrl",
                 "moveToLevel",
-                {level: 254, optionsMask: 0, optionsOverride: 0, transtime: 10},
+                {level: 254, optionsMask: 1, optionsOverride: 1, transtime: 10},
                 {},
             );
             expect(device.endpoints[0].command).toHaveBeenNthCalledWith(2, "genOnOff", "on", {}, {});

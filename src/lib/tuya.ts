@@ -4916,6 +4916,13 @@ const tuyaModernExtend = {
                         .command("manuSpecificTuya", "mcuSyncTime", payload, {})
                         .catch((error) => logger.error(`Failed to sync time with '${msg.device.ieeeAddr}' (${error})`, NS));
                 } else if (msg.type === "commandMcuGatewayConnectionStatus") {
+                    // "payloadSize" is actually the request's sequence number, the response has to echo it,
+                    // otherwise the device keeps repeating the request.
+                    const seq = (msg.data as {payloadSize: number}).payloadSize;
+                    // Requests are often received multiple times, only respond once.
+                    const last = globalStore.getValue(msg.device, "lastGatewayConnectionStatus");
+                    if (last !== undefined && last.seq === seq && Date.now() - last.time < 5000) return;
+                    globalStore.putValue(msg.device, "lastGatewayConnectionStatus", {seq, time: Date.now()});
                     // "payload" can have the following values:
                     // 0x00: The gateway is not connected to the internet.
                     // 0x01: The gateway is connected to the internet.
@@ -4924,7 +4931,7 @@ const tuyaModernExtend = {
                         .command(
                             "manuSpecificTuya",
                             "mcuGatewayConnectionStatus",
-                            {payloadSize: 1, payload: 1},
+                            {payloadSize: seq, payload: 1},
                             {disableResponse: true, disableDefaultResponse: true},
                         )
                         .catch((error) => logger.error(`Failed respond to gateway connection status '${msg.device.ieeeAddr}' (${error})`, NS));
