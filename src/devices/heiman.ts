@@ -5212,7 +5212,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric({
                 name: "unoccupied_delay",
                 unit: "s",
-                valueMin: 5,
+                valueMin: 30,
                 valueMax: 3600,
                 cluster: "msOccupancySensing",
                 attribute: "pirOToUDelay",
@@ -5241,6 +5241,7 @@ export const definitions: DefinitionWithExtend[] = [
                 attribute: "illuminanceThreshold",
                 description: "when the illuminance exceeds the threshold, it activates local linkages.",
                 access: "ALL",
+                homeassistant: {enabledByDefault: false},
             }),
             m.enumLookup<"heimanClusterSpecial", HeimanPrivateCluster>({
                 name: "sensitivity_level",
