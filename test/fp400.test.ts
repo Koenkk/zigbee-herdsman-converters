@@ -333,6 +333,21 @@ describe("FP400 definition", () => {
             expect(writes).toHaveBeenCalledTimes(5);
         });
 
+        it("writes the settings back from the state when the sensor announces itself, as it does after a power cut", async () => {
+            const device = withClusters();
+            const definition = await findByDevice(device);
+            const writes = vi.mocked(device.getEndpoint(1).write);
+            writes.mockRejectedValueOnce(new Error("timeout"));
+            const state = {installation_mode: "ceiling", human_count_enabled: "ON", presence_sensitivity: "high", absence_timeout: 60};
+            await definition.onEvent({type: "deviceAnnounce", data: {device, state, options: {}, deviceExposesChanged: vi.fn()}});
+            expect(writes.mock.calls.map(([cluster, payload, options]) => [cluster, payload, options?.manufacturerCode])).toStrictEqual([
+                ["aqaraFp400Config", {installationMode: 2}, 0x115f],
+                ["aqaraFp400Config", {humanCountEnabled: 1}, 0x115f],
+                ["aqaraFp400Sensitivity", {presenceSensitivity: 2}, undefined],
+                ["msOccupancySensing", {3: {value: 60, type: Zcl.DataType.UINT16}}, undefined],
+            ]);
+        });
+
         it.each([
             ["aqaraFp400Radar", {humanCount: 2}, {human_count: 2}],
             ["aqaraFp400Location", {activityState: 1}, {activity_state: "active"}],
