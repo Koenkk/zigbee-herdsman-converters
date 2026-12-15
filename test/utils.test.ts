@@ -105,8 +105,13 @@ describe("utils", () => {
         it("should map value (100..200)->(300..400)", () => {
             expect(mapNumberRange(150, 100, 200, 300, 400)).toEqual(350);
         });
-        it("should map value (0..100)->(0..200) outside range", () => {
-            expect(mapNumberRange(200, 0, 100, 0, 200)).toEqual(400);
+        it("should clamp value (0..100)->(0..200) outside range", () => {
+            expect(mapNumberRange(200, 0, 100, 0, 200)).toEqual(200);
+            expect(mapNumberRange(-10, 0, 100, 0, 200)).toEqual(0);
+        });
+        it("should clamp value for inverted source range (370..153)->(0..1000)", () => {
+            expect(mapNumberRange(400, 370, 153, 0, 1000)).toEqual(0);
+            expect(mapNumberRange(100, 370, 153, 0, 1000)).toEqual(1000);
         });
         it("should map value (0..100)->(100..0)", () => {
             expect(mapNumberRange(20, 0, 100, 100, 0)).toEqual(80);
