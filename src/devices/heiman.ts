@@ -5241,6 +5241,7 @@ export const definitions: DefinitionWithExtend[] = [
                 attribute: "illuminanceThreshold",
                 description: "when the illuminance exceeds the threshold, it activates local linkages.",
                 access: "ALL",
+                homeassistant: {enabledByDefault: false},
             }),
             m.enumLookup<"heimanClusterSpecial", HeimanPrivateCluster>({
                 name: "sensitivity_level",
