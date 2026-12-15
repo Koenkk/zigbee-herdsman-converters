@@ -305,7 +305,9 @@ export const awoxExecuteIfOff = (): ModernExtend => ({
         async (device) => {
             const endpoint = device.getEndpoint(1);
             utils.assertEndpoint(endpoint);
-            await endpoint.write("genLevelCtrl", {options: 1});
+            const {options} = await endpoint.read("genLevelCtrl", ["options"]);
+            utils.assertNumber(options, "genLevelCtrl.options");
+            await endpoint.write("genLevelCtrl", {options: options | 1});
             await endpoint.write("lightingColorCtrl", {options: 1});
             // Read back so the shown state matches the device.
             await endpoint.read("genLevelCtrl", ["options"]);

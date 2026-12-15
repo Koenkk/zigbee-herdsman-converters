@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {findByDevice} from "../src/index";
+import {awoxExecuteIfOff} from "../src/lib/awox";
 import type {KeyValue, Tz} from "../src/lib/types";
 import {mockDevice} from "./utils";
 
@@ -19,19 +20,19 @@ const setup = async () => {
     if (!endpoint || !converter?.convertSet) throw new Error("EBF_RGB_Zm light converter not found");
     const convertSet = converter.convertSet;
 
+    const meta = (message: KeyValue, state: KeyValue = {}): Tz.Meta => ({
+        message,
+        state,
+        options: {},
+        mapped: definition,
+        device,
+        endpoint_name: undefined,
+        publish: vi.fn(),
+        deviceExposesChanged: vi.fn(),
+    });
     const run = (message: KeyValue, state: KeyValue = {}) => {
         const [key] = Object.keys(message);
-        const meta = {
-            message,
-            state,
-            options: {},
-            mapped: definition,
-            device,
-            endpoint_name: undefined,
-            publish: vi.fn(),
-            deviceExposesChanged: vi.fn(),
-        };
-        return convertSet(endpoint, key, message[key], meta as unknown as Tz.Meta);
+        return convertSet(endpoint, key, message[key], meta(message, state));
     };
     const settle = async <T>(promise: Promise<T>) => {
         await vi.runAllTimersAsync();
@@ -41,7 +42,7 @@ const setup = async () => {
         vi.mocked(endpoint.command).mock.calls.map(([cluster, command, payload]) => ({name: `${cluster}.${command}`, payload: payload as KeyValue}));
     const names = () => commands().map((c) => c.name);
 
-    return {definition, endpoint, run, settle, commands, names};
+    return {device, definition, endpoint, meta, run, settle, commands, names};
 };
 
 const LIT_WHITE = {state: "ON", brightness: 150, color_mode: "color_temp"};
@@ -167,22 +168,37 @@ describe("EBF_RGB_Zm light", () => {
     });
 
     it.each([true, false])("the single execute_if_off setting (%s) is written to both clusters", async (enabled) => {
-        const {definition, endpoint} = await setup();
+        const {definition, endpoint, meta} = await setup();
         const converter = definition.toZigbee.find((c) => c.key.includes("level_config"));
-        const result = await converter?.convertSet?.(endpoint, "level_config", {execute_if_off: enabled}, {
-            mapped: definition,
-        } as unknown as Tz.Meta);
-        expect(result).toEqual({state: {level_config: {execute_if_off: enabled}}});
-        expect(endpoint.write).toHaveBeenCalledWith("genLevelCtrl", {options: enabled ? 1 : 0}, expect.anything());
+        const levelConfig = {execute_if_off: enabled};
+        const result = await converter?.convertSet?.(
+            endpoint,
+            "level_config",
+            levelConfig,
+            meta({level_config: levelConfig}, {level_config: {dim_to_warm: true}}),
+        );
+        expect(result).toEqual({state: {level_config: {...levelConfig, dim_to_warm: true}}});
+        expect(endpoint.write).toHaveBeenCalledWith("genLevelCtrl", {options: enabled ? 3 : 2}, expect.anything());
         expect(endpoint.write).toHaveBeenCalledWith("lightingColorCtrl", {options: enabled ? 1 : 0}, expect.anything());
     });
 
     it("other level_config settings do not touch the colour cluster", async () => {
-        const {definition, endpoint} = await setup();
+        const {definition, endpoint, meta} = await setup();
         const converter = definition.toZigbee.find((c) => c.key.includes("level_config"));
-        await converter?.convertSet?.(endpoint, "level_config", {current_level_startup: 10}, {mapped: definition} as unknown as Tz.Meta);
+        const levelConfig = {current_level_startup: 10};
+        await converter?.convertSet?.(endpoint, "level_config", levelConfig, meta({level_config: levelConfig}));
         expect(endpoint.write).toHaveBeenCalledWith("genLevelCtrl", {startUpCurrentLevel: 10}, expect.anything());
         expect(endpoint.write).not.toHaveBeenCalledWith("lightingColorCtrl", expect.anything(), expect.anything());
+    });
+
+    it("configuring ExecuteIfOff preserves dim_to_warm", async () => {
+        const {device, definition, endpoint} = await setup();
+        vi.mocked(endpoint.read).mockResolvedValueOnce({options: 2});
+
+        await awoxExecuteIfOff().configure?.[0](device, endpoint, definition);
+
+        expect(endpoint.write).toHaveBeenCalledWith("genLevelCtrl", {options: 3});
+        expect(endpoint.write).toHaveBeenCalledWith("lightingColorCtrl", {options: 1});
     });
 
     it("exposes execute_if_off once, as level_config", async () => {
