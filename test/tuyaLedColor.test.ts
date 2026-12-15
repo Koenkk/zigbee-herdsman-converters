@@ -1,7 +1,7 @@
 import {describe, expect, it, vi} from "vitest";
 import {findByDevice} from "../src/index";
 import * as tuya from "../src/lib/tuya";
-import {createTuyaLedColorSupport} from "../src/lib/tuyaLedColor";
+import {createTuyaLedColorSupport} from "../src/lib/tuya/ledColor";
 import type {Fz, Tz} from "../src/lib/types";
 import {mockDevice} from "./utils";
 
