@@ -540,9 +540,7 @@ function dskdj11lmCovers(): ModernExtend {
     const cover = m.windowCovering({controls: ["lift"], coverInverted: true, endpointNames});
 
     // Saving the open limit sets windowCoveringMode to 1, which reverses upOpen and downClose.
-    // curtainReverse is unsupported and reset does not clear the bit, so write it back afterwards.
-    // Leave it set on the right motor only when that motor is mounted backwards.
-    const coveringMode = (endpoint: Zh.Endpoint) => (endpoint.ID === 3 && endpoint.getDevice().meta.reverse_right ? 1 : 0);
+    // Reset does not clear the bit. Leaving it set overshoots the limit, so write it back to 0.
 
     // Home Assistant disables open at 100% and close at 0%. Keep both available by publishing 50% from a
     // calibration reset until both limits are stored.
@@ -575,11 +573,6 @@ function dskdj11lmCovers(): ModernExtend {
                     .withDescription("Calibrate the position limits: start = fully open, end = fully closed")
                     .withEndpoint(endpointName),
             ),
-            e
-                .binary("reverse", ea.STATE_SET, true, false)
-                .withDescription("Enable when open, close and the position are backwards on the right motor")
-                .withCategory("config")
-                .withEndpoint("right"),
         ],
         fromZigbee: cover.fromZigbee.map((converter) => ({
             ...converter,
@@ -603,7 +596,7 @@ function dskdj11lmCovers(): ModernExtend {
                         if (key === "limits_calibration") {
                             const limits = action === "reset" ? [] : [...globalStore.getValue(entity, "calibrated_limits", []), action];
                             globalStore.putValue(entity, "calibrated_limits", new Set(limits));
-                            await entity.write("closuresWindowCovering", {windowCoveringMode: coveringMode(entity)});
+                            await entity.write("closuresWindowCovering", {windowCoveringMode: 0});
                         } else if (action !== "stop") {
                             void pollPosition(entity);
                         }
@@ -615,24 +608,13 @@ function dskdj11lmCovers(): ModernExtend {
                     },
                 }),
             ),
-            {
-                key: ["reverse"],
-                endpoints: ["right"],
-                convertSet: async (entity, key, value, meta) => {
-                    utils.assertEndpoint(entity);
-                    meta.device.meta.reverse_right = value;
-                    meta.device.save();
-                    await entity.write("closuresWindowCovering", {windowCoveringMode: value ? 1 : 0});
-                    return {state: {reverse: value}};
-                },
-            },
         ],
         configure: [
             ...(cover.configure ?? []),
             async (device) => {
                 for (const endpointId of [2, 3]) {
                     const endpoint = device.getEndpoint(endpointId);
-                    if (endpoint) await endpoint.write("closuresWindowCovering", {windowCoveringMode: coveringMode(endpoint)});
+                    if (endpoint) await endpoint.write("closuresWindowCovering", {windowCoveringMode: 0});
                 }
             },
         ],
