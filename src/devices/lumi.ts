@@ -2118,7 +2118,7 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         fromZigbee: [lumi.fromZigbee.lumi_specific],
         exposes: [e.battery(), e.battery_voltage(), e.device_temperature(), e.power_outage_count(false)],
-        meta: {battery: {voltageToPercentage: {min: 2850, max: 3000}}},
+        meta: {battery: {voltageToPercentage: "3V_2100"}},
         extend: [
             lumi.modernExtend.addManuSpecificLumiCluster(),
             m.temperature(),
