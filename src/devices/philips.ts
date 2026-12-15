@@ -4800,6 +4800,7 @@ export const definitions: DefinitionWithExtend[] = [
                 vendor: "Philips",
                 description: "Hue Devote Slim Ceiling Light Square White & Color Ambiance (White)",
                 fingerprint: [{modelID: "929004457701"}],
+            },
         ],
     },
     {
