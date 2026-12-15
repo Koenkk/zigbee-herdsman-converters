@@ -1949,7 +1949,19 @@ const fzLocal = {
     TS0201_humidity: {
         ...fz.humidity,
         convert: (model, msg, publish, options, meta) => {
-            if (
+            if (meta.device.manufacturerName === "_TZ3210_ncw88jfq" && msg.endpoint.clusters.genBasic?.attributes?.[0xffe4] === 1) {
+                // Firmware variant with Tuya genBasic attribute 0xFFE4 = 1 (reported by the device itself):
+                // reports in 0.01 % steps (last digit 0) and overflows from 65.6 % (last digit 6, add 6554).
+                // Fast changes are additionally reported in 0.1 % steps with disableDefaultResponse = false.
+                // Read response format is unknown, ignore them. https://github.com/zigpy/zha-device-handlers/issues/3097
+                if (msg.type !== "attributeReport") return;
+                const value = msg.data.measuredValue;
+                if (msg.meta.frameControl?.disableDefaultResponse === false || (value % 10 !== 0 && value % 10 !== 6)) {
+                    msg.data.measuredValue = value * 10;
+                } else if (value % 10 === 6) {
+                    msg.data.measuredValue = value + 6554;
+                }
+            } else if (
                 ["_TZ3210_ncw88jfq", "_TZ3000_ywagc4rj", "_TZ3000_isw9u95y", "_TZ3000_yupc0pb7", "_TZ3000_wol32olt"].includes(
                     meta.device.manufacturerName,
                 )
@@ -5756,6 +5768,7 @@ export const definitions: DefinitionWithExtend[] = [
                 "_TZ3000_w0ypwa1f",
                 "_TZ3000_wpueorev",
                 "_TZ3000_cmcjbqup",
+                "_TZ3000_oknvq1nn",
             ]),
             ...tuya.fingerprint("TS0011", ["_TYZB01_rifa0wlb"]),
         ],
@@ -10105,12 +10118,12 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [
             tuya.modernExtend.tuyaBase(),
             tuya.modernExtend.tuyaOnOff({
-                powerOnBehavior2: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3"].includes(m),
-                switchType: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_udl7uyd2"].includes(m),
+                powerOnBehavior2: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_ysiog9xi"].includes(m),
+                switchType: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_udl7uyd2", "_TZ3000_ysiog9xi"].includes(m),
                 backlightModeOffOn: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_udl7uyd2"].includes(m),
                 indicatorMode: (m) => ["_TZ3000_p26flek3", "_TZ3000_udl7uyd2"].includes(m),
-                onOffCountdown: (m) => m === "_TZ3000_udl7uyd2",
-                inchingSwitch: (m) => m === "_TZ3000_udl7uyd2",
+                onOffCountdown: (m) => ["_TZ3000_udl7uyd2", "_TZ3000_ysiog9xi"].includes(m),
+                inchingSwitch: (m) => ["_TZ3000_udl7uyd2", "_TZ3000_ysiog9xi"].includes(m),
             }),
             tuya.clusters.addTuyaCommonPrivateCluster(),
         ],
@@ -12719,7 +12732,8 @@ export const definitions: DefinitionWithExtend[] = [
                 .withSetpoint("current_heating_setpoint", 5, 45, 0.5, ea.STATE_SET)
                 .withLocalTemperature(ea.STATE)
                 .withPreset(["schedule", "holiday", "manual", "comfort", "eco"])
-                .withSystemMode(["off", "heat"], ea.STATE)
+                .withSystemMode(["heat"], ea.STATE)
+                .withRunningState(["idle", "heat"], ea.STATE)
                 .withLocalTemperatureCalibration(-12, 12, 1, ea.STATE_SET),
             ...tuya.exposes.scheduleAllDays(ea.STATE_SET, "HH:MM/C HH:MM/C HH:MM/C HH:MM/C HH:MM/C HH:MM/C"),
             e.holiday_temperature().withValueMin(5).withValueMax(45),
@@ -12776,11 +12790,13 @@ export const definitions: DefinitionWithExtend[] = [
                 [47, "local_temperature_calibration", tuya.valueConverter.raw],
                 [
                     49,
-                    "system_mode",
-                    tuya.valueConverterBasic.lookup({
-                        off: tuya.enum(0),
-                        heat: tuya.enum(1),
-                    }),
+                    null,
+                    {
+                        from: (v: number) => ({
+                            running_state: v === 0 ? "heat" : "idle",
+                            system_mode: "heat",
+                        }),
+                    },
                 ],
             ],
         },

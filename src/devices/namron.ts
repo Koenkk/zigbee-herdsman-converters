@@ -704,6 +704,7 @@ const edgeSensorModeValueLookup: KeyValue = {
     floor_percent: 5,
     regulator: 6,
 };
+const EDGE_LAST_SENSOR_MODE_KEY = "namron_edge_lastSensorMode";
 const edgeOnOffLookup: KeyValue = {OFF: 0, ON: 1};
 // Week program (0x8003), mapped on real hardware by changing it on the device.
 // Names follow the device's own labels: "no time off" = every day a work day, "time off" = every day off.
@@ -914,6 +915,9 @@ const fzEdge = {
                         break;
                     case 0x8004:
                         result["sensor_mode"] = edgeSensorModeLookup[String(value as number)] ?? String(value);
+                        if (result["sensor_mode"] !== "regulator") {
+                            store.putValue(meta.device, EDGE_LAST_SENSOR_MODE_KEY, result["sensor_mode"]);
+                        }
                         break;
                     case 0x8005:
                         result["panel_brightness"] = value;
@@ -990,6 +994,11 @@ const fzEdge = {
             if (msg.data.programingOperMode !== undefined) {
                 merged.programming_operation_mode = edgeProgrammingOperationMode(msg.data.programingOperMode as number);
             }
+            if (merged["sensor_mode"] === "regulator" && (msg.data.programingOperMode !== undefined || result["sensor_mode"] !== undefined)) {
+                result["programming_operation_mode"] = "regulator";
+            } else if (result["sensor_mode"] !== undefined && merged["programming_operation_mode"] === "regulator") {
+                result["programming_operation_mode"] = "setpoint";
+            }
             result["thermostat_mode"] = deriveEdgeThermostatMode(
                 merged["frost"] as string,
                 merged["vacation_mode"] as string,
@@ -1021,7 +1030,25 @@ const tzEdge = {
     // commands-only custom cluster registration below (edgeThermostatCommands).
     programming_operation_mode: {
         key: ["programming_operation_mode"],
-        convertSet: async (entity, key, value) => {
+        convertSet: async (entity, key, value, meta) => {
+            const state = meta.state as KeyValue;
+            if (value === "regulator") {
+                if (state?.["system_mode"] === "cool") {
+                    throw new Error("Cannot switch to regulator mode while in cooling mode");
+                }
+                await writeThenReadEdgeHvac(entity, 0x8004, 6, Zcl.DataType.ENUM8, [0x8004, 0x801d, 0x8007]);
+                return;
+            }
+            if (state?.["sensor_mode"] === "regulator") {
+                const previous = (store.getValue(meta.device, EDGE_LAST_SENSOR_MODE_KEY) as string | undefined) ?? "floor";
+                await writeThenReadEdgeHvac(
+                    entity,
+                    0x8004,
+                    edgeSensorModeValueLookup[previous] as number,
+                    Zcl.DataType.ENUM8,
+                    [0x8004, 0x801d, 0x8007],
+                );
+            }
             const clearVacationMode = async () => {
                 try {
                     await readThenWriteEdgeHvac(entity, 0x801f, 0, Zcl.DataType.BOOLEAN);
@@ -1476,8 +1503,10 @@ export const definitions: DefinitionWithExtend[] = [
                     "Cooling setpoint. The device has one setpoint on its display: writing this while heating also changes occupied_heating_setpoint. Cooling (system_mode cool) is only accepted with Equipment set to Water on the device; with Electric the device returns to heat.",
                 ),
             e
-                .enum("programming_operation_mode", ea.ALL, ["setpoint", "schedule", "eco"])
-                .withDescription('Run mode. "setpoint" = manual, "schedule" = follow the weekly program, "eco" = ECO mode.'),
+                .enum("programming_operation_mode", ea.ALL, ["setpoint", "schedule", "eco", "regulator"])
+                .withDescription(
+                    'Run mode. "setpoint" = manual, "schedule" = follow the weekly program, "eco" = ECO mode, "regulator" = regulator mode (same as sensor_mode regulator).',
+                ),
             e
                 .enum("thermostat_mode", ea.STATE, ["manual", "schedule", "eco", "regulator", "frost", "holiday", "countdown"])
                 .withDescription("Convenience summary of which special mode is currently active (derived from the other attributes, read-only)."),
