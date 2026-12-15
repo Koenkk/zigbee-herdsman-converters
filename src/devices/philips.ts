@@ -4777,7 +4777,7 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [153, 500]}, color: true}), m.identify()],
     },
     {
-        zigbeeModel: ["929004297401", "929004297402", "929004297501"],
+        zigbeeModel: ["929004297401", "929004297402", "929004297501", "929004457701"],
         model: "929004297401",
         vendor: "Philips",
         description: "Hue Devote S Ceiling Light Panel White & Color Ambiance (White)",
@@ -4795,6 +4795,11 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Hue Devote M Ceiling Light White & Color Ambiance (White)",
                 fingerprint: [{modelID: "929004297501"}],
             },
+            {
+                model: "929004457701",
+                vendor: "Philips",
+                description: "Hue Devote Slim Ceiling Light Square White & Color Ambiance (White)",
+                fingerprint: [{modelID: "929004457701"}],
         ],
     },
     {
