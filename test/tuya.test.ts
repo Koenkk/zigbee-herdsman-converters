@@ -270,7 +270,7 @@ describe("lib/tuya", () => {
             await converter.convert(
                 definition,
                 {
-                    data: {},
+                    data: {payloadSize: 163},
                     endpoint,
                     device,
                     meta: {rawData: Buffer.alloc(0)},
@@ -288,7 +288,7 @@ describe("lib/tuya", () => {
             expect(endpoint.command).toHaveBeenCalledWith(
                 "manuSpecificTuya",
                 "mcuGatewayConnectionStatus",
-                {payloadSize: 1, payload: 1},
+                {payloadSize: 163, payload: 1},
                 expect.objectContaining({disableResponse: true, disableDefaultResponse: true}),
             );
         });
@@ -1283,6 +1283,20 @@ describe("lib/tuya", () => {
             expect(vi.mocked(endpoint.command).mock.calls[1][1]).toStrictEqual("moveToHueAndSaturation");
             expect(vi.mocked(endpoint.command).mock.calls[2][1]).toStrictEqual("tuyaMoveToHueAndSaturationBrightness2");
             expect(vi.mocked(endpoint.command).mock.calls[2][2]).toStrictEqual({brightness: 787, hue: 120, saturation: 1000});
+        });
+
+        it("limits the brightness to 254", async () => {
+            const {endpoint, convertSet} = await wzs5();
+            await convertSet("brightness", 255, {color_mode: "hs", color: {hue: 120, saturation: 100}});
+            expect(endpoint.command).toHaveBeenCalledWith(
+                "lightingColorCtrl",
+                "tuyaMoveToHueAndSaturationBrightness2",
+                {brightness: 1000, hue: 120, saturation: 1000},
+                expect.anything(),
+            );
+            vi.mocked(endpoint.command).mockClear();
+            await convertSet("brightness", 255, {color_mode: "color_temp"});
+            expect(endpoint.command).toHaveBeenCalledWith("genLevelCtrl", "moveToLevel", expect.objectContaining({level: 254}), expect.anything());
         });
 
         it("leaves the effect when a color is set", async () => {

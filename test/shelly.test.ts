@@ -1595,3 +1595,60 @@ describe("Shelly WS90 calculated sensors", () => {
         expect(statusOnly.rain_rate).toBe(60);
     });
 });
+
+describe("Shelly 2PM Gen4 firmware 2.2.1", () => {
+    it("matches Shelly 2PM Gen4 switch mode on firmware 2.2.1 and skips genOnOffSwitchCfg on ep 4", async () => {
+        const meterAttrs = {
+            haElectricalMeasurement: {
+                acVoltageMultiplier: 1,
+                acVoltageDivisor: 100,
+                acCurrentMultiplier: 1,
+                acCurrentDivisor: 1000,
+                acPowerMultiplier: 1,
+                acPowerDivisor: 1,
+            },
+            seMetering: {multiplier: 1, divisor: 1000},
+        };
+        const device = mockDevice({
+            type: "Router",
+            manufacturerName: "Shelly",
+            modelID: "2PM",
+            powerSource: "Mains (single phase)",
+            endpoints: [
+                {ID: 1, profileID: 260, deviceID: 266, inputClusters: [0, 3, 4, 5, 6, 2820, 1794], outputClusters: [25], attributes: meterAttrs},
+                {ID: 2, profileID: 260, deviceID: 266, inputClusters: [4, 5, 6, 2820, 1794], outputClusters: [], attributes: meterAttrs},
+                {ID: 3, inputClusters: [7], outputClusters: [3, 4, 5, 6]},
+                {ID: 4, profileID: 260, deviceID: 266, inputClusters: [4, 5, 6, 2820, 1794], outputClusters: []},
+                {ID: 5, inputClusters: [], outputClusters: [3, 4, 6, 8, 258]},
+                {ID: 239, profileID: 49153, deviceID: 8193, inputClusters: [64513, 64514], outputClusters: []},
+                {ID: 242, profileID: 41440, deviceID: 97, inputClusters: [], outputClusters: [33]},
+            ],
+        });
+        const definition = await findByDevice(device);
+        expect(definition.model).toBe("S4SW-002P16EU-SWITCH");
+
+        for (const epID of [1, 2, 4]) {
+            const ep = device.getEndpoint(epID);
+            vi.spyOn(ep, "getClusterAttributeValue").mockReturnValue(1);
+            (ep.read as ReturnType<typeof vi.fn>).mockResolvedValue({
+                acVoltageMultiplier: 1,
+                acVoltageDivisor: 100,
+                acCurrentMultiplier: 1,
+                acCurrentDivisor: 1000,
+                acPowerMultiplier: 1,
+                acPowerDivisor: 1,
+                multiplier: 1,
+                divisor: 1000,
+            });
+        }
+
+        const exposes = typeof definition.exposes === "function" ? definition.exposes(device, {}) : definition.exposes;
+        const switchTypeEndpoints = exposes.filter((ex) => ex.name === "switch_type").map((ex) => ex.endpoint);
+        expect(switchTypeEndpoints).toEqual(["sw1"]);
+
+        const coordinatorEndpoint = mockDevice({modelID: "coordinator", endpoints: [{ID: 1}]}).getEndpoint(1);
+        await definition.configure(device, coordinatorEndpoint, definition);
+        expect(device.getEndpoint(3).read).toHaveBeenCalledWith("genOnOffSwitchCfg", ["switchType"]);
+        expect(device.getEndpoint(4).read).not.toHaveBeenCalledWith("genOnOffSwitchCfg", expect.anything());
+    });
+});

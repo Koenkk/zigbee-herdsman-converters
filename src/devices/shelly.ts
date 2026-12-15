@@ -293,9 +293,11 @@ const shellySwitchInputEndpoints = (device: Zh.Device | DummyDevice, endpoints: 
 };
 
 const shellySwitchInputExposes = (device: Zh.Device | DummyDevice, endpoints: Record<string, number>): Expose[] =>
-    Object.keys(shellySwitchInputEndpoints(device, endpoints)).map((endpoint) =>
-        e.enum("switch_type", ea.ALL, ["toggle", "momentary"]).withDescription("Switch input type").withCategory("config").withEndpoint(endpoint),
-    );
+    Object.entries(shellySwitchInputEndpoints(device, endpoints))
+        .filter(([, endpoint]) => utils.isDummyDevice(device) || device.getEndpoint(endpoint)?.supportsInputCluster("genOnOffSwitchCfg"))
+        .map(([endpoint]) =>
+            e.enum("switch_type", ea.ALL, ["toggle", "momentary"]).withDescription("Switch input type").withCategory("config").withEndpoint(endpoint),
+        );
 
 const shellyDeviceEndpoints = (endpoints: Record<string, number>): ModernExtend => ({
     meta: {multiEndpoint: true},
@@ -3376,6 +3378,20 @@ export const definitions: DefinitionWithExtend[] = [
                     {ID: 242, profileID: 41440, deviceID: 97, inputClusters: [], outputClusters: [33]},
                 ],
             },
+            {
+                type: "Router",
+                manufacturerName: "Shelly",
+                modelID: "2PM",
+                endpoints: [
+                    {ID: 1, profileID: 260, deviceID: 266, inputClusters: [0, 3, 4, 5, 6, 2820, 1794], outputClusters: [25]},
+                    {ID: 2, profileID: 260, deviceID: 266, inputClusters: [4, 5, 6, 2820, 1794], outputClusters: []},
+                    {ID: 3, inputClusters: [7], outputClusters: [3, 4, 5, 6]},
+                    {ID: 4, profileID: 260, deviceID: 266, inputClusters: [4, 5, 6, 2820, 1794], outputClusters: []},
+                    {ID: 5, inputClusters: [], outputClusters: [3, 4, 6, 8, 258]},
+                    {ID: 239, profileID: 49153, deviceID: 8193, inputClusters: [64513, 64514], outputClusters: []},
+                    {ID: 242, profileID: 41440, deviceID: 97, inputClusters: [], outputClusters: [33]},
+                ],
+            },
         ],
         model: "S4SW-002P16EU-SWITCH",
         vendor: "Shelly",
@@ -3418,7 +3434,7 @@ export const definitions: DefinitionWithExtend[] = [
         configure: async (device, coordinatorEndpoint) => {
             for (const epID of [3, 4]) {
                 const ep = device.getEndpoint(epID);
-                if (ep) {
+                if (ep?.supportsInputCluster("genOnOffSwitchCfg")) {
                     await ep.bind("genOnOff", coordinatorEndpoint);
                     await ep.bind("genScenes", coordinatorEndpoint);
                     await ep.read("genOnOffSwitchCfg", ["switchType"]);

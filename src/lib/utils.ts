@@ -161,6 +161,7 @@ export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model
 export const calibrateAndPrecisionRoundOptionsDefaultPrecision: KeyValue = {
     ac_frequency: 2,
     temperature: 2,
+    local_temperature: 2,
     humidity: 2,
     pressure: 1,
     pm25: 0,
