@@ -294,6 +294,92 @@ describe("lib/tuya", () => {
         });
     });
 
+    describe("SPM01V2.5 polling and firmware ID", () => {
+        beforeEach(() => vi.useFakeTimers());
+        afterEach(() => {
+            vi.clearAllTimers();
+            vi.useRealTimers();
+            vi.restoreAllMocks();
+            globalStore.clear();
+        });
+
+        const setup = async () => {
+            const device = mockDevice({modelID: "TS0601", manufacturerName: "_TZE284_iwn0gpzz", endpoints: [{ID: 1}]});
+            device.updateGenBasic({appVersion: 74});
+            const save = vi.spyOn(device, "save").mockImplementation(() => {});
+            const definition = await findByDevice(device);
+            const endpoint = device.getEndpoint(1);
+            const command = vi.mocked(endpoint.command);
+            const receive = async (type: string, data: KeyValueAny) => {
+                for (const converter of definition.fromZigbee) {
+                    const types = Array.isArray(converter.type) ? converter.type : [converter.type];
+                    if (converter.cluster !== "manuSpecificTuya" || !types.includes(type)) continue;
+                    await converter.convert(
+                        definition,
+                        {
+                            data,
+                            endpoint,
+                            device,
+                            meta: {rawData: Buffer.alloc(0)},
+                            groupID: 0,
+                            type,
+                            cluster: "manuSpecificTuya",
+                            linkquality: 0,
+                        } as never,
+                        () => {},
+                        {},
+                        {device, state: {}, deviceExposesChanged: () => {}},
+                    );
+                }
+            };
+            const start = async () => {
+                await definition.onEvent?.({
+                    type: "start",
+                    data: {device, state: {data_report_duration: 60}, options: {}, deviceExposesChanged: () => {}},
+                });
+            };
+            const queries = () => command.mock.calls.filter(([, name]) => name === "dataQuery").length;
+            return {device, save, receive, start, queries};
+        };
+
+        it("saves the firmware ID only when it changes", async () => {
+            const {device, save, receive} = await setup();
+
+            for (let i = 0; i < 5; i++) await receive("commandMcuVersionResponse", {seq: 1, version: 227});
+            expect(device.genBasic.swBuildId).toBe("Zigbee module: 1.0.10, MCU module: 3.2.3");
+            expect(device.meta.hasCustomFirmwareId).toBe(true);
+            expect(save).toHaveBeenCalledTimes(1);
+
+            await receive("commandMcuVersionResponse", {seq: 2, version: 228});
+            expect(device.genBasic.swBuildId).toBe("Zigbee module: 1.0.10, MCU module: 3.2.4");
+            expect(save).toHaveBeenCalledTimes(2);
+        });
+
+        it("polls a silent device and skips polling while it reports by itself", async () => {
+            const {receive, start, queries} = await setup();
+            vi.spyOn(Math, "random").mockReturnValue(0);
+            await start();
+
+            // Silent device: polled every interval, its replies to the query do not stop polling
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(queries()).toBe(1);
+            await vi.advanceTimersByTimeAsync(1000);
+            await receive("commandDataReport", {dpValues: []});
+            await vi.advanceTimersByTimeAsync(59_000);
+            expect(queries()).toBe(2);
+
+            // Device reports by itself between queries: next poll is skipped
+            await vi.advanceTimersByTimeAsync(30_000);
+            await receive("commandDataReport", {dpValues: []});
+            await vi.advanceTimersByTimeAsync(30_000);
+            expect(queries()).toBe(2);
+
+            // Device stops reporting: polling resumes
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(queries()).toBe(3);
+        });
+    });
+
     describe("closuresWindowCovering custom cluster (Tuya covers)", () => {
         // Regression: moesCalibrationTime was declared as ENUM8 (a single byte,
         // max 255). The calibration_time converter writes value * 10 and the

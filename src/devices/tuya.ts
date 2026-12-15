@@ -801,14 +801,30 @@ function setupSpm01v25Polling(device: Zh.Device, intervalSeconds = 10) {
     const endpoint = device.endpoints[0];
     clearInterval(globalStore.getValue(device.ieeeAddr, "query_interval"));
     const sec = Math.max(5, Math.min(3600, Math.round(Number(intervalSeconds) || 10)));
-    const timer = setInterval(() => {
+    const poll = () => {
+        // A query triggers a full report of all datapoints, skip it when the device recently reported by itself
+        // (i.e. not as a reply to the previous query), https://github.com/Koenkk/zigbee2mqtt/issues/33609
+        const now = Date.now();
+        const lastReport = globalStore.getValue(device.ieeeAddr, "last_report", 0);
+        const lastQuery = globalStore.getValue(device.ieeeAddr, "last_query", 0);
+        if (lastReport - lastQuery > 10000 && now - lastReport < sec * 1000) {
+            return;
+        }
+        globalStore.putValue(device.ieeeAddr, "last_query", now);
         // _TZE200_iwn0gpzz ignores dataQuery, it requires DP 35 instead
         const query =
             device.manufacturerName === "_TZE200_iwn0gpzz"
                 ? tuya.sendDataPointEnum(endpoint, 35, 1)
                 : endpoint.command("manuSpecificTuya", "dataQuery", {});
         query.catch(() => {});
-    }, sec * 1000).unref();
+    };
+    // Random start offset, so multiple devices are not polled at the same moment
+    const timer = setTimeout(
+        () => {
+            globalStore.putValue(device.ieeeAddr, "query_interval", setInterval(poll, sec * 1000).unref());
+        },
+        Math.random() * sec * 1000,
+    ).unref();
     globalStore.putValue(device.ieeeAddr, "query_interval", timer);
 }
 
@@ -19745,6 +19761,8 @@ export const definitions: DefinitionWithExtend[] = [
                         if (event.type === "stop") {
                             clearInterval(globalStore.getValue(event.data.ieeeAddr, "query_interval"));
                             globalStore.clearValue(event.data.ieeeAddr, "query_interval");
+                            globalStore.clearValue(event.data.ieeeAddr, "last_report");
+                            globalStore.clearValue(event.data.ieeeAddr, "last_query");
                         } else if (event.type === "start" || event.type === "deviceAnnounce") {
                             setupSpm01v25Polling(event.data.device, Number(event.data.state?.data_report_duration) || 10);
                             if (event.type === "deviceAnnounce") {
@@ -19757,6 +19775,15 @@ export const definitions: DefinitionWithExtend[] = [
                             }
                         }
                     },
+                ],
+                fromZigbee: [
+                    {
+                        cluster: "manuSpecificTuya",
+                        type: ["commandDataReport", "commandDataResponse"],
+                        convert: (model, msg) => {
+                            globalStore.putValue(msg.device.ieeeAddr, "last_report", Date.now());
+                        },
+                    } satisfies Fz.Converter<"manuSpecificTuya", undefined, ["commandDataReport", "commandDataResponse"]>,
                 ],
                 isModernExtend: true,
             },
