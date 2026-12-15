@@ -13323,7 +13323,6 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Shared measured water flow across both outlets",
                 unit: "m³/h",
                 access: "STATE",
-                reporting: {min: 10, max: 3600, change: 1},
                 fzConvert: (_model, msg) => {
                     if (msg.endpoint.ID !== 1 || !Object.hasOwn(msg.data, "measuredValue")) return;
                     // Null reports interleave with measured values; do not turn unknown flow into zero.
@@ -13468,6 +13467,16 @@ export const definitions: DefinitionWithExtend[] = [
 
             const endpoint = device.getEndpoint(1);
             if (endpoint) {
+                if (endpoint.supportsInputCluster("msFlowMeasurement")) {
+                    try {
+                        await reporting.bind(endpoint, coordinatorEndpoint, ["msFlowMeasurement"]);
+                        await endpoint.configureReporting("msFlowMeasurement", [
+                            {attribute: "measuredValue", minimumReportInterval: 10, maximumReportInterval: 3600, reportableChange: 1},
+                        ]);
+                    } catch (error) {
+                        logger.warning(`SWV-ZF2 msFlowMeasurement bind/reporting failed: ${error}`, NS);
+                    }
+                }
                 await endpoint.read("customClusterEwelink", [0x500c]).catch((error) => {
                     logger.warning(`SWV-ZF2 read customClusterEwelink(valveAbnormalState) failed: ${error}`, NS);
                 });
