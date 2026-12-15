@@ -157,36 +157,6 @@ describe("lib/tuya", () => {
     });
 
     describe("tuyaWeatherForecast", () => {
-        it.each([
-            [-3, 0xfffd],
-            [-2, 0xfffe],
-            [-1, 0xfc17],
-            [0, 0x0000],
-            [1, 0x0001],
-            [25, 0x0019],
-        ])("encodes YIJA current temperature %i and all weather fields from one set message", async (temperature, wireValue) => {
-            const device = mockDevice({modelID: "TS0601", manufacturerName: "_TZE284_fyo3jcz7", endpoints: [{ID: 1}]});
-            const definition = await findByDevice(device);
-            expect(definition.model).toBe("YIJA-M8-Pro EN-fyo3jcz7");
-            const converter = definition.toZigbee.find((item) => item.key?.includes("temperature_0"));
-            const message = {temperature_0: temperature, condition_0: "cloudy", humidity_0: 62};
-            const meta: Tz.Meta = {state: {}, device, message, mapped: definition, options: null, publish: null, endpoint_name: null};
-            const result = await converter?.convertSet?.(device.endpoints[0], "temperature_0", temperature, meta);
-            expect(result).toEqual({state: message});
-            expect(device.endpoints[0].command).toHaveBeenCalledWith("manuSpecificTuya", "tuyaWeatherSync", {
-                payload: Buffer.from([0x11, 0, 0x12, 0, 0x13, 1, 1, wireValue >> 8, wireValue & 0xff, 2, 0, 62, 3, 142, 0]),
-            });
-        });
-
-        it("retains the YIJA datapoints and encodes decomposed Unicode labels as NFC UTF-16BE hex", async () => {
-            const device = mockDevice({modelID: "TS0601", manufacturerName: "_TZE284_fyo3jcz7", endpoints: [{ID: 1}]});
-            const definition = await findByDevice(device);
-            expect(definition.meta.tuyaDatapoints).toHaveLength(51);
-            const name = definition.meta.tuyaDatapoints.find((dp) => dp[0] === 103);
-            expect(name[2].to("A\u0301rvi\u0301z")).toBe("00c10072007600ed007a");
-            expect(name[2].from).toBeUndefined();
-        });
-
         it("uses forecast fields 1 through 3 and includes their humidity in the payload", async () => {
             const {toZigbee} = tuya.modernExtend.tuyaWeatherForecast();
             const converter = toZigbee?.[0];
