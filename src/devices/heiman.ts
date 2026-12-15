@@ -5212,7 +5212,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric({
                 name: "unoccupied_delay",
                 unit: "s",
-                valueMin: 5,
+                valueMin: 30,
                 valueMax: 3600,
                 cluster: "msOccupancySensing",
                 attribute: "pirOToUDelay",
