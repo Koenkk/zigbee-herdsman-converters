@@ -957,4 +957,48 @@ export const definitions: DefinitionWithExtend[] = [
             }),
         ],
     },
+    {
+        // Leading space: the trimmed form catches any NUL-padded variant via normalizeModelID
+        zigbeeModel: [" MGSO - Outdoor Sensor", "MGSO - Outdoor Sensor"],
+        model: "069502L",
+        vendor: "Legrand",
+        description: "Outdoor illuminance sensor with solar panel, with Netatmo",
+        // Temperature is not exposed: firmware 000f always reports msTemperatureMeasurement.measuredValue = 0x8000 (invalid).
+        // Battery percentage is unsupported, only the voltage is available.
+        extend: [
+            m.illuminance({reporting: false}),
+            m.battery({percentage: false, voltage: true, percentageReporting: false, voltageReporting: false}),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            // The sensor only starts measuring illuminance once a reporting is configured (otherwise it stays at 0).
+            // Sleepy end device, awake ~20 s after an announce or a short button press: configure the reportings first,
+            // with an immediate send policy, and bind afterwards (a pending bind could use up the whole wake window).
+            await endpoint.configureReporting(
+                "msIlluminanceMeasurement",
+                [{attribute: "measuredValue", minimumReportInterval: 10, maximumReportInterval: 300, reportableChange: 10}],
+                {sendPolicy: "immediate"},
+            );
+            await endpoint.configureReporting(
+                "genPowerCfg",
+                [{attribute: "batteryVoltage", minimumReportInterval: 3600, maximumReportInterval: 43200, reportableChange: 1}],
+                {sendPolicy: "immediate"},
+            );
+            await reporting.bind(endpoint, coordinatorEndpoint, ["msIlluminanceMeasurement", "genPowerCfg"]);
+        },
+    },
+    {
+        zigbeeModel: [" Dimmer switch w/o neutral rota"],
+        model: "CN1408",
+        vendor: "Legrand",
+        description: "Céliane with Netatmo rotary dimmer with or without neutral, black",
+        whiteLabel: [
+            {vendor: "Legrand", model: "CB1408", description: "Céliane with Netatmo rotary dimmer with or without neutral, white"},
+            {vendor: "Legrand", model: "CT1408", description: "Céliane with Netatmo rotary dimmer with or without neutral, titanium"},
+        ],
+        ota: true,
+        // The Legrand cluster 0xFC01 is listed but answers UNSUPPORTED_CLUSTER (also with manufacturer code 0x1021):
+        // no device_mode / LED options, unlike 067771 and 199182.
+        extend: [m.identify(), m.light({configureReporting: true, levelConfig: {}}), m.lightingBallast()],
+    },
 ];

@@ -9,7 +9,7 @@ When generating code for this repository:
 3. **Architectural Consistency**: Maintain the layered architecture and established module boundaries
 4. **Performance**: Keep to best-practices to maintain high performance
 5. **Code Quality**: Prioritize maintainability, type safety, and consistency with existing patterns
-6. **Testing**: Follow the established Vitest testing patterns
+6. **Testing**: Device additions and converter fixes don't need tests, only fundamental changes. Only update an existing test when your change makes it fail, and keep that update minimal.
 
 ## Technology Stack & Versions
 

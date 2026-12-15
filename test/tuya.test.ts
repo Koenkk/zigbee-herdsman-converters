@@ -270,7 +270,7 @@ describe("lib/tuya", () => {
             await converter.convert(
                 definition,
                 {
-                    data: {},
+                    data: {payloadSize: 163},
                     endpoint,
                     device,
                     meta: {rawData: Buffer.alloc(0)},
@@ -288,7 +288,7 @@ describe("lib/tuya", () => {
             expect(endpoint.command).toHaveBeenCalledWith(
                 "manuSpecificTuya",
                 "mcuGatewayConnectionStatus",
-                {payloadSize: 1, payload: 1},
+                {payloadSize: 163, payload: 1},
                 expect.objectContaining({disableResponse: true, disableDefaultResponse: true}),
             );
         });
@@ -1285,6 +1285,20 @@ describe("lib/tuya", () => {
             expect(vi.mocked(endpoint.command).mock.calls[2][2]).toStrictEqual({brightness: 787, hue: 120, saturation: 1000});
         });
 
+        it("limits the brightness to 254", async () => {
+            const {endpoint, convertSet} = await wzs5();
+            await convertSet("brightness", 255, {color_mode: "hs", color: {hue: 120, saturation: 100}});
+            expect(endpoint.command).toHaveBeenCalledWith(
+                "lightingColorCtrl",
+                "tuyaMoveToHueAndSaturationBrightness2",
+                {brightness: 1000, hue: 120, saturation: 1000},
+                expect.anything(),
+            );
+            vi.mocked(endpoint.command).mockClear();
+            await convertSet("brightness", 255, {color_mode: "color_temp"});
+            expect(endpoint.command).toHaveBeenCalledWith("genLevelCtrl", "moveToLevel", expect.objectContaining({level: 254}), expect.anything());
+        });
+
         it("leaves the effect when a color is set", async () => {
             const {endpoint, convertSet} = await wzs5();
             const result = await convertSet("color", {hue: 120, saturation: 100}, {effect: "rainbow"});
@@ -1549,5 +1563,47 @@ describe("valueConverterBasic.scale", () => {
         expect(inverted.from(1000)).toBe(153);
         expect(inverted.from(-10)).toBe(370);
         expect(inverted.from(1200)).toBe(153);
+    });
+});
+
+describe("TS0201 _TZ3210_ncw88jfq humidity", () => {
+    const convert = async (
+        measuredValue: number,
+        tuya0xffe4: number | undefined,
+        disableDefaultResponse = true,
+        manufacturerName = "_TZ3210_ncw88jfq",
+        type = "attributeReport",
+    ) => {
+        const attributes = tuya0xffe4 === undefined ? {} : {genBasic: {attributes: {[0xffe4]: tuya0xffe4}}};
+        const device = mockDevice({modelID: "TS0201", manufacturerName, endpoints: [{ID: 1, inputClusters: ["msRelativeHumidity"], attributes}]});
+        const definition = await findByDevice(device);
+        const converter = definition.fromZigbee.find((c) => c.cluster === "msRelativeHumidity");
+        const msg = {
+            data: {measuredValue},
+            endpoint: device.getEndpoint(1),
+            device,
+            meta: {frameControl: {disableDefaultResponse}},
+            type,
+            cluster: "msRelativeHumidity",
+        };
+        // biome-ignore lint/suspicious/noExplicitAny: test message
+        return converter?.convert(definition, msg as any, () => {}, {}, {state: {}, device, deviceExposesChanged: () => {}});
+    };
+
+    it("converts humidity", async () => {
+        // 0.1 % firmware (0xFFE4 = 0 or not known)
+        expect(await convert(577, undefined)).toStrictEqual({humidity: 57.7});
+        expect(await convert(577, 0)).toStrictEqual({humidity: 57.7});
+        expect(await convert(577, undefined, true, "_TZ3210_ncw88jfq", "readResponse")).toStrictEqual({humidity: 57.7});
+        // 0.01 % firmware (0xFFE4 = 1)
+        expect(await convert(5770, 1)).toStrictEqual({humidity: 57.7});
+        expect(await convert(6, 1)).toStrictEqual({humidity: 65.6});
+        expect(await convert(3446, 1)).toStrictEqual({humidity: 100});
+        expect(await convert(620, 1, false)).toStrictEqual({humidity: 62});
+        expect(await convert(616, 1, false)).toStrictEqual({humidity: 61.6});
+        expect(await convert(623, 1)).toStrictEqual({humidity: 62.3});
+        expect(await convert(5770, 1, true, "_TZ3210_ncw88jfq", "readResponse")).toBeUndefined();
+        // Other TS0201 manufacturerName: 0xFFE4 has no effect
+        expect(await convert(606, 1, true, "_TZ3000_isw9u95y")).toStrictEqual({humidity: 60.6});
     });
 });
