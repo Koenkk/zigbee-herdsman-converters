@@ -978,6 +978,7 @@ function sth1zDiagnostics(): ModernExtend {
 
 interface RtiTekEtrvCluster {
     attributes: {
+        comfortTemperature: number;
         childLock: number;
         screenDirection: number;
         screenDisplayDuration: number;
@@ -1009,6 +1010,7 @@ export const definitions: DefinitionWithExtend[] = [
                 name: rtiTekFd22,
                 ID: rtiTekFd22Id,
                 attributes: {
+                    comfortTemperature: {name: "comfortTemperature", ID: 0x1008, type: Zcl.DataType.INT16, write: true},
                     childLock: {name: "childLock", ID: 0x0001, type: Zcl.DataType.BOOLEAN, write: true},
                     screenDirection: {name: "screenDirection", ID: 0x0008, type: Zcl.DataType.UINT8, write: true},
                     screenDisplayDuration: {name: "screenDisplayDuration", ID: 0x0009, type: Zcl.DataType.UINT16, write: true},
@@ -1026,6 +1028,18 @@ export const definitions: DefinitionWithExtend[] = [
                 },
                 commands: {},
                 commandsResponse: {},
+            }),
+            m.numeric<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "comfort_temperature",
+                cluster: rtiTekFd22,
+                attribute: "comfortTemperature",
+                valueMin: 5,
+                valueMax: 35,
+                valueStep: 0.5,
+                unit: "°C",
+                scale: 100,
+                entityCategory: "config",
+                description: "Comfort temperature",
             }),
             m.battery({percentageReporting: false}),
             m.thermostat({
