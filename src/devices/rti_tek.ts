@@ -976,8 +976,31 @@ function sth1zDiagnostics(): ModernExtend {
     return {exposes: expose, fromZigbee: [fromZigbee], toZigbee, isModernExtend: true};
 }
 
+const errorCodeLabels: Record<number, string> = {
+    0: "Internal sensor fault",
+    1: "Motor operation fault",
+    2: "Critical battery level",
+    3: "Firmware upgrade disabled due to low battery",
+    4: "Battery",
+};
+
+const formatErrorCode = (value: unknown) => {
+    if (typeof value !== "number") return undefined;
+    const raw = value >>> 0;
+    if (raw === 0) return "No error";
+
+    const labels = Object.entries(errorCodeLabels)
+        .filter(([bit]) => (raw & (1 << Number(bit))) !== 0)
+        .map(([, label]) => label);
+    const knownMask = Object.keys(errorCodeLabels).reduce((mask, bit) => mask | (1 << Number(bit)), 0);
+    const unknown = raw & ~knownMask;
+    if (unknown !== 0) labels.push(`Unknown error (0x${(unknown >>> 0).toString(16).toUpperCase()})`);
+    return labels.join(", ");
+};
+
 interface RtiTekEtrvCluster {
     attributes: {
+        faultCode: number;
         motorTravelCalibrationError: number;
         ecoTemperature: number;
         comfortTemperature: number;
@@ -1012,6 +1035,7 @@ export const definitions: DefinitionWithExtend[] = [
                 name: rtiTekFd22,
                 ID: rtiTekFd22Id,
                 attributes: {
+                    faultCode: {name: "faultCode", ID: 0x0002, type: Zcl.DataType.BITMAP32},
                     motorTravelCalibrationError: {name: "motorTravelCalibrationError", ID: 0x1017, type: Zcl.DataType.UINT8},
                     ecoTemperature: {name: "ecoTemperature", ID: 0x1009, type: Zcl.DataType.INT16, write: true},
                     comfortTemperature: {name: "comfortTemperature", ID: 0x1008, type: Zcl.DataType.INT16, write: true},
@@ -1033,6 +1057,28 @@ export const definitions: DefinitionWithExtend[] = [
                 commands: {},
                 commandsResponse: {},
             }),
+            {
+                exposes: [e.text("error_code", ea.STATE_GET).withCategory("diagnostic").withDescription("Device error status")],
+                fromZigbee: [
+                    {
+                        cluster: rtiTekFd22,
+                        type: ["attributeReport", "readResponse"],
+                        convert: (_model, msg) => {
+                            const value = formatErrorCode(msg.data.faultCode);
+                            return value === undefined ? undefined : {error_code: value};
+                        },
+                    },
+                ],
+                toZigbee: [
+                    {
+                        key: ["error_code"],
+                        convertGet: async (entity) => {
+                            await entity.read<"rtiTekFd22", RtiTekEtrvCluster>(rtiTekFd22, ["faultCode"]);
+                        },
+                    },
+                ],
+                isModernExtend: true,
+            },
             {
                 exposes: [
                     e.text("motor_calibration_error", ea.STATE_GET).withCategory("diagnostic").withDescription("Motor travel calibration status"),
