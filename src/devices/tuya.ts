@@ -20843,9 +20843,9 @@ export const definitions: DefinitionWithExtend[] = [
                 // ? [0x6c, '', tuya.valueConverter.onOff],
                 [0x6d, "program", tuya.valueConverter.raw],
                 // TODO test this addresses to find battery percent
-                [0x6f, '111', tuya.valueConverter.raw],
-                [0x75, '117', tuya.valueConverter.raw],
-                [0x79, '121', tuya.valueConverter.raw],
+                [0x6f, "111", tuya.valueConverter.raw],
+                [0x75, "117", tuya.valueConverter.raw],
+                [0x79, "121", tuya.valueConverter.raw],
             ],
         },
     },
