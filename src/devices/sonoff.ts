@@ -5792,9 +5792,7 @@ const sonoffExtend = {
             e
                 .binary(enableKey, ea.ALL, "ON", "OFF")
                 .withCategory("config")
-                .withDescription(
-                    "Enable full open/close compensation time in manual calibration mode. Adds extra run time when moving to fully open or closed, capped at 120s.",
-                ),
+                .withDescription("Enable Extra Time in manual calibration mode to add additional runtime when fully opening/closing the blind"),
             e
                 .numeric(timeKey, ea.ALL)
                 .withValueMin(0)
@@ -5803,7 +5801,7 @@ const sonoffExtend = {
                 .withUnit("s")
                 .withCategory("config")
                 .withDescription(
-                    "Extra run time added when moving to fully open or closed in manual calibration mode (default 10s). Effective only when manual calibration compensation is enabled.",
+                    "Position accuracy with manual calibration may drift slightly over long-term use. Extra Time adds additional runtime to keep the blind opening/closing as expected. When enabled: Actual travel time = Calibrated travel time + Extra time",
                 ),
         ];
 
