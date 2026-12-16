@@ -3758,6 +3758,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "manuSpecificLumi",
                 attribute: {ID: 0x0515, type: 0x20},
                 description: "Minimum brightness level",
+                entityCategory: "config",
                 zigbeeCommandOptions: {manufacturerCode},
             }),
             m.numeric({
@@ -3768,6 +3769,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "manuSpecificLumi",
                 attribute: {ID: 0x0516, type: 0x20},
                 description: "Maximum brightness level",
+                entityCategory: "config",
                 zigbeeCommandOptions: {manufacturerCode},
             }),
         ],
@@ -3901,6 +3903,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "manuSpecificLumi",
                 attribute: {ID: 0x0515, type: 0x20},
                 description: "Minimum brightness level",
+                entityCategory: "config",
                 zigbeeCommandOptions: {manufacturerCode},
             }),
             m.numeric({
@@ -3911,6 +3914,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "manuSpecificLumi",
                 attribute: {ID: 0x0516, type: 0x20},
                 description: "Maximum brightness level",
+                entityCategory: "config",
                 zigbeeCommandOptions: {manufacturerCode},
             }),
         ],
@@ -3943,6 +3947,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "manuSpecificLumi",
                 attribute: {ID: 0x0515, type: 0x20},
                 description: "Minimum brightness level",
+                entityCategory: "config",
                 zigbeeCommandOptions: {manufacturerCode},
             }),
             m.numeric({
@@ -3953,6 +3958,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "manuSpecificLumi",
                 attribute: {ID: 0x0516, type: 0x20},
                 description: "Maximum brightness level",
+                entityCategory: "config",
                 zigbeeCommandOptions: {manufacturerCode},
             }),
         ],
@@ -5983,6 +5989,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "manuSpecificLumi",
                 attribute: {ID: 0x0234, type: 0x21},
                 description: "Rotation sensitivity",
+                entityCategory: "config",
                 zigbeeCommandOptions: {manufacturerCode},
             }),
             m.enumLookup<"manuSpecificLumi", ManuSpecificLumi>({
@@ -5991,6 +5998,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "manuSpecificLumi",
                 attribute: {ID: 0x030a, type: 0x20},
                 description: "Dimming phase",
+                entityCategory: "config",
                 zigbeeCommandOptions: {manufacturerCode},
             }),
             m.numeric<"manuSpecificLumi", ManuSpecificLumi>({
@@ -6001,6 +6009,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "manuSpecificLumi",
                 attribute: {ID: 0x0515, type: 0x20},
                 description: "Minimum brightness level",
+                entityCategory: "config",
                 zigbeeCommandOptions: {manufacturerCode},
             }),
             m.numeric<"manuSpecificLumi", ManuSpecificLumi>({
@@ -6011,6 +6020,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "manuSpecificLumi",
                 attribute: {ID: 0x0516, type: 0x20},
                 description: "Maximum brightness level",
+                entityCategory: "config",
                 zigbeeCommandOptions: {manufacturerCode},
             }),
         ],
@@ -6082,6 +6092,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "manuSpecificLumi",
                 attribute: {ID: 0x030a, type: 0x20},
                 description: "Dimming phase",
+                entityCategory: "config",
                 zigbeeCommandOptions: {manufacturerCode},
             }),
             m.numeric<"manuSpecificLumi", ManuSpecificLumi>({
