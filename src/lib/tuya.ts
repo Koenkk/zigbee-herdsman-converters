@@ -4782,64 +4782,116 @@ const tuyaModernExtend = {
         });
     },
     dpTHZBSettings(): ModernExtend {
-        const exp = e
-            .composite("auto_settings", "auto_settings", ea.STATE_SET)
-            .withDescription("Automatically switch ON/OFF, make sure manual mode is turned OFF otherwise auto settings are not applied.")
-            .withFeature(e.binary("enabled", ea.STATE_SET, true, false).withDescription("Enable auto settings"))
-            .withFeature(e.enum("temp_greater_then", ea.STATE_SET, ["ON", "OFF"]).withDescription("Greater action"))
-            .withFeature(
-                e
-                    .numeric("temp_greater_value", ea.STATE_SET)
-                    .withValueMin(-20)
-                    .withValueMax(80)
-                    .withValueStep(0.1)
-                    .withUnit("°C")
-                    .withDescription("Temperature greater than value"),
-            )
-            .withFeature(e.enum("temp_lower_then", ea.STATE_SET, ["ON", "OFF"]).withDescription("Lower action"))
-            .withFeature(
-                e
-                    .numeric("temp_lower_value", ea.STATE_SET)
-                    .withValueMin(-20)
-                    .withValueMax(80)
-                    .withValueStep(0.1)
-                    .withUnit("°C")
-                    .withDescription("Temperature lower than value"),
-            );
-
-        const handlers = getHandlersForDP("auto_settings", 0x77, dataTypes.string, {
-            from: (value: string) => {
-                const buffer = Buffer.from(value, "hex");
-                if (buffer.length > 0) {
-                    return {
-                        enabled: buffer.readUint16LE(0) === 0x80,
-                        temp_greater_value: buffer.readInt32LE(2) / 10,
-                        temp_greater_then: buffer.readUint8(6) ? "ON" : "OFF",
-                        temp_lower_value: buffer.readInt32LE(8) / 10,
-                        temp_lower_then: buffer.readUint8(12) ? "ON" : "OFF",
-                    };
-                }
-            },
-            to: async (value: KeyValueAny, meta: Tz.Meta) => {
-                const buffer = Buffer.alloc(13);
-                buffer.writeUint16LE(value.enabled ? 0x80 : 0x00, 0);
-                buffer.writeInt32LE(value.temp_greater_value * 10, 2);
-                buffer.writeUInt8(value.temp_greater_then === "ON" ? 1 : 0, 6);
-                buffer.writeUInt8(1, 7);
-                buffer.writeInt32LE(value.temp_lower_value * 10, 8);
-                buffer.writeUInt8(value.temp_lower_then === "ON" ? 1 : 0, 12);
-                // Disable manual mode, otherwise auto settings is not applied.
-                await sendDataPointEnum(meta.device.endpoints[0], 0x65, 0, "sendData", 1);
-                return buffer.toString("hex");
-            },
-        });
-
-        return {
-            exposes: [exp],
-            fromZigbee: handlers[0],
-            toZigbee: handlers[1],
-            isModernExtend: true,
+        // DP 119 holds all auto settings in one 13-byte hex string. Each property is exposed on its own so
+        // it can be set individually (e.g. from Home Assistant); every write merges with the last known state.
+        const dp = 0x77;
+        const keys = [
+            "auto_mode",
+            "temperature_threshold_high",
+            "temperature_threshold_high_action",
+            "temperature_threshold_low",
+            "temperature_threshold_low_action",
+        ] as const;
+        type Key = (typeof keys)[number];
+        type Settings = {
+            [K in Key]: K extends "auto_mode" ? boolean : K extends "temperature_threshold_high" | "temperature_threshold_low" ? number : string;
         };
+        const toComposite = (s: Settings) => ({
+            enabled: s.auto_mode,
+            temp_greater_value: s.temperature_threshold_high,
+            temp_greater_then: s.temperature_threshold_high_action,
+            temp_lower_value: s.temperature_threshold_low,
+            temp_lower_then: s.temperature_threshold_low_action,
+        });
+        const fromComposite = (c: KeyValueAny): Partial<Settings> => {
+            const s: Partial<Settings> = {};
+            if (c == null || typeof c !== "object") return s;
+            if (c.enabled !== undefined) s.auto_mode = c.enabled;
+            if (c.temp_greater_value !== undefined) s.temperature_threshold_high = c.temp_greater_value;
+            if (c.temp_greater_then !== undefined) s.temperature_threshold_high_action = c.temp_greater_then;
+            if (c.temp_lower_value !== undefined) s.temperature_threshold_low = c.temp_lower_value;
+            if (c.temp_lower_then !== undefined) s.temperature_threshold_low_action = c.temp_lower_then;
+            return s;
+        };
+        const threshold = (name: string, description: string) =>
+            e.numeric(name, ea.STATE_SET).withValueMin(-20).withValueMax(80).withValueStep(0.1).withUnit("°C").withDescription(description);
+
+        const exposes = [
+            e
+                .binary("auto_mode", ea.STATE_SET, true, false)
+                .withDescription("Let the device switch the relay based on the temperature thresholds. Only applied while manual_mode is OFF."),
+            threshold("temperature_threshold_high", "Upper temperature threshold"),
+            e.enum("temperature_threshold_high_action", ea.STATE_SET, ["ON", "OFF"]).withDescription("Relay action above the upper threshold"),
+            threshold("temperature_threshold_low", "Lower temperature threshold"),
+            e.enum("temperature_threshold_low_action", ea.STATE_SET, ["ON", "OFF"]).withDescription("Relay action below the lower threshold"),
+            e
+                .composite("auto_settings", "auto_settings", ea.STATE_SET)
+                .withDescription("All auto settings at once (same data as the individual properties).")
+                .withFeature(e.binary("enabled", ea.STATE_SET, true, false).withDescription("Enable auto settings"))
+                .withFeature(e.enum("temp_greater_then", ea.STATE_SET, ["ON", "OFF"]).withDescription("Greater action"))
+                .withFeature(threshold("temp_greater_value", "Temperature greater than value"))
+                .withFeature(e.enum("temp_lower_then", ea.STATE_SET, ["ON", "OFF"]).withDescription("Lower action"))
+                .withFeature(threshold("temp_lower_value", "Temperature lower than value")),
+        ];
+
+        const fromZigbee = [
+            {
+                cluster: "manuSpecificTuya",
+                type: ["commandDataResponse", "commandDataReport", "commandActiveStatusReport", "commandActiveStatusReportAlt"],
+                convert: (model, msg, publish, options, meta) => {
+                    const dpValue = msg.data.dpValues.find((d: Tuya.DpValue) => d.dp === dp);
+                    if (!dpValue) return;
+                    const buffer = Buffer.from(getDataValue(dpValue) as string, "hex");
+                    if (buffer.length < 13) return;
+                    const s: Settings = {
+                        auto_mode: buffer.readUint16LE(0) === 0x80,
+                        temperature_threshold_high: buffer.readInt32LE(2) / 10,
+                        temperature_threshold_high_action: buffer.readUint8(6) ? "ON" : "OFF",
+                        temperature_threshold_low: buffer.readInt32LE(8) / 10,
+                        temperature_threshold_low_action: buffer.readUint8(12) ? "ON" : "OFF",
+                    };
+                    return {...s, auto_settings: toComposite(s)};
+                },
+            } satisfies Fz.Converter<
+                "manuSpecificTuya",
+                undefined,
+                ["commandDataResponse", "commandDataReport", "commandActiveStatusReport", "commandActiveStatusReportAlt"]
+            >,
+        ];
+
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: ["auto_settings", ...keys],
+                convertSet: async (entity, key, value, meta) => {
+                    // Last known state < values in this message.
+                    const merged: KeyValueAny = fromComposite(meta.state.auto_settings);
+                    for (const k of keys) if (meta.state[k] != null) merged[k] = meta.state[k];
+                    Object.assign(merged, fromComposite(meta.message.auto_settings));
+                    for (const k of keys) if (meta.message[k] !== undefined) merged[k] = meta.message[k];
+
+                    // All settings are written at once, so an unknown one would overwrite the value stored in the device.
+                    // The device does not answer a dataQuery, so the current values cannot be requested.
+                    const unknown = keys.filter((k) => merged[k] == null);
+                    if (unknown.length) {
+                        throw new Error(`Current value of ${unknown.join(", ")} is unknown, set all auto settings at once first.`);
+                    }
+                    const s = merged as Settings;
+
+                    const buffer = Buffer.alloc(13);
+                    buffer.writeUint16LE(s.auto_mode ? 0x80 : 0x00, 0);
+                    buffer.writeInt32LE(Math.round(s.temperature_threshold_high * 10), 2);
+                    buffer.writeUInt8(s.temperature_threshold_high_action === "ON" ? 1 : 0, 6);
+                    buffer.writeUInt8(1, 7);
+                    buffer.writeInt32LE(Math.round(s.temperature_threshold_low * 10), 8);
+                    buffer.writeUInt8(s.temperature_threshold_low_action === "ON" ? 1 : 0, 12);
+                    const sendCommand = utils.getMetaValue(entity, meta.mapped, "tuyaSendCommand", undefined, "dataRequest");
+                    await sendDataPointStringBuffer(entity, dp, buffer.toString("hex"), sendCommand, 1);
+                    return {state: {...s, auto_settings: toComposite(s)}};
+                },
+            },
+        ];
+
+        return {exposes, fromZigbee, toZigbee, isModernExtend: true};
     },
     tuyaBase(
         args: {

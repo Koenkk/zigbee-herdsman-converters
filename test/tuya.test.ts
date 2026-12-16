@@ -243,16 +243,10 @@ describe("lib/tuya", () => {
                 ...meta,
                 message: data.from,
             });
-            // Should disable manual mode
+            // Should not touch manual mode, only send the auto settings
+            expect(device.endpoints[0].command).toHaveBeenCalledTimes(1);
             expect(device.endpoints[0].command).toHaveBeenNthCalledWith(
                 1,
-                "manuSpecificTuya",
-                "sendData",
-                {seq: 1, dpValues: [{data: Buffer.from([0]), datatype: 4, dp: 101}]},
-                {disableDefaultResponse: true},
-            );
-            expect(device.endpoints[0].command).toHaveBeenNthCalledWith(
-                2,
                 "manuSpecificTuya",
                 "sendData",
                 {seq: 1, dpValues: [data.to]},
@@ -266,7 +260,68 @@ describe("lib/tuya", () => {
             // biome-ignore lint/suspicious/noExplicitAny: generic
             const msg = {data: {dpValues: [data.to]}} as Fz.Message<any, any, any>;
             const result = await fromZigbee[0].convert(definition, msg, null, null, null);
-            expect(result).toStrictEqual(data.from);
+            const c = data.from.auto_settings;
+            expect(result).toStrictEqual({
+                auto_mode: c.enabled,
+                temperature_threshold_high: c.temp_greater_value,
+                temperature_threshold_high_action: c.temp_greater_then,
+                temperature_threshold_low: c.temp_lower_value,
+                temperature_threshold_low_action: c.temp_lower_then,
+                ...data.from,
+            });
+        });
+
+        it("keeps the other settings when only one is changed", async () => {
+            const device = mockDevice({modelID: "TS000F", manufacturerName: "_TZ3218_7fiyo3kv", endpoints: [{}]});
+            const definition = await findByDevice(device);
+            const message = {temperature_threshold_high: 25.5};
+            const meta: Tz.Meta = {
+                state: enable20OnMinus10Off.from,
+                device,
+                message,
+                mapped: definition,
+                options: null,
+                publish: null,
+                endpoint_name: null,
+            };
+            await toZigbee[0].convertSet(device.endpoints[0], "temperature_threshold_high", message.temperature_threshold_high, meta);
+            expect(device.endpoints[0].command).toHaveBeenCalledTimes(1);
+            expect(device.endpoints[0].command).toHaveBeenCalledWith(
+                "manuSpecificTuya",
+                "sendData",
+                {seq: 1, dpValues: [tuya.dpValueFromString(119, "8000" + "ff000000" + "0101" + "9cffffff" + "00")]},
+                {disableDefaultResponse: true},
+            );
+        });
+
+        it.each([
+            ["nothing is known", {}],
+            ["one setting is missing", {auto_settings: {...enable20OnMinus10Off.from.auto_settings, enabled: undefined}}],
+        ])("does not write when %s", async (_, state) => {
+            const device = mockDevice({modelID: "TS000F", manufacturerName: "_TZ3218_7fiyo3kv", endpoints: [{}]});
+            const definition = await findByDevice(device);
+            const message = {temperature_threshold_high: 25.5};
+            const meta: Tz.Meta = {state, device, message, mapped: definition, options: null, publish: null, endpoint_name: null};
+            await expect(
+                toZigbee[0].convertSet(device.endpoints[0], "temperature_threshold_high", message.temperature_threshold_high, meta),
+            ).rejects.toThrow("auto_mode");
+            expect(device.endpoints[0].command).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            [true, "ON"],
+            [false, "OFF"],
+        ])("TYZGTH1CH-D1RF reports the relay state from DP 1 (%s)", async (value, state) => {
+            const device = mockDevice({modelID: "TS000F", manufacturerName: "_TZ3218_7fiyo3kv", endpoints: [{}]});
+            const definition = await findByDevice(device);
+            // biome-ignore lint/suspicious/noExplicitAny: generic
+            const msg = {type: "commandDataReport", data: {dpValues: [tuya.dpValueFromBool(1, value)]}} as Fz.Message<any, any, any>;
+            const payload = {};
+            for (const converter of definition.fromZigbee) {
+                if (converter.cluster !== "manuSpecificTuya" || !converter.type.includes("commandDataReport")) continue;
+                Object.assign(payload, await converter.convert(definition, msg, null, {}, {device, state: {}, deviceExposesChanged: null}));
+            }
+            expect(payload).toStrictEqual({state});
         });
     });
 
