@@ -1949,7 +1949,19 @@ const fzLocal = {
     TS0201_humidity: {
         ...fz.humidity,
         convert: (model, msg, publish, options, meta) => {
-            if (
+            if (meta.device.manufacturerName === "_TZ3210_ncw88jfq" && msg.endpoint.clusters.genBasic?.attributes?.[0xffe4] === 1) {
+                // Firmware variant with Tuya genBasic attribute 0xFFE4 = 1 (reported by the device itself):
+                // reports in 0.01 % steps (last digit 0) and overflows from 65.6 % (last digit 6, add 6554).
+                // Fast changes are additionally reported in 0.1 % steps with disableDefaultResponse = false.
+                // Read response format is unknown, ignore them. https://github.com/zigpy/zha-device-handlers/issues/3097
+                if (msg.type !== "attributeReport") return;
+                const value = msg.data.measuredValue;
+                if (msg.meta.frameControl?.disableDefaultResponse === false || (value % 10 !== 0 && value % 10 !== 6)) {
+                    msg.data.measuredValue = value * 10;
+                } else if (value % 10 === 6) {
+                    msg.data.measuredValue = value + 6554;
+                }
+            } else if (
                 ["_TZ3210_ncw88jfq", "_TZ3000_ywagc4rj", "_TZ3000_isw9u95y", "_TZ3000_yupc0pb7", "_TZ3000_wol32olt"].includes(
                     meta.device.manufacturerName,
                 )
@@ -2788,11 +2800,18 @@ function hhst001Schedule(day: number): Tuya.ValueConverterSingle {
 }
 
 const am43OpeningMode = tuya.valueConverterBasic.lookup({tilt: tuya.enum(0), lift: tuya.enum(1)});
-const am43Position = (converter: Tuya.ValueConverterSingle): Tuya.ValueConverterSingle => ({
+const am43Position = (converter: Tuya.ValueConverterSingle, extra: KeyValue = {}): Tuya.ValueConverterSingle => ({
     from: (v, meta, options, publish, msg) => {
         const value = converter.from(v, meta, options, publish, msg);
-        return {[meta.device.meta.openingMode === "tilt" ? "tilt" : "position"]: value, state: value === 0 ? "CLOSE" : "OPEN"};
+        return {[meta.device.meta.openingMode === "tilt" ? "tilt" : "position"]: value, state: value === 0 ? "CLOSE" : "OPEN", ...extra};
     },
+});
+
+// The AM43 reports the start and end of every movement, also when using the physical button:
+// dp1 (control) 0 = starts opening, 1 = stopped, 2 = starts closing; dp7 (work_state, only some
+// manufacturers) 0 = opening, 1 = closing. The real position (dp3) is only reported when the motor stops.
+const am43Moving = (lookup: KeyValue): Tuya.ValueConverterSingle => ({
+    from: (v: number) => (lookup[v] !== undefined ? {moving: lookup[v]} : {}),
 });
 
 // _TZE284_fzo2pocs has always used the inverted mapping, _TZE200_fzo2pocs reports the position as is
@@ -5749,6 +5768,7 @@ export const definitions: DefinitionWithExtend[] = [
                 "_TZ3000_w0ypwa1f",
                 "_TZ3000_wpueorev",
                 "_TZ3000_cmcjbqup",
+                "_TZ3000_oknvq1nn",
             ]),
             ...tuya.fingerprint("TS0011", ["_TYZB01_rifa0wlb"]),
         ],
@@ -10098,12 +10118,12 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [
             tuya.modernExtend.tuyaBase(),
             tuya.modernExtend.tuyaOnOff({
-                powerOnBehavior2: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3"].includes(m),
-                switchType: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_udl7uyd2"].includes(m),
+                powerOnBehavior2: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_ysiog9xi"].includes(m),
+                switchType: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_udl7uyd2", "_TZ3000_ysiog9xi"].includes(m),
                 backlightModeOffOn: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_udl7uyd2"].includes(m),
                 indicatorMode: (m) => ["_TZ3000_p26flek3", "_TZ3000_udl7uyd2"].includes(m),
-                onOffCountdown: (m) => m === "_TZ3000_udl7uyd2",
-                inchingSwitch: (m) => m === "_TZ3000_udl7uyd2",
+                onOffCountdown: (m) => ["_TZ3000_udl7uyd2", "_TZ3000_ysiog9xi"].includes(m),
+                inchingSwitch: (m) => ["_TZ3000_udl7uyd2", "_TZ3000_ysiog9xi"].includes(m),
             }),
             tuya.clusters.addTuyaCommonPrivateCluster(),
         ],
@@ -12193,6 +12213,7 @@ export const definitions: DefinitionWithExtend[] = [
             !isDummyDevice(device) && device.meta?.openingMode === "tilt" ? e.cover_tilt().setAccess("tilt", ea.STATE_SET) : te.coverPosition(),
             te.motorDirection(),
             e.numeric("motor_speed", ea.STATE_SET).withValueMin(0).withValueMax(255).withDescription("Motor speed").withUnit("rpm"),
+            e.enum("moving", ea.STATE, ["UP", "STOP", "DOWN"]).withDescription("Motor movement, also when using the physical button"),
             e.enum("opening_mode", ea.STATE_SET, ["tilt", "lift"]).withDescription("Opening mode"),
             e.enum("set_upper_limit", ea.SET, ["SET"]).withDescription("Set the upper limit, to reset limits use factory_reset"),
             e.enum("set_bottom_limit", ea.SET, ["SET"]).withDescription("Set the bottom limit, to reset limits use factory_reset"),
@@ -12205,14 +12226,15 @@ export const definitions: DefinitionWithExtend[] = [
         },
         meta: {
             tuyaDatapoints: [
-                [1, null, null], // last control command, not the actual state, which is derived from the position instead
+                // last control command, not the actual state, which is derived from the position instead
+                [1, null, am43Moving({0: "UP", 1: "STOP", 2: "DOWN"})],
                 [1, "state", tuya.valueConverter.coverAction],
                 [2, null, am43Position(tuya.valueConverter.coverPosition)],
-                [3, null, am43Position(tuya.valueConverter.raw)],
+                [3, null, am43Position(tuya.valueConverter.raw, {moving: "STOP"})], // reported when the motor stops
                 [2, "position", tuya.valueConverter.coverPosition],
                 [2, "tilt", tuya.valueConverter.coverPosition],
                 [5, "motor_direction", tuya.valueConverter.tubularMotorDirection],
-                [7, null, null], // work_state, not useful, ignore
+                [7, null, am43Moving({0: "UP", 1: "DOWN"})], // work_state
                 [
                     101,
                     null,
@@ -12710,7 +12732,8 @@ export const definitions: DefinitionWithExtend[] = [
                 .withSetpoint("current_heating_setpoint", 5, 45, 0.5, ea.STATE_SET)
                 .withLocalTemperature(ea.STATE)
                 .withPreset(["schedule", "holiday", "manual", "comfort", "eco"])
-                .withSystemMode(["off", "heat"], ea.STATE)
+                .withSystemMode(["heat"], ea.STATE)
+                .withRunningState(["idle", "heat"], ea.STATE)
                 .withLocalTemperatureCalibration(-12, 12, 1, ea.STATE_SET),
             ...tuya.exposes.scheduleAllDays(ea.STATE_SET, "HH:MM/C HH:MM/C HH:MM/C HH:MM/C HH:MM/C HH:MM/C"),
             e.holiday_temperature().withValueMin(5).withValueMax(45),
@@ -12767,11 +12790,13 @@ export const definitions: DefinitionWithExtend[] = [
                 [47, "local_temperature_calibration", tuya.valueConverter.raw],
                 [
                     49,
-                    "system_mode",
-                    tuya.valueConverterBasic.lookup({
-                        off: tuya.enum(0),
-                        heat: tuya.enum(1),
-                    }),
+                    null,
+                    {
+                        from: (v: number) => ({
+                            running_state: v === 0 ? "heat" : "idle",
+                            system_mode: "heat",
+                        }),
+                    },
                 ],
             ],
         },
