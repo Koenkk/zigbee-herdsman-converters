@@ -8,7 +8,7 @@ import {logger} from "../lib/logger";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
 import * as tuya from "../lib/tuya";
-import type {DefinitionWithExtend, Fz, KeyValue, KeyValueAny, ModernExtend, Tz} from "../lib/types";
+import type {DefinitionExposesFunction, DefinitionWithExtend, Expose, Fz, KeyValue, KeyValueAny, ModernExtend, Tz, Zh} from "../lib/types";
 import * as utils from "../lib/utils";
 
 const e = exposes.presets;
@@ -18,6 +18,60 @@ const NS = "zhc:sber";
 
 const {tuyaMagicPacket, tuyaOnOffActionLegacy} = tuya.modernExtend;
 const manufacturerOptions = {manufacturerCode: Zcl.ManufacturerCode.SBERDEVICES_LTD};
+
+async function probeAttribute(readAttribute: () => Promise<unknown>, unsupportedStatuses = [Zcl.Status.UNSUPPORTED_ATTRIBUTE]): Promise<boolean> {
+    try {
+        await readAttribute();
+        return true;
+    } catch (error) {
+        if (error instanceof Zcl.StatusError && unsupportedStatuses.includes(error.code)) {
+            return false;
+        }
+        throw error;
+    }
+}
+
+function probeCustomAttribute(device: Zh.Device, endpointId: number, attribute: keyof SberDevices["attributes"]): Promise<boolean> {
+    return probeAttribute(() =>
+        device.getEndpoint(endpointId).read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", [attribute], manufacturerOptions),
+    );
+}
+
+function isOptionalFeatureSupported(device: Zh.Device, feature: string, endpointId: number): boolean {
+    // Keep optional features exposed until an explicit probe result is available.
+    return device.meta[`${feature}_supported_ep${endpointId}`] !== false;
+}
+
+function convertersOnly(extend: ModernExtend): ModernExtend {
+    return {...extend, exposes: [], configure: []};
+}
+
+function staticExposes(extensions: ModernExtend[]): Expose[] {
+    return extensions.flatMap((extension) => extension.exposes ?? []).filter((expose): expose is Expose => typeof expose !== "function");
+}
+
+function combineModernExtends(extensions: ModernExtend[]): ModernExtend {
+    return {
+        exposes: extensions.flatMap((extension) => extension.exposes ?? []),
+        fromZigbee: extensions.flatMap((extension) => extension.fromZigbee ?? []),
+        toZigbee: extensions.flatMap((extension) => extension.toZigbee ?? []),
+        configure: extensions.flatMap((extension) => extension.configure ?? []),
+        isModernExtend: true,
+    };
+}
+
+// Prefixes the label of the named expose with "(N) " on switch endpoints (name ends with a digit); cover and single endpoints keep plain labels.
+function withSwitchLabels(extend: ModernExtend, name: string): ModernExtend {
+    return {
+        ...extend,
+        exposes: extend.exposes?.map((expose) =>
+            typeof expose !== "function" && expose.name === name && expose.endpoint && /\d$/.test(expose.endpoint)
+                ? expose.withLabel(`(${expose.endpoint.slice(-1)}) ${expose.label}`)
+                : expose,
+        ),
+    };
+}
+
 const defaultResponseOptions = {disableDefaultResponse: false};
 
 const sdevices = {
@@ -58,50 +112,6 @@ const sdevices = {
                 }
             },
         } satisfies Fz.Converter<"manuSpecificSDevices", SberDevices, ["attributeReport", "readResponse"]>,
-        led_indicator_settings: {
-            cluster: "manuSpecificSDevices",
-            type: ["attributeReport", "readResponse"],
-            convert: (model, msg, publish, options, meta) => {
-                const result: KeyValue = {};
-                if (msg.data.ledIndicatorOnEnable !== undefined) {
-                    result[utils.postfixWithEndpointName("led_indicator_on_enable", msg, model, meta)] = msg.data.ledIndicatorOnEnable ? "ON" : "OFF";
-                }
-                if (msg.data.ledIndicatorOnH !== undefined) {
-                    result[utils.postfixWithEndpointName("led_indicator_on_h", msg, model, meta)] = msg.data.ledIndicatorOnH;
-                }
-                if (msg.data.ledIndicatorOnS !== undefined) {
-                    result[utils.postfixWithEndpointName("led_indicator_on_s", msg, model, meta)] = msg.data.ledIndicatorOnS;
-                }
-                if (msg.data.ledIndicatorOnB !== undefined) {
-                    result[utils.postfixWithEndpointName("led_indicator_on_b", msg, model, meta)] = msg.data.ledIndicatorOnB;
-                }
-                if (msg.data.ledIndicatorOffEnable !== undefined) {
-                    result[utils.postfixWithEndpointName("led_indicator_off_enable", msg, model, meta)] = msg.data.ledIndicatorOffEnable
-                        ? "ON"
-                        : "OFF";
-                }
-                if (msg.data.ledIndicatorOffH !== undefined) {
-                    result[utils.postfixWithEndpointName("led_indicator_off_h", msg, model, meta)] = msg.data.ledIndicatorOffH;
-                }
-                if (msg.data.ledIndicatorOffS !== undefined) {
-                    result[utils.postfixWithEndpointName("led_indicator_off_s", msg, model, meta)] = msg.data.ledIndicatorOffS;
-                }
-                if (msg.data.ledIndicatorOffB !== undefined) {
-                    result[utils.postfixWithEndpointName("led_indicator_off_b", msg, model, meta)] = msg.data.ledIndicatorOffB;
-                }
-                return result;
-            },
-        } satisfies Fz.Converter<"manuSpecificSDevices", SberDevices, ["attributeReport", "readResponse"]>,
-        multistate_input: {
-            cluster: "genMultistateInput",
-            type: ["attributeReport"],
-            convert: (model, msg, publish, options, meta) => {
-                const actionLookup: KeyValueAny = {0: "hold", 1: "single", 2: "double"};
-                const value = msg.data.presentValue;
-                const action = actionLookup[value];
-                return {action: utils.postfixWithEndpointName(action, msg, model, meta)};
-            },
-        } satisfies Fz.Converter<"genMultistateInput", undefined, ["attributeReport"]>,
         decouple_relay: {
             cluster: "genOnOff",
             type: ["attributeReport", "readResponse"],
@@ -226,72 +236,6 @@ const sdevices = {
                 if (meta.endpoint_name) {
                     await entity.read("genOnOff", ["onOff"]);
                 }
-            },
-        } satisfies Tz.Converter,
-        led_indicator_on_settings: {
-            key: ["led_indicator_on_enable", "led_indicator_on_h", "led_indicator_on_s", "led_indicator_on_b"],
-            convertSet: async (entity, key, value, meta) => {
-                utils.assertString(key);
-                const payload: KeyValueAny = {};
-                switch (key) {
-                    case "led_indicator_on_enable":
-                        utils.assertString(value);
-                        payload.ledIndicatorOnEnable = value.toUpperCase() === "ON" ? 1 : 0;
-                        break;
-                    case "led_indicator_on_h":
-                        payload.ledIndicatorOnH = value;
-                        break;
-                    case "led_indicator_on_s":
-                        payload.ledIndicatorOnS = value;
-                        break;
-                    case "led_indicator_on_b":
-                        payload.ledIndicatorOnB = value;
-                        break;
-                }
-                await utils.determineEndpoint(entity, meta, "manuSpecificSDevices").write("manuSpecificSDevices", payload, defaultResponseOptions);
-                return {state: {[key]: value}};
-            },
-            convertGet: async (entity, key, meta) => {
-                await utils
-                    .determineEndpoint(entity, meta, "manuSpecificSDevices")
-                    .read<"manuSpecificSDevices", SberDevices>(
-                        "manuSpecificSDevices",
-                        ["ledIndicatorOnEnable", "ledIndicatorOnH", "ledIndicatorOnS", "ledIndicatorOnB"],
-                        defaultResponseOptions,
-                    );
-            },
-        } satisfies Tz.Converter,
-        led_indicator_off_settings: {
-            key: ["led_indicator_off_enable", "led_indicator_off_h", "led_indicator_off_s", "led_indicator_off_b"],
-            convertSet: async (entity, key, value, meta) => {
-                utils.assertString(key);
-                const payload: KeyValueAny = {};
-                switch (key) {
-                    case "led_indicator_off_enable":
-                        utils.assertString(value);
-                        payload.ledIndicatorOffEnable = value.toUpperCase() === "ON" ? 1 : 0;
-                        break;
-                    case "led_indicator_off_h":
-                        payload.ledIndicatorOffH = value;
-                        break;
-                    case "led_indicator_off_s":
-                        payload.ledIndicatorOffS = value;
-                        break;
-                    case "led_indicator_off_b":
-                        payload.ledIndicatorOffB = value;
-                        break;
-                }
-                await utils.determineEndpoint(entity, meta, "manuSpecificSDevices").write("manuSpecificSDevices", payload, defaultResponseOptions);
-                return {state: {[key]: value}};
-            },
-            convertGet: async (entity, key, meta) => {
-                await utils
-                    .determineEndpoint(entity, meta, "manuSpecificSDevices")
-                    .read<"manuSpecificSDevices", SberDevices>(
-                        "manuSpecificSDevices",
-                        ["ledIndicatorOffEnable", "ledIndicatorOffH", "ledIndicatorOffS", "ledIndicatorOffB"],
-                        defaultResponseOptions,
-                    );
             },
         } satisfies Tz.Converter,
         identify: {
@@ -804,6 +748,24 @@ const sdevicesExtend = {
             zigbeeCommandOptions: manufacturerOptions,
             ...args,
         }),
+    identify: (endpointNames?: string[]): ModernExtend => withSwitchLabels(m.identify({endpointNames}), "identify"),
+    onOff: (endpointNames?: string[]): ModernExtend => {
+        const extend = m.onOff({endpointNames, powerOnBehavior: true, configureReporting: false});
+        return {...withSwitchLabels(extend, "power_on_behavior"), toZigbee: [sdevices.tz.custom_on_off, tz.power_on_behavior]};
+    },
+    allowDoubleClick: (endpointNames?: string[]) =>
+        m.binary<"manuSpecificSDevices", SberDevices>({
+            name: "allow_double_click",
+            cluster: "manuSpecificSDevices",
+            attribute: "buttonEnableMultiClick",
+            description: "Allow detection of double clicks, may introduce delay in reaction when enabled",
+            valueOn: ["ON", 0x01],
+            valueOff: ["OFF", 0x00],
+            endpointName: endpointNames,
+            label: endpointNames?.map((endpointName) => `(${endpointName.slice(-1)}) Allow double clicks`),
+            zigbeeCommandOptions: manufacturerOptions,
+            reporting: false,
+        }),
     ledIndicatorSettings: (): ModernExtend => {
         const fromZigbee = [
             {
@@ -859,14 +821,14 @@ const sdevicesExtend = {
                             payload.ledIndicatorOnB = value;
                             break;
                     }
-                    await entity.write("manuSpecificSDevices", payload, defaultResponseOptions);
+                    await entity.write("manuSpecificSDevices", payload, manufacturerOptions);
                     return {state: {[key]: value}};
                 },
                 convertGet: async (entity, key, meta) => {
                     await entity.read<"manuSpecificSDevices", SberDevices>(
                         "manuSpecificSDevices",
                         ["ledIndicatorOnEnable", "ledIndicatorOnH", "ledIndicatorOnS", "ledIndicatorOnB"],
-                        defaultResponseOptions,
+                        manufacturerOptions,
                     );
                 },
             },
@@ -889,14 +851,14 @@ const sdevicesExtend = {
                             payload.ledIndicatorOffB = value;
                             break;
                     }
-                    await entity.write("manuSpecificSDevices", payload, defaultResponseOptions);
+                    await entity.write("manuSpecificSDevices", payload, manufacturerOptions);
                     return {state: {[key]: value}};
                 },
                 convertGet: async (entity, key, meta) => {
                     await entity.read<"manuSpecificSDevices", SberDevices>(
                         "manuSpecificSDevices",
                         ["ledIndicatorOffEnable", "ledIndicatorOffH", "ledIndicatorOffS", "ledIndicatorOffB"],
-                        defaultResponseOptions,
+                        manufacturerOptions,
                     );
                 },
             },
@@ -950,6 +912,170 @@ const sdevicesExtend = {
                 .withDescription("Brightness of LED in OFF state"),
         ];
         return {exposes, fromZigbee, toZigbee, isModernExtend: true};
+    },
+    ledIndicatorSettingsModern: (endpointNames: string[], states: ("on" | "off")[] = ["on", "off"]): ModernExtend => {
+        // Only numbered switch endpoints get the "(N) " label prefix (e.g. "(1) Hue") and ON/OFF-state descriptions;
+        // the cover endpoint reuses the same LED attributes without ON/OFF states, so it keeps plain label/description.
+        const isSwitch = (endpointName: string) => /\d$/.test(endpointName);
+        const labels = (label: string) =>
+            endpointNames.map((endpointName) => (isSwitch(endpointName) ? `(${endpointName.slice(-1)}) ${label}` : label));
+        const descriptions = (stateful: string, plain: string) => endpointNames.map((endpointName) => (isSwitch(endpointName) ? stateful : plain));
+        const extensions: ModernExtend[] = [];
+        if (states.includes("on")) {
+            extensions.push(
+                m.binary<"manuSpecificSDevices", SberDevices>({
+                    name: "led_indicator_on_enable",
+                    cluster: "manuSpecificSDevices",
+                    attribute: "ledIndicatorOnEnable",
+                    description: descriptions("Is LED indicator enabled in ON state", "Is LED indicator enabled"),
+                    valueOn: ["ON", 0x01],
+                    valueOff: ["OFF", 0x00],
+                    endpointName: endpointNames,
+                    label: labels("LED indication"),
+                    zigbeeCommandOptions: manufacturerOptions,
+                    reporting: false,
+                }),
+                m.numeric<"manuSpecificSDevices", SberDevices>({
+                    name: "led_indicator_on_h",
+                    cluster: "manuSpecificSDevices",
+                    attribute: "ledIndicatorOnH",
+                    description: descriptions("Hue of LED in ON state", "Hue of LED indicator"),
+                    unit: "°",
+                    valueMin: 0,
+                    valueMax: 359,
+                    endpointNames,
+                    label: labels("Hue"),
+                    zigbeeCommandOptions: manufacturerOptions,
+                    reporting: false,
+                }),
+                m.numeric<"manuSpecificSDevices", SberDevices>({
+                    name: "led_indicator_on_s",
+                    cluster: "manuSpecificSDevices",
+                    attribute: "ledIndicatorOnS",
+                    description: descriptions("Saturation of LED in ON state", "Saturation of LED indicator"),
+                    valueMin: 0,
+                    valueMax: 0xfe,
+                    endpointNames,
+                    label: labels("Saturation"),
+                    zigbeeCommandOptions: manufacturerOptions,
+                    reporting: false,
+                }),
+                m.numeric<"manuSpecificSDevices", SberDevices>({
+                    name: "led_indicator_on_b",
+                    cluster: "manuSpecificSDevices",
+                    attribute: "ledIndicatorOnB",
+                    description: descriptions("Brightness of LED in ON state", "Brightness of LED indicator"),
+                    valueMin: 1,
+                    valueMax: 0xfe,
+                    endpointNames,
+                    label: labels("Brightness"),
+                    zigbeeCommandOptions: manufacturerOptions,
+                    reporting: false,
+                }),
+            );
+        }
+        if (states.includes("off")) {
+            extensions.push(
+                m.binary<"manuSpecificSDevices", SberDevices>({
+                    name: "led_indicator_off_enable",
+                    cluster: "manuSpecificSDevices",
+                    attribute: "ledIndicatorOffEnable",
+                    description: descriptions("Is LED indicator enabled in OFF state", "Is LED indicator enabled"),
+                    valueOn: ["ON", 0x01],
+                    valueOff: ["OFF", 0x00],
+                    endpointName: endpointNames,
+                    label: labels("LED indication"),
+                    zigbeeCommandOptions: manufacturerOptions,
+                    reporting: false,
+                }),
+                m.numeric<"manuSpecificSDevices", SberDevices>({
+                    name: "led_indicator_off_h",
+                    cluster: "manuSpecificSDevices",
+                    attribute: "ledIndicatorOffH",
+                    description: descriptions("Hue of LED in OFF state", "Hue of LED indicator"),
+                    unit: "°",
+                    valueMin: 0,
+                    valueMax: 359,
+                    endpointNames,
+                    label: labels("Hue"),
+                    zigbeeCommandOptions: manufacturerOptions,
+                    reporting: false,
+                }),
+                m.numeric<"manuSpecificSDevices", SberDevices>({
+                    name: "led_indicator_off_s",
+                    cluster: "manuSpecificSDevices",
+                    attribute: "ledIndicatorOffS",
+                    description: descriptions("Saturation of LED in OFF state", "Saturation of LED indicator"),
+                    valueMin: 0,
+                    valueMax: 0xfe,
+                    endpointNames,
+                    label: labels("Saturation"),
+                    zigbeeCommandOptions: manufacturerOptions,
+                    reporting: false,
+                }),
+                m.numeric<"manuSpecificSDevices", SberDevices>({
+                    name: "led_indicator_off_b",
+                    cluster: "manuSpecificSDevices",
+                    attribute: "ledIndicatorOffB",
+                    description: descriptions("Brightness of LED in OFF state", "Brightness of LED indicator"),
+                    valueMin: 1,
+                    valueMax: 0xfe,
+                    endpointNames,
+                    label: labels("Brightness"),
+                    zigbeeCommandOptions: manufacturerOptions,
+                    reporting: false,
+                }),
+            );
+        }
+        return combineModernExtends(extensions);
+    },
+    windowCovering: (endpointName: string, stateName = "state"): ModernExtend => {
+        const base: ModernExtend = {
+            exposes: [
+                e.enum(stateName, ea.STATE_SET, ["OPEN", "CLOSE", "STOP"]).withProperty("current_state").withEndpoint(endpointName),
+                e
+                    .numeric("position", ea.ALL)
+                    .withValueMin(0)
+                    .withValueMax(100)
+                    .withDescription("Position of this cover, 100 is fully open if 'Invert cover' option is false (default)")
+                    .withUnit("%")
+                    .withEndpoint(endpointName),
+                e
+                    .composite("cover_mode", "cover_mode", ea.ALL)
+                    .withFeature(e.binary("reversed", ea.ALL, true, false).withDescription("Reversal of the motor rotating direction"))
+                    .withEndpoint(endpointName),
+            ],
+            fromZigbee: [sdevices.fz.cover_position_tilt],
+            toZigbee: [tz.cover_position_tilt, sdevices.tz.cover_state, sdevices.tz.cover_mode],
+            isModernExtend: true,
+        };
+        const calibrationTime = m.numeric<"closuresWindowCovering", SberClosures>({
+            name: "calibration_time",
+            cluster: "closuresWindowCovering",
+            attribute: "sdevicesCalibrationTime",
+            description: "Calibration time",
+            unit: "s",
+            valueMin: 0,
+            valueMax: 3600,
+            valueStep: 0.1,
+            scale: 10,
+            endpointNames: [endpointName],
+            zigbeeCommandOptions: manufacturerOptions,
+            reporting: false,
+        });
+        const motorTimeout = m.numeric<"closuresWindowCovering", SberClosures>({
+            name: "motor_timeout",
+            cluster: "closuresWindowCovering",
+            attribute: "sdevicesMotorTimeout",
+            description: "Timeout for continuous motor action",
+            unit: "s",
+            valueMin: 0,
+            valueMax: 3600,
+            endpointNames: [endpointName],
+            zigbeeCommandOptions: manufacturerOptions,
+            reporting: false,
+        });
+        return combineModernExtends([base, calibrationTime, motorTimeout]);
     },
     electricityMeter: (): ModernExtend => {
         const exposes = [e.voltage().withAccess(ea.STATE_GET), e.current().withAccess(ea.STATE_GET), e.power().withAccess(ea.STATE_GET)];
@@ -1387,6 +1513,7 @@ const sdevicesExtend = {
             lookup: {no_event: 0, multistate_input: 1},
             endpointName,
             entityCategory: "config",
+            label: endpointName ? `(${endpointName.slice(-1)}) Event mode` : undefined,
             zigbeeCommandOptions: manufacturerOptions,
         }),
     moveRate: (endpointNames?: string[]) =>
@@ -1400,6 +1527,7 @@ const sdevicesExtend = {
             valueMax: 255,
             endpointNames,
             entityCategory: "config",
+            label: endpointNames?.map((endpointName) => `(${endpointName.slice(-1)}) Move rate`),
             zigbeeCommandOptions: manufacturerOptions,
         }),
     switchType: () =>
@@ -1422,7 +1550,113 @@ const sdevicesExtend = {
             entityCategory: "config",
             zigbeeCommandOptions: manufacturerOptions,
         }),
+    overheatStatus: (): ModernExtend => {
+        const fromZigbee = [
+            {
+                cluster: "manuSpecificSDevices",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options, meta) => {
+                    if (msg.data.emergencyShutoffState !== undefined) {
+                        return {emergency_overheat: !!(msg.data.emergencyShutoffState & 0x08)};
+                    }
+                },
+            } satisfies Fz.Converter<"manuSpecificSDevices", SberDevices, ["attributeReport", "readResponse"]>,
+        ];
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: ["emergency_overheat"],
+                convertGet: async (entity) => {
+                    await entity.read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["emergencyShutoffState"]);
+                },
+            },
+        ];
+        const exposes = [
+            e.binary("emergency_overheat", ea.STATE_GET, true, false).withDescription("Overheat alarm is triggered").withCategory("diagnostic"),
+        ];
+        return {exposes, fromZigbee, toZigbee, isModernExtend: true};
+    },
 };
+
+const doubleSwitchEndpointNames = ["switch_1", "switch_2"];
+const singleSwitchOptionalExtensions = [sdevicesExtend.moveRate(), sdevicesExtend.childLock()];
+
+function singleSwitchOptionalExposes(device: Parameters<DefinitionExposesFunction>[0]): Expose[] {
+    return staticExposes(singleSwitchOptionalExtensions).filter((expose) => {
+        if (utils.isDummyDevice(device)) return true;
+        if (expose.name === "move_rate") return isOptionalFeatureSupported(device, "move_rate", 1);
+        if (expose.name === "child_lock") return isOptionalFeatureSupported(device, "child_lock", 1);
+        return true;
+    });
+}
+
+const doubleSwitchAction: ModernExtend = {
+    exposes: [
+        e.action([
+            "hold_switch_1",
+            "hold_switch_2",
+            "single_switch_1",
+            "single_switch_2",
+            "double_switch_1",
+            "double_switch_2",
+            "hold_release_switch_1",
+            "hold_release_switch_2",
+            "both",
+        ]),
+    ],
+    fromZigbee: [
+        {
+            cluster: "genMultistateInput",
+            type: ["attributeReport"],
+            convert: (model, msg, publish, options, meta) => {
+                const action = utils.getFromLookup(msg.data.presentValue, {
+                    0: "hold",
+                    1: "single",
+                    2: "double",
+                    4: "both",
+                    5: "on",
+                    6: "off",
+                    255: "hold_release",
+                });
+                return {action: action === "both" ? action : utils.postfixWithEndpointName(action, msg, model, meta)};
+            },
+        } satisfies Fz.Converter<"genMultistateInput", undefined, ["attributeReport"]>,
+    ],
+    isModernExtend: true,
+};
+const doubleSwitchExtensions = [
+    sdevicesExtend.onOff(doubleSwitchEndpointNames),
+    ...doubleSwitchEndpointNames.map((endpointName) =>
+        sdevicesExtend.onOffRelayDecouple({endpointName, label: `(${endpointName.slice(-1)}) Relay mode`}),
+    ),
+    sdevicesExtend.allowDoubleClick(doubleSwitchEndpointNames),
+    ...doubleSwitchEndpointNames.map((endpointName) => sdevicesExtend.buttonEventMode(endpointName)),
+    sdevicesExtend.moveRate(doubleSwitchEndpointNames),
+    sdevicesExtend.identify(doubleSwitchEndpointNames),
+    sdevicesExtend.ledIndicatorSettingsModern(doubleSwitchEndpointNames),
+    doubleSwitchAction,
+];
+
+const doubleSwitchCoverExtensions = (stateName = "state") => [
+    sdevicesExtend.windowCovering("cover", stateName),
+    sdevicesExtend.identify(["cover"]),
+    sdevicesExtend.ledIndicatorSettingsModern(["cover"], ["off"]),
+];
+
+function doubleSwitchExposes(device: Parameters<DefinitionExposesFunction>[0], stateName = "state"): Expose[] {
+    const switchExposes = staticExposes(doubleSwitchExtensions).filter(
+        (expose) =>
+            expose.name !== "move_rate" ||
+            utils.isDummyDevice(device) ||
+            isOptionalFeatureSupported(device, "move_rate", doubleSwitchEndpointNames.indexOf(expose.endpoint as string) + 1),
+    );
+    const coverExposes = staticExposes(doubleSwitchCoverExtensions(stateName));
+    const childLockExpose = staticExposes([sdevicesExtend.childLock()]);
+    if (utils.isDummyDevice(device)) return [...switchExposes, ...coverExposes, ...childLockExpose];
+    if (device.meta.window_covering_enabled) {
+        return isOptionalFeatureSupported(device, "child_lock", 3) ? [...coverExposes, ...childLockExpose] : coverExposes;
+    }
+    return isOptionalFeatureSupported(device, "child_lock", 1) ? [...switchExposes, ...childLockExpose] : switchExposes;
+}
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -1487,12 +1721,15 @@ export const definitions: DefinitionWithExtend[] = [
         model: "SBDV-00196",
         vendor: "Sber",
         description: "Smart Wall Switch (with neutral, single button)",
+        version: "0.0.1",
         fromZigbee: [],
         toZigbee: [],
+        exposes: (device) => singleSwitchOptionalExposes(device),
         extend: [
             sdevicesExtend.sdevicesCustomCluster(),
             sdevicesExtend.haDiagnosticCluster(),
             sdevicesExtend.genOnOffCluster(),
+            sdevicesExtend.buttonEventMode(),
             m.binary<"manuSpecificSDevices", SberDevices>({
                 name: "allow_double_click",
                 cluster: "manuSpecificSDevices",
@@ -1515,9 +1752,9 @@ export const definitions: DefinitionWithExtend[] = [
             m.actionEnumLookup({
                 cluster: "genMultistateInput",
                 attribute: "presentValue",
-                actionLookup: {hold: 0, single: 1, double: 2},
+                actionLookup: {hold: 0, single: 1, double: 2, hold_release: 255},
             }),
-            sdevicesExtend.childLock(),
+            ...singleSwitchOptionalExtensions.map(convertersOnly),
             sdevicesExtend.deviceInfo(),
             sdevicesExtend.deviceCustomDiagnostic(2, 1),
         ],
@@ -1537,18 +1774,14 @@ export const definitions: DefinitionWithExtend[] = [
                     "ledIndicatorOffS",
                     "ledIndicatorOffB",
                 ]);
-            await device.getEndpoint(1).read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["buttonEnableMultiClick"]);
-            try {
-                await device.getEndpoint(1).read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["childLock"]);
-            } catch (error) {
-                if ((error as Error).message.includes("UNSUPPORTED_ATTRIBUTE")) {
-                    // ignore: attribute is not supported in early versions
-                } else {
-                    logger.warning(`Configure failed: ${error}`, NS);
-                }
-            }
+            await device
+                .getEndpoint(1)
+                .read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["buttonEnableMultiClick", "buttonEventMode"]);
+            device.meta.child_lock_supported_ep1 = await probeCustomAttribute(device, 1, "childLock");
+            device.meta.move_rate_supported_ep1 = await probeCustomAttribute(device, 1, "sdevicesMoveRate");
             await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["genOnOff", "genMultistateInput"]);
             await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["haDiagnostic"]);
+            device.save();
         },
     },
     {
@@ -1556,12 +1789,15 @@ export const definitions: DefinitionWithExtend[] = [
         model: "SBDV-00197",
         vendor: "Sber",
         description: "Smart Wall Switch (optional neutral wire, single button)",
+        version: "0.0.1",
         fromZigbee: [],
         toZigbee: [],
+        exposes: (device) => singleSwitchOptionalExposes(device),
         extend: [
             sdevicesExtend.sdevicesCustomCluster(),
             sdevicesExtend.haDiagnosticCluster(),
             sdevicesExtend.genOnOffCluster(),
+            sdevicesExtend.buttonEventMode(),
             m.binary<"manuSpecificSDevices", SberDevices>({
                 name: "allow_double_click",
                 cluster: "manuSpecificSDevices",
@@ -1584,9 +1820,9 @@ export const definitions: DefinitionWithExtend[] = [
             m.actionEnumLookup({
                 cluster: "genMultistateInput",
                 attribute: "presentValue",
-                actionLookup: {hold: 0, single: 1, double: 2},
+                actionLookup: {hold: 0, single: 1, double: 2, hold_release: 255},
             }),
-            sdevicesExtend.childLock(),
+            ...singleSwitchOptionalExtensions.map(convertersOnly),
             sdevicesExtend.deviceInfo(),
             sdevicesExtend.neutralPresence(),
             sdevicesExtend.powerProfile(),
@@ -1609,10 +1845,14 @@ export const definitions: DefinitionWithExtend[] = [
                     "ledIndicatorOffS",
                     "ledIndicatorOffB",
                 ]);
-            await device.getEndpoint(1).read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["buttonEnableMultiClick"]);
-            await device.getEndpoint(1).read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["childLock"]);
-            await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["genOnOff", "genMultistateInput"]);
+            await device
+                .getEndpoint(1)
+                .read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["buttonEnableMultiClick", "buttonEventMode"]);
+            device.meta.child_lock_supported_ep1 = await probeCustomAttribute(device, 1, "childLock");
+            device.meta.move_rate_supported_ep1 = await probeCustomAttribute(device, 1, "sdevicesMoveRate");
+            await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["genOnOff", "genMultistateInput", "manuSpecificSDevices"]);
             await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["haDiagnostic"]);
+            device.save();
         },
     },
     {
@@ -1620,212 +1860,19 @@ export const definitions: DefinitionWithExtend[] = [
         model: "SBDV-00199",
         vendor: "Sber",
         description: "Smart Wall Switch (with neutral, two buttons)",
-        fromZigbee: [
-            fz.on_off,
-            fz.power_on_behavior,
-            sdevices.fz.cover_position_tilt,
-            sdevices.fz.multistate_input,
-            sdevices.fz.led_indicator_settings,
-            sdevices.fz.decouple_relay,
-            sdevices.fz.allow_double_click,
-            sdevices.fz.closures,
-        ],
-        toZigbee: [
-            sdevices.tz.custom_on_off,
-            tz.power_on_behavior,
-            tz.cover_position_tilt,
-            sdevices.tz.cover_state,
-            sdevices.tz.cover_mode,
-            sdevices.tz.identify,
-            sdevices.tz.led_indicator_on_settings,
-            sdevices.tz.led_indicator_off_settings,
-            sdevices.tz.decouple_relay,
-            sdevices.tz.allow_double_click,
-            sdevices.tz.closures_custom,
-        ],
-        exposes: (device, options) => {
-            const switchExposes = [];
-            if (!utils.isDummyDevice(device)) {
-                const coversEpName = "cover";
-                const coversExposes = [
-                    e.enum("State", ea.STATE_SET, ["OPEN", "CLOSE", "STOP"]).withProperty("current_state").withEndpoint(coversEpName),
-                    e
-                        .numeric("position", ea.ALL)
-                        .withValueMin(0)
-                        .withValueMax(100)
-                        .withDescription("Position of this cover, 100 is fully open if 'Invert cover' option is false (default)")
-                        .withUnit("%")
-                        .withEndpoint(coversEpName),
-                    e
-                        .composite("cover_mode", "cover_mode", ea.ALL)
-                        .withFeature(e.binary("reversed", ea.ALL, true, false).withDescription("Reversal of the motor rotating direction"))
-                        .withEndpoint(coversEpName),
-                    e
-                        .numeric("calibration_time", ea.ALL)
-                        .withValueMin(0)
-                        .withValueMax(3600)
-                        .withValueStep(0.1)
-                        .withDescription("Calibration time")
-                        .withUnit("s")
-                        .withEndpoint(coversEpName),
-                    e
-                        .numeric("motor_timeout", ea.ALL)
-                        .withValueMin(0)
-                        .withValueMax(3600)
-                        .withDescription("Timeout for continuous motor action")
-                        .withUnit("s")
-                        .withEndpoint(coversEpName),
-                    e
-                        .enum("identify", ea.SET, ["identify"])
-                        .withLabel("Identify")
-                        .withDescription("Initiate device identification")
-                        .withCategory("config")
-                        .withEndpoint(coversEpName),
-                    e
-                        .binary("led_indicator_off_enable", ea.ALL, "ON", "OFF")
-                        .withLabel("LED indication")
-                        .withDescription("Is LED indicator enabled")
-                        .withEndpoint(coversEpName),
-                    e
-                        .numeric("led_indicator_off_h", ea.ALL)
-                        .withUnit("°")
-                        .withValueMin(0)
-                        .withValueMax(359)
-                        .withLabel("Hue")
-                        .withDescription("Hue of LED indicator")
-                        .withEndpoint(coversEpName),
-                    e
-                        .numeric("led_indicator_off_s", ea.ALL)
-                        .withValueMin(0)
-                        .withValueMax(0xfe)
-                        .withLabel("Saturation")
-                        .withDescription("Saturation of LED indicator")
-                        .withEndpoint(coversEpName),
-                    e
-                        .numeric("led_indicator_off_b", ea.ALL)
-                        .withValueMin(1)
-                        .withValueMax(0xfe)
-                        .withLabel("Brightness")
-                        .withDescription("Brightness of LED indicator")
-                        .withEndpoint(coversEpName),
-                ];
-                if (device.meta.window_covering_enabled) {
-                    return [...coversExposes];
-                }
-            }
-            const endpointsCount = 2;
-            switchExposes.push(
-                e.action(["hold_switch_1", "hold_switch_2", "single_switch_1", "single_switch_2", "double_switch_1", "double_switch_2"]),
-            );
-            for (let i = 1; i <= endpointsCount; i++) {
-                const epName = `switch_${i}`;
-                const epPrefix = `(${i}) `;
-                switchExposes.push(e.switch().withEndpoint(epName));
-                switchExposes.push(
-                    e.power_on_behavior(["off", "on", "toggle", "previous"]).withLabel(`${epPrefix}Power-on behavior`).withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .enum("relay_mode", ea.ALL, ["control_relay", "decoupled"])
-                        .withLabel(`${epPrefix}Relay mode`)
-                        .withDescription("Decoupled mode")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .binary("allow_double_click", ea.ALL, "ON", "OFF")
-                        .withLabel(`${epPrefix}Allow double clicks`)
-                        .withDescription("Allow detection of double clicks, may introduce delay in reaction when enabled")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .enum("identify", ea.SET, ["identify"])
-                        .withLabel(`${epPrefix}Identify`)
-                        .withDescription("Initiate device identification")
-                        .withCategory("config")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .binary("led_indicator_on_enable", ea.ALL, "ON", "OFF")
-                        .withLabel(`${epPrefix}LED indication`)
-                        .withDescription("Is LED indicator enabled in ON state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .numeric("led_indicator_on_h", ea.ALL)
-                        .withUnit("°")
-                        .withValueMin(0)
-                        .withValueMax(359)
-                        .withLabel(`${epPrefix}Hue`)
-                        .withDescription("Hue of LED in ON state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .numeric("led_indicator_on_s", ea.ALL)
-                        .withValueMin(0)
-                        .withValueMax(0xfe)
-                        .withLabel(`${epPrefix}Saturation`)
-                        .withDescription("Saturation of LED in ON state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .numeric("led_indicator_on_b", ea.ALL)
-                        .withValueMin(1)
-                        .withValueMax(0xfe)
-                        .withLabel(`${epPrefix}Brightness`)
-                        .withDescription("Brightness of LED in ON state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .binary("led_indicator_off_enable", ea.ALL, "ON", "OFF")
-                        .withLabel(`${epPrefix}LED indication`)
-                        .withDescription("Is LED indicator enabled in OFF state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .numeric("led_indicator_off_h", ea.ALL)
-                        .withUnit("°")
-                        .withValueMin(0)
-                        .withValueMax(359)
-                        .withLabel(`${epPrefix}Hue`)
-                        .withDescription("Hue of LED in OFF state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .numeric("led_indicator_off_s", ea.ALL)
-                        .withValueMin(0)
-                        .withValueMax(0xfe)
-                        .withLabel(`${epPrefix}Saturation`)
-                        .withDescription("Saturation of LED in OFF state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .numeric("led_indicator_off_b", ea.ALL)
-                        .withValueMin(1)
-                        .withValueMax(0xfe)
-                        .withLabel(`${epPrefix}Brightness`)
-                        .withDescription("Brightness of LED in OFF state")
-                        .withEndpoint(epName),
-                );
-            }
-            return [...switchExposes];
-        },
+        version: "0.0.1",
+        fromZigbee: [],
+        toZigbee: [],
+        exposes: (device, options) => doubleSwitchExposes(device),
         extend: [
             m.deviceEndpoints({endpoints: {switch_1: 1, switch_2: 2, cover: 3}}),
             sdevicesExtend.sdevicesCustomCluster(),
             sdevicesExtend.haDiagnosticCluster(),
             sdevicesExtend.genOnOffCluster(),
             sdevicesExtend.closuresWindowCoveringCluster(),
-            sdevicesExtend.childLock(),
+            ...doubleSwitchExtensions.map(convertersOnly),
+            ...doubleSwitchCoverExtensions().map(convertersOnly),
+            convertersOnly(sdevicesExtend.childLock()),
             sdevicesExtend.deviceInfo(),
             sdevicesExtend.deviceCustomDiagnostic(3, 2),
         ],
@@ -1873,15 +1920,7 @@ export const definitions: DefinitionWithExtend[] = [
                 await reporting.bind(device.getEndpoint(3), coordinatorEndpoint, ["closuresWindowCovering"]);
                 await reporting.bind(device.getEndpoint(3), coordinatorEndpoint, ["manuSpecificSDevices"]);
                 await reporting.bind(device.getEndpoint(3), coordinatorEndpoint, ["haDiagnostic"]);
-                try {
-                    await device.getEndpoint(3).read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["childLock"]);
-                } catch (error) {
-                    if ((error as Error).message.includes("UNSUPPORTED_ATTRIBUTE")) {
-                        // ignore: attribute is not supported in early versions
-                    } else {
-                        logger.warning(`Configure failed: ${error}`, NS);
-                    }
-                }
+                device.meta.child_lock_supported_ep3 = await probeCustomAttribute(device, 3, "childLock");
             } else {
                 /* Device is in 2-button Switch mode */
                 await device.getEndpoint(1).read("genBasic", ["serialNumber"]);
@@ -1894,6 +1933,7 @@ export const definitions: DefinitionWithExtend[] = [
                     .read<"manuSpecificSDevices", SberDevices>(
                         "manuSpecificSDevices",
                         [
+                            "buttonEventMode",
                             "buttonEnableMultiClick",
                             "ledIndicatorOnEnable",
                             "ledIndicatorOnH",
@@ -1911,6 +1951,7 @@ export const definitions: DefinitionWithExtend[] = [
                     .read<"manuSpecificSDevices", SberDevices>(
                         "manuSpecificSDevices",
                         [
+                            "buttonEventMode",
                             "buttonEnableMultiClick",
                             "ledIndicatorOnEnable",
                             "ledIndicatorOnH",
@@ -1927,15 +1968,9 @@ export const definitions: DefinitionWithExtend[] = [
                 await reporting.bind(device.getEndpoint(2), coordinatorEndpoint, ["genOnOff", "genMultistateInput"]);
                 await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["manuSpecificSDevices"]);
                 await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["haDiagnostic"]);
-                try {
-                    await device.getEndpoint(1).read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["childLock"]);
-                } catch (error) {
-                    if ((error as Error).message.includes("UNSUPPORTED_ATTRIBUTE")) {
-                        // ignore: attribute is not supported in early versions
-                    } else {
-                        logger.warning(`Configure failed: ${error}`, NS);
-                    }
-                }
+                device.meta.child_lock_supported_ep1 = await probeCustomAttribute(device, 1, "childLock");
+                device.meta.move_rate_supported_ep1 = await probeCustomAttribute(device, 1, "sdevicesMoveRate");
+                device.meta.move_rate_supported_ep2 = await probeCustomAttribute(device, 2, "sdevicesMoveRate");
             }
             device.save();
         },
@@ -1945,210 +1980,19 @@ export const definitions: DefinitionWithExtend[] = [
         model: "SBDV-00200",
         vendor: "Sber",
         description: "Smart Wall Switch (optional neutral wire, two buttons)",
-        fromZigbee: [
-            fz.on_off,
-            fz.power_on_behavior,
-            sdevices.fz.cover_position_tilt,
-            sdevices.fz.multistate_input,
-            sdevices.fz.led_indicator_settings,
-            sdevices.fz.decouple_relay,
-            sdevices.fz.allow_double_click,
-            sdevices.fz.closures,
-        ],
-        toZigbee: [
-            sdevices.tz.custom_on_off,
-            tz.power_on_behavior,
-            tz.cover_position_tilt,
-            sdevices.tz.cover_state,
-            sdevices.tz.cover_mode,
-            sdevices.tz.identify,
-            sdevices.tz.led_indicator_on_settings,
-            sdevices.tz.led_indicator_off_settings,
-            sdevices.tz.decouple_relay,
-            sdevices.tz.allow_double_click,
-            sdevices.tz.closures_custom,
-        ],
-        exposes: (device, options) => {
-            const switchExposes = [];
-            const coversEpName = "cover";
-            const coversExposes = [
-                e.enum("state", ea.STATE_SET, ["OPEN", "CLOSE", "STOP"]).withProperty("current_state").withEndpoint(coversEpName),
-                e
-                    .numeric("position", ea.ALL)
-                    .withValueMin(0)
-                    .withValueMax(100)
-                    .withDescription("Position of this cover, 100 is fully open if 'Invert cover' option is false (default)")
-                    .withUnit("%")
-                    .withEndpoint(coversEpName),
-                e
-                    .composite("cover_mode", "cover_mode", ea.ALL)
-                    .withFeature(e.binary("reversed", ea.ALL, true, false).withDescription("Reversal of the motor rotating direction"))
-                    .withEndpoint(coversEpName),
-                e
-                    .numeric("calibration_time", ea.ALL)
-                    .withValueMin(0)
-                    .withValueMax(3600)
-                    .withValueStep(0.1)
-                    .withDescription("Calibration time")
-                    .withUnit("s")
-                    .withEndpoint(coversEpName),
-                e
-                    .numeric("motor_timeout", ea.ALL)
-                    .withValueMin(0)
-                    .withValueMax(3600)
-                    .withDescription("Timeout for continuous motor action")
-                    .withUnit("s")
-                    .withEndpoint(coversEpName),
-                e
-                    .enum("identify", ea.SET, ["identify"])
-                    .withLabel("Identify")
-                    .withDescription("Initiate device identification")
-                    .withCategory("config")
-                    .withEndpoint(coversEpName),
-                e
-                    .binary("led_indicator_off_enable", ea.ALL, "ON", "OFF")
-                    .withLabel("LED indication")
-                    .withDescription("Is LED indicator enabled")
-                    .withEndpoint(coversEpName),
-                e
-                    .numeric("led_indicator_off_h", ea.ALL)
-                    .withUnit("°")
-                    .withValueMin(0)
-                    .withValueMax(359)
-                    .withLabel("Hue")
-                    .withDescription("Hue of LED indicator")
-                    .withEndpoint(coversEpName),
-                e
-                    .numeric("led_indicator_off_s", ea.ALL)
-                    .withValueMin(0)
-                    .withValueMax(0xfe)
-                    .withLabel("Saturation")
-                    .withDescription("Saturation of LED indicator")
-                    .withEndpoint(coversEpName),
-                e
-                    .numeric("led_indicator_off_b", ea.ALL)
-                    .withValueMin(1)
-                    .withValueMax(0xfe)
-                    .withLabel("Brightness")
-                    .withDescription("Brightness of LED indicator")
-                    .withEndpoint(coversEpName),
-            ];
-            const endpointsCount = 2;
-            switchExposes.push(
-                e.action(["hold_switch_1", "hold_switch_2", "single_switch_1", "single_switch_2", "double_switch_1", "double_switch_2"]),
-            );
-            for (let i = 1; i <= endpointsCount; i++) {
-                const epName = `switch_${i}`;
-                const epPrefix = `(${i}) `;
-                switchExposes.push(e.switch().withEndpoint(epName));
-                switchExposes.push(
-                    e.power_on_behavior(["off", "on", "toggle", "previous"]).withLabel(`${epPrefix}Power-on behavior`).withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .enum("relay_mode", ea.ALL, ["control_relay", "decoupled"])
-                        .withLabel(`${epPrefix}Relay mode`)
-                        .withDescription("Decoupled mode")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .binary("allow_double_click", ea.ALL, "ON", "OFF")
-                        .withLabel(`${epPrefix}Allow double clicks`)
-                        .withDescription("Allow detection of double clicks, may introduce delay in reaction when enabled")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .enum("identify", ea.SET, ["identify"])
-                        .withLabel(`${epPrefix}Identify`)
-                        .withDescription("Initiate device identification")
-                        .withCategory("config")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .binary("led_indicator_on_enable", ea.ALL, "ON", "OFF")
-                        .withLabel(`${epPrefix}LED indication`)
-                        .withDescription("Is LED indicator enabled in ON state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .numeric("led_indicator_on_h", ea.ALL)
-                        .withUnit("°")
-                        .withValueMin(0)
-                        .withValueMax(359)
-                        .withLabel(`${epPrefix}Hue`)
-                        .withDescription("Hue of LED in ON state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .numeric("led_indicator_on_s", ea.ALL)
-                        .withValueMin(0)
-                        .withValueMax(0xfe)
-                        .withLabel(`${epPrefix}Saturation`)
-                        .withDescription("Saturation of LED in ON state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .numeric("led_indicator_on_b", ea.ALL)
-                        .withValueMin(1)
-                        .withValueMax(0xfe)
-                        .withLabel(`${epPrefix}Brightness`)
-                        .withDescription("Brightness of LED in ON state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .binary("led_indicator_off_enable", ea.ALL, "ON", "OFF")
-                        .withLabel(`${epPrefix}LED indication`)
-                        .withDescription("Is LED indicator enabled in OFF state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .numeric("led_indicator_off_h", ea.ALL)
-                        .withUnit("°")
-                        .withValueMin(0)
-                        .withValueMax(359)
-                        .withLabel(`${epPrefix}Hue`)
-                        .withDescription("Hue of LED in OFF state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .numeric("led_indicator_off_s", ea.ALL)
-                        .withValueMin(0)
-                        .withValueMax(0xfe)
-                        .withLabel(`${epPrefix}Saturation`)
-                        .withDescription("Saturation of LED in OFF state")
-                        .withEndpoint(epName),
-                );
-                switchExposes.push(
-                    e
-                        .numeric("led_indicator_off_b", ea.ALL)
-                        .withValueMin(1)
-                        .withValueMax(0xfe)
-                        .withLabel(`${epPrefix}Brightness`)
-                        .withDescription("Brightness of LED in OFF state")
-                        .withEndpoint(epName),
-                );
-            }
-            if (!utils.isDummyDevice(device)) {
-                return device.meta.window_covering_enabled ? [...coversExposes] : [...switchExposes];
-            }
-            return [...switchExposes, ...coversExposes];
-        },
+        version: "0.0.1",
+        fromZigbee: [],
+        toZigbee: [],
+        exposes: (device, options) => doubleSwitchExposes(device),
         extend: [
             m.deviceEndpoints({endpoints: {switch_1: 1, switch_2: 2, cover: 3}}),
             sdevicesExtend.sdevicesCustomCluster(),
             sdevicesExtend.haDiagnosticCluster(),
             sdevicesExtend.genOnOffCluster(),
             sdevicesExtend.closuresWindowCoveringCluster(),
-            sdevicesExtend.childLock(),
+            ...doubleSwitchExtensions.map(convertersOnly),
+            ...doubleSwitchCoverExtensions().map(convertersOnly),
+            convertersOnly(sdevicesExtend.childLock()),
             sdevicesExtend.deviceInfo(),
             sdevicesExtend.neutralPresence(),
             sdevicesExtend.powerProfile(),
@@ -2199,7 +2043,7 @@ export const definitions: DefinitionWithExtend[] = [
                 await reporting.bind(device.getEndpoint(3), coordinatorEndpoint, ["closuresWindowCovering"]);
                 await reporting.bind(device.getEndpoint(3), coordinatorEndpoint, ["manuSpecificSDevices"]);
                 await reporting.bind(device.getEndpoint(3), coordinatorEndpoint, ["haDiagnostic"]);
-                await device.getEndpoint(3).read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["childLock"]);
+                device.meta.child_lock_supported_ep3 = await probeCustomAttribute(device, 3, "childLock");
             } else {
                 /* Device is in 2-button Switch mode */
                 await device.getEndpoint(1).read("genBasic", ["serialNumber"]);
@@ -2212,6 +2056,7 @@ export const definitions: DefinitionWithExtend[] = [
                     .read<"manuSpecificSDevices", SberDevices>(
                         "manuSpecificSDevices",
                         [
+                            "buttonEventMode",
                             "buttonEnableMultiClick",
                             "ledIndicatorOnEnable",
                             "ledIndicatorOnH",
@@ -2229,6 +2074,7 @@ export const definitions: DefinitionWithExtend[] = [
                     .read<"manuSpecificSDevices", SberDevices>(
                         "manuSpecificSDevices",
                         [
+                            "buttonEventMode",
                             "buttonEnableMultiClick",
                             "ledIndicatorOnEnable",
                             "ledIndicatorOnH",
@@ -2245,7 +2091,9 @@ export const definitions: DefinitionWithExtend[] = [
                 await reporting.bind(device.getEndpoint(2), coordinatorEndpoint, ["genOnOff", "genMultistateInput"]);
                 await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["manuSpecificSDevices"]);
                 await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["haDiagnostic"]);
-                await device.getEndpoint(1).read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["childLock"]);
+                device.meta.child_lock_supported_ep1 = await probeCustomAttribute(device, 1, "childLock");
+                device.meta.move_rate_supported_ep1 = await probeCustomAttribute(device, 1, "sdevicesMoveRate");
+                device.meta.move_rate_supported_ep2 = await probeCustomAttribute(device, 2, "sdevicesMoveRate");
             }
             device.save();
         },
