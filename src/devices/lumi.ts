@@ -573,6 +573,12 @@ function dskdj11lmCovers(): ModernExtend {
                     .withDescription("Calibrate the position limits: start = fully open, end = fully closed")
                     .withEndpoint(endpointName),
             ),
+            e
+                .enum("swap_sides", ea.SET, ["swap"])
+                .withDescription(
+                    "Swap which curtain the left and right endpoints drive. Each use swaps once. Travel limits stay with the endpoint, so calibrate both sides again, or swap once more to restore them.",
+                )
+                .withCategory("config"),
         ],
         fromZigbee: cover.fromZigbee.map((converter) => ({
             ...converter,
@@ -608,6 +614,15 @@ function dskdj11lmCovers(): ModernExtend {
                     },
                 }),
             ),
+            {
+                key: ["swap_sides"],
+                convertSet: async (entity, key, value, meta) => {
+                    const endpoint = meta.device.getEndpoint(1);
+                    if (!endpoint) return;
+                    // Each write of 1 swaps once. Writing 0 does not select a side.
+                    await endpoint.write<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", {curtainSideSwap: 1}, {manufacturerCode});
+                },
+            },
         ],
         configure: [
             ...(cover.configure ?? []),

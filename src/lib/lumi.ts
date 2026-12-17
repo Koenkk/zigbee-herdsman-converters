@@ -99,6 +99,8 @@ export interface ManuSpecificLumi {
         curtainHandOpen: number;
         /** ID=0x0402 | type=BOOLEAN | write=true */
         curtainCalibrated: number;
+        /** ID=0x0443 | type=UINT8 | write=true | max=255 */
+        curtainSideSwap: number;
     };
     commands: never;
     commandResponses: never;
@@ -3227,6 +3229,8 @@ export const lumiModernExtend = {
                 curtainReverse: {name: "curtainReverse", ID: 0x0400, type: Zcl.DataType.BOOLEAN, write: true},
                 curtainHandOpen: {name: "curtainHandOpen", ID: 0x0401, type: Zcl.DataType.BOOLEAN, write: true},
                 curtainCalibrated: {name: "curtainCalibrated", ID: 0x0402, type: Zcl.DataType.BOOLEAN, write: true},
+                // Writing 1 swaps which curtain endpoints 2 and 3 drive. The stored value is not the current mapping.
+                curtainSideSwap: {name: "curtainSideSwap", ID: 0x0443, type: Zcl.DataType.UINT8, write: true, max: 0xff},
             },
             commands: {},
             commandsResponse: {},
