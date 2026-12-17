@@ -337,6 +337,13 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}}), m.identify()],
     },
     {
+        zigbeeModel: ["LTA022"],
+        model: "9290038549A",
+        vendor: "Philips",
+        description: "Hue white ambiance A60 1100lm E27",
+        extend: [philips.m.light({colorTemp: {range: [50, 1000]}}), m.identify()],
+    },
+    {
         zigbeeModel: ["LTA016"],
         model: "9290038550H",
         vendor: "Philips",
