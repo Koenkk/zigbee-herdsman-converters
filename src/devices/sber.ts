@@ -72,8 +72,6 @@ function withSwitchLabels(extend: ModernExtend, name: string): ModernExtend {
     };
 }
 
-const defaultResponseOptions = {disableDefaultResponse: false};
-
 const sdevices = {
     fz: {
         emergency_shutoff_state: {
@@ -112,32 +110,6 @@ const sdevices = {
                 }
             },
         } satisfies Fz.Converter<"manuSpecificSDevices", SberDevices, ["attributeReport", "readResponse"]>,
-        decouple_relay: {
-            cluster: "genOnOff",
-            type: ["attributeReport", "readResponse"],
-            convert: (model, msg, publish, options, meta) => {
-                const state: KeyValueAny = {};
-                if (msg.data.sdevicesRelayDecouple !== undefined) {
-                    const relayDecoupleLookup = {0: "control_relay", 1: "decoupled"};
-                    state[utils.postfixWithEndpointName("relay_mode", msg, model, meta)] = utils.getFromLookup(
-                        msg.data.sdevicesRelayDecouple,
-                        relayDecoupleLookup,
-                    );
-                }
-                return state;
-            },
-        } satisfies Fz.Converter<"genOnOff", SberGenOnOff, ["attributeReport", "readResponse"]>,
-        allow_double_click: {
-            cluster: "manuSpecificSDevices",
-            type: ["attributeReport", "readResponse"],
-            convert: (model, msg, publish, options, meta) => {
-                const result: KeyValueAny = {};
-                if (msg.data.buttonEnableMultiClick !== undefined) {
-                    result[utils.postfixWithEndpointName("allow_double_click", msg, model, meta)] = msg.data.buttonEnableMultiClick ? "ON" : "OFF";
-                }
-                return result;
-            },
-        } satisfies Fz.Converter<"manuSpecificSDevices", SberDevices, ["attributeReport", "readResponse"]>,
         cover_position_tilt: {
             cluster: "closuresWindowCovering",
             type: ["attributeReport", "readResponse"],
@@ -168,20 +140,6 @@ const sdevices = {
                 return result;
             },
         } satisfies Fz.Converter<"closuresWindowCovering", undefined, ["attributeReport", "readResponse"]>,
-        closures: {
-            cluster: "closuresWindowCovering",
-            type: ["attributeReport", "readResponse"],
-            convert: (model, msg, publish, options, meta) => {
-                const result: KeyValueAny = {};
-                if (msg.data.sdevicesCalibrationTime !== undefined) {
-                    result[utils.postfixWithEndpointName("calibration_time", msg, model, meta)] = msg.data.sdevicesCalibrationTime * 0.1;
-                }
-                if (msg.data.sdevicesMotorTimeout !== undefined) {
-                    result[utils.postfixWithEndpointName("motor_timeout", msg, model, meta)] = msg.data.sdevicesMotorTimeout;
-                }
-                return result;
-            },
-        } satisfies Fz.Converter<"closuresWindowCovering", SberClosures, ["attributeReport", "readResponse"]>,
         sensor_error: {
             cluster: "hvacThermostat",
             type: ["attributeReport", "readResponse"],
@@ -238,64 +196,6 @@ const sdevices = {
                 }
             },
         } satisfies Tz.Converter,
-        identify: {
-            key: ["identify"],
-            options: [
-                e
-                    .numeric("identify_timeout", ea.SET)
-                    .withDescription(
-                        "Sets the duration of the identification procedure in seconds (i.e., how long the device would flash)." +
-                            "The value ranges from 1 to 60 seconds (default: 30).",
-                    )
-                    .withValueMin(1)
-                    .withValueMax(60),
-            ],
-            convertSet: async (entity, key, value, meta) => {
-                const identifyTimeout = (meta.options.identify_timeout as number) ?? 30;
-                await entity.command("genIdentify", "identify", {identifytime: identifyTimeout}, utils.getOptions(meta.mapped, entity));
-            },
-        } satisfies Tz.Converter,
-        decouple_relay: {
-            key: ["relay_mode"],
-            convertSet: async (entity, key, value, meta) => {
-                if (typeof value !== "string") {
-                    return;
-                }
-                const relayDecoupleLookup = {control_relay: 0, decoupled: 1};
-                utils.assertEndpoint(entity);
-                await utils.enforceEndpoint(entity, key, meta).write<"genOnOff", SberGenOnOff>(
-                    "genOnOff",
-                    {
-                        sdevicesRelayDecouple: utils.getFromLookup(value, relayDecoupleLookup),
-                    },
-                    manufacturerOptions,
-                );
-                return {state: {relay_mode: value.toLowerCase()}};
-            },
-            convertGet: async (entity, key, meta) => {
-                utils.assertEndpoint(entity);
-                await utils
-                    .enforceEndpoint(entity, key, meta)
-                    .read<"genOnOff", SberGenOnOff>("genOnOff", ["sdevicesRelayDecouple"], manufacturerOptions);
-            },
-        } satisfies Tz.Converter,
-        allow_double_click: {
-            key: ["allow_double_click"],
-            convertSet: async (entity, key, value, meta) => {
-                if (typeof value !== "string") {
-                    return;
-                }
-                const payload: KeyValueAny = {};
-                payload.buttonEnableMultiClick = value.toUpperCase() === "ON" ? 1 : 0;
-                await utils.determineEndpoint(entity, meta, "manuSpecificSDevices").write("manuSpecificSDevices", payload, defaultResponseOptions);
-                return {state: {[key]: value}};
-            },
-            convertGet: async (entity, key, meta) => {
-                await utils
-                    .determineEndpoint(entity, meta, "manuSpecificSDevices")
-                    .read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["buttonEnableMultiClick"], defaultResponseOptions);
-            },
-        } satisfies Tz.Converter,
         cover_mode: {
             key: ["cover_mode"],
             convertSet: async (entity, key, value, meta) => {
@@ -323,48 +223,6 @@ const sdevices = {
                 utils.assertString(value, key);
                 value = value.toLowerCase();
                 await entity.command("closuresWindowCovering", utils.getFromLookup(value, lookup), {}, utils.getOptions(meta.mapped, entity));
-            },
-        } satisfies Tz.Converter,
-        closures_custom: {
-            key: ["calibration_time", "motor_timeout"],
-            convertSet: async (entity, key, value, meta) => {
-                if (key === "calibration_time") {
-                    utils.assertNumber(value);
-                    const calibration = value * 10;
-                    await entity.write<"closuresWindowCovering", SberClosures>(
-                        "closuresWindowCovering",
-                        {sdevicesCalibrationTime: calibration},
-                        manufacturerOptions,
-                    );
-                    return {state: {calibration_time: value}};
-                }
-                if (key === "motor_timeout") {
-                    utils.assertNumber(value);
-                    await entity.write<"closuresWindowCovering", SberClosures>(
-                        "closuresWindowCovering",
-                        {sdevicesMotorTimeout: value},
-                        manufacturerOptions,
-                    );
-                    return {state: {motor_timeout: value}};
-                }
-            },
-            convertGet: async (entity, key, meta) => {
-                switch (key) {
-                    case "calibration_time":
-                        await entity.read<"closuresWindowCovering", SberClosures>(
-                            "closuresWindowCovering",
-                            ["sdevicesCalibrationTime"],
-                            manufacturerOptions,
-                        );
-                        break;
-                    case "motor_timeout":
-                        await entity.read<"closuresWindowCovering", SberClosures>(
-                            "closuresWindowCovering",
-                            ["sdevicesMotorTimeout"],
-                            manufacturerOptions,
-                        );
-                        break;
-                }
             },
         } satisfies Tz.Converter,
         thermostat_abs_min_heat_setpoint_limit: {
@@ -1658,6 +1516,71 @@ function doubleSwitchExposes(device: Parameters<DefinitionExposesFunction>[0], s
     return isOptionalFeatureSupported(device, "child_lock", 1) ? [...switchExposes, ...childLockExpose] : switchExposes;
 }
 
+const sbdv302Action: ModernExtend = {
+    exposes: [
+        e.action([
+            "hold_switch_1",
+            "hold_switch_2",
+            "single_switch_1",
+            "single_switch_2",
+            "double_switch_1",
+            "double_switch_2",
+            "hold_release_switch_1",
+            "hold_release_switch_2",
+            "both",
+            "on_switch_1",
+            "on_switch_2",
+            "off_switch_1",
+            "off_switch_2",
+        ]),
+    ],
+    fromZigbee: [
+        {
+            cluster: "genMultistateInput",
+            type: ["attributeReport"],
+            convert: (model, msg, publish, options, meta) => {
+                const action = utils.getFromLookup(msg.data.presentValue, {
+                    0: "hold",
+                    1: "single",
+                    2: "double",
+                    4: "both",
+                    5: "on",
+                    6: "off",
+                    255: "hold_release",
+                });
+                return {action: action === "both" ? action : utils.postfixWithEndpointName(action, msg, model, meta)};
+            },
+        } satisfies Fz.Converter<"genMultistateInput", undefined, ["attributeReport"]>,
+    ],
+    isModernExtend: true,
+};
+
+const sbdv302SwitchModeExtensions = [
+    sdevicesExtend.onOff(doubleSwitchEndpointNames),
+    ...doubleSwitchEndpointNames.map((endpointName) =>
+        sdevicesExtend.onOffRelayDecouple({endpointName, label: `(${endpointName.slice(-1)}) Relay mode`}),
+    ),
+    sdevicesExtend.allowDoubleClick(doubleSwitchEndpointNames),
+    sdevicesExtend.identify(doubleSwitchEndpointNames),
+    ...doubleSwitchEndpointNames.map((endpointName) => sdevicesExtend.buttonEventMode(endpointName)),
+    sdevicesExtend.moveRate(doubleSwitchEndpointNames),
+    sdevicesExtend.switchType(),
+    sbdv302Action,
+];
+const sbdv302CoverModeExtensions = [sdevicesExtend.windowCovering("cover"), sdevicesExtend.identify(["cover"])];
+
+function sbdv302Exposes(device: Parameters<DefinitionExposesFunction>[0]): Expose[] {
+    const switchExposes = staticExposes(sbdv302SwitchModeExtensions).filter(
+        (expose) =>
+            expose.name !== "move_rate" ||
+            utils.isDummyDevice(device) ||
+            isOptionalFeatureSupported(device, "move_rate", doubleSwitchEndpointNames.indexOf(expose.endpoint) + 1),
+    );
+    const coverExposes = staticExposes(sbdv302CoverModeExtensions);
+    if (utils.isDummyDevice(device)) return [...switchExposes, ...coverExposes];
+    return device.meta.window_covering_enabled ? coverExposes : switchExposes;
+}
+
 export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: tuya.fingerprint("SM0202", ["_TYZB01_2jzbhomb"]),
@@ -2447,15 +2370,7 @@ export const definitions: DefinitionWithExtend[] = [
                 attribute: "presentValue",
                 actionLookup: {hold: 0, single: 1, double: 2, both: 4, on: 5, off: 6, hold_release: 255},
             }),
-            m.binary<"manuSpecificSDevices", SberDevices>({
-                name: "allow_double_click",
-                cluster: "manuSpecificSDevices",
-                attribute: "buttonEnableMultiClick",
-                description: "Allow detection of double clicks, may introduce delay in reaction when enabled",
-                valueOn: ["ON", 0x01],
-                valueOff: ["OFF", 0x00],
-                zigbeeCommandOptions: manufacturerOptions,
-            }),
+            sdevicesExtend.allowDoubleClick(),
             sdevicesExtend.buttonEventMode(),
             sdevicesExtend.switchType(),
             sdevicesExtend.switchInputPolarity(),
@@ -2464,6 +2379,7 @@ export const definitions: DefinitionWithExtend[] = [
             sdevicesExtend.deviceInfo(),
             sdevicesExtend.deviceTemperature(),
             sdevicesExtend.temperatureThreshold(10, 80),
+            sdevicesExtend.overheatStatus(),
             sdevicesExtend.powerProfile(),
             sdevicesExtend.neutralPresence(),
             sdevicesExtend.deviceCustomDiagnostic(1, 1),
@@ -2473,11 +2389,6 @@ export const definitions: DefinitionWithExtend[] = [
             const endpoint = device.getEndpoint(1);
             await endpoint.read("genOnOff", ["onOff", "startUpOnOff"]);
             await endpoint.read("genBasic", ["serialNumber"]);
-            await endpoint.read<"manuSpecificSDevices", SberDevices>(
-                "manuSpecificSDevices",
-                ["buttonEnableMultiClick", "childLock", "buttonEventMode", "sdevicesSwitchType", "switchInputPolarity"],
-                manufacturerOptions,
-            );
             await reporting.bind(endpoint, coordinatorEndpoint, [
                 "genOnOff",
                 "genDeviceTempCfg",
@@ -2492,113 +2403,23 @@ export const definitions: DefinitionWithExtend[] = [
         model: "SBDV-00302",
         vendor: "Sber",
         description: "Smart switch (optional neutral, two channels)",
-        fromZigbee: [
-            fz.on_off,
-            fz.power_on_behavior,
-            sdevices.fz.cover_position_tilt,
-            sdevices.fz.decouple_relay,
-            sdevices.fz.allow_double_click,
-            sdevices.fz.closures,
-        ],
-        toZigbee: [
-            sdevices.tz.custom_on_off,
-            tz.power_on_behavior,
-            tz.cover_position_tilt,
-            sdevices.tz.cover_state,
-            sdevices.tz.cover_mode,
-            sdevices.tz.identify,
-            sdevices.tz.decouple_relay,
-            sdevices.tz.allow_double_click,
-            sdevices.tz.closures_custom,
-        ],
-        exposes: (device, options) => {
-            const coversEpName = "cover";
-            const coversExposes = [
-                e.enum("state", ea.STATE_SET, ["OPEN", "CLOSE", "STOP"]).withProperty("current_state").withEndpoint(coversEpName),
-                e
-                    .numeric("position", ea.ALL)
-                    .withValueMin(0)
-                    .withValueMax(100)
-                    .withDescription("Position of this cover, 100 is fully open if 'Invert cover' option is false (default)")
-                    .withUnit("%")
-                    .withEndpoint(coversEpName),
-                e
-                    .composite("cover_mode", "cover_mode", ea.ALL)
-                    .withFeature(e.binary("reversed", ea.ALL, true, false).withDescription("Reversal of the motor rotating direction"))
-                    .withEndpoint(coversEpName),
-                e
-                    .numeric("calibration_time", ea.ALL)
-                    .withValueMin(0)
-                    .withValueMax(3600)
-                    .withValueStep(0.1)
-                    .withDescription("Calibration time")
-                    .withUnit("s")
-                    .withEndpoint(coversEpName),
-                e
-                    .numeric("motor_timeout", ea.ALL)
-                    .withValueMin(0)
-                    .withValueMax(3600)
-                    .withDescription("Timeout for continuous motor action")
-                    .withUnit("s")
-                    .withEndpoint(coversEpName),
-                e
-                    .enum("identify", ea.SET, ["identify"])
-                    .withLabel("Identify")
-                    .withDescription("Initiate device identification")
-                    .withCategory("config")
-                    .withEndpoint(coversEpName),
-            ];
-            const switchExposes = [];
-            for (let i = 1; i <= 2; i++) {
-                const epName = `switch_${i}`;
-                const epPrefix = `(${i}) `;
-                switchExposes.push(
-                    e.switch().withEndpoint(epName),
-                    e.power_on_behavior(["off", "on", "toggle", "previous"]).withLabel(`${epPrefix}Power-on behavior`).withEndpoint(epName),
-                    e
-                        .enum("relay_mode", ea.ALL, ["control_relay", "decoupled"])
-                        .withLabel(`${epPrefix}Relay mode`)
-                        .withDescription("Decoupled mode")
-                        .withEndpoint(epName),
-                    e
-                        .binary("allow_double_click", ea.ALL, "ON", "OFF")
-                        .withLabel(`${epPrefix}Allow double clicks`)
-                        .withDescription("Allow detection of double clicks, may introduce delay in reaction when enabled")
-                        .withEndpoint(epName),
-                    e
-                        .enum("identify", ea.SET, ["identify"])
-                        .withLabel(`${epPrefix}Identify`)
-                        .withDescription("Initiate device identification")
-                        .withCategory("config")
-                        .withEndpoint(epName),
-                );
-            }
-            if (!utils.isDummyDevice(device)) {
-                return device.meta.window_covering_enabled ? coversExposes : switchExposes;
-            }
-            return [...switchExposes, ...coversExposes];
-        },
+        fromZigbee: [],
+        toZigbee: [],
+        exposes: (device, options) => sbdv302Exposes(device),
         extend: [
-            m.deviceEndpoints({endpoints: {switch_1: 1, switch_2: 2, cover: 3}}),
+            m.deviceEndpoints({endpoints: {switch_1: 1, switch_2: 2, cover: 3, button_1: 4, button_2: 5}}),
             sdevicesExtend.sdevicesCustomCluster(),
             sdevicesExtend.haDiagnosticCluster(),
             sdevicesExtend.genOnOffCluster(),
             sdevicesExtend.closuresWindowCoveringCluster(),
-            m.actionEnumLookup({
-                cluster: "genMultistateInput",
-                attribute: "presentValue",
-                actionLookup: {hold: 0, single: 1, double: 2, both: 4, on: 5, off: 6, hold_release: 255},
-                endpointNames: ["switch_1", "switch_2"],
-            }),
-            sdevicesExtend.buttonEventMode("switch_1"),
-            sdevicesExtend.buttonEventMode("switch_2"),
-            sdevicesExtend.moveRate(["switch_1", "switch_2"]),
-            sdevicesExtend.switchType(),
+            ...sbdv302SwitchModeExtensions.map(convertersOnly),
+            ...sbdv302CoverModeExtensions.map(convertersOnly),
             sdevicesExtend.switchInputPolarity(),
             sdevicesExtend.childLock(),
             sdevicesExtend.deviceInfo(),
             sdevicesExtend.deviceTemperature(),
             sdevicesExtend.temperatureThreshold(10, 80),
+            sdevicesExtend.overheatStatus(),
             sdevicesExtend.powerProfile(),
             sdevicesExtend.neutralPresence(),
             sdevicesExtend.deviceCustomDiagnostic(1, 2),
@@ -2612,6 +2433,7 @@ export const definitions: DefinitionWithExtend[] = [
                 if (!(error as Error).message.includes("UNSUPPORTED_ATTRIBUTE")) throw error;
                 device.meta.window_covering_enabled = false;
             }
+            // Save the detected mode immediately so a failure below cannot lose it.
             device.save();
             if (device.meta.window_covering_enabled) {
                 const endpoint = device.getEndpoint(3);
@@ -2622,11 +2444,7 @@ export const definitions: DefinitionWithExtend[] = [
                     ["sdevicesCalibrationTime", "sdevicesMotorTimeout"],
                     manufacturerOptions,
                 );
-                await endpoint.read<"manuSpecificSDevices", SberDevices>(
-                    "manuSpecificSDevices",
-                    ["childLock", "switchInputPolarity"],
-                    manufacturerOptions,
-                );
+                await endpoint.read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["childLock"], manufacturerOptions);
                 await reporting.bind(endpoint, coordinatorEndpoint, [
                     "genDeviceTempCfg",
                     "closuresWindowCovering",
@@ -2637,11 +2455,7 @@ export const definitions: DefinitionWithExtend[] = [
                 await device.getEndpoint(1).read("genBasic", ["serialNumber"]);
                 await device
                     .getEndpoint(1)
-                    .read<"manuSpecificSDevices", SberDevices>(
-                        "manuSpecificSDevices",
-                        ["childLock", "sdevicesSwitchType", "switchInputPolarity"],
-                        manufacturerOptions,
-                    );
+                    .read<"manuSpecificSDevices", SberDevices>("manuSpecificSDevices", ["childLock", "sdevicesSwitchType"], manufacturerOptions);
                 for (const ep of [1, 2]) {
                     const endpoint = device.getEndpoint(ep);
                     await endpoint.read("genOnOff", ["onOff", "startUpOnOff"]);
@@ -2652,9 +2466,11 @@ export const definitions: DefinitionWithExtend[] = [
                         manufacturerOptions,
                     );
                     await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff", "genMultistateInput"]);
+                    device.meta[`move_rate_supported_ep${ep}`] = await probeCustomAttribute(device, ep, "sdevicesMoveRate");
                 }
                 await reporting.bind(device.getEndpoint(1), coordinatorEndpoint, ["genDeviceTempCfg", "manuSpecificSDevices", "haDiagnostic"]);
             }
+            device.save();
         },
     },
 ];
