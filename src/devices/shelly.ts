@@ -4068,4 +4068,18 @@ export const definitions: DefinitionWithExtend[] = [
             }
         },
     },
+    {
+        fingerprint: [{modelID: "BLU Inkbird - IAM-T1", manufacturerName: "Shelly"}],
+        model: "BLU Inkbird - IAM-T1",
+        vendor: "Shelly",
+        description: "BLU Inkbird IAM-T1",
+        extend: [
+            m.battery(),
+            m.temperature(),
+            m.humidity(),
+            m.pressure(),
+            m.co2(),
+            m.identify({isSleepy: true}),
+        ],
+    },
 ];
