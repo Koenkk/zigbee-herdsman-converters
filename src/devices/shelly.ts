@@ -4073,13 +4073,6 @@ export const definitions: DefinitionWithExtend[] = [
         model: "BLU Inkbird - IAM-T1",
         vendor: "Shelly",
         description: "BLU Inkbird IAM-T1",
-        extend: [
-            m.battery(),
-            m.temperature(),
-            m.humidity(),
-            m.pressure(),
-            m.co2(),
-            m.identify({isSleepy: true}),
-        ],
+        extend: [m.battery(), m.temperature(), m.humidity(), m.pressure(), m.co2(), m.identify({isSleepy: true})],
     },
 ];
