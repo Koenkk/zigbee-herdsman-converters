@@ -151,6 +151,7 @@ describe("ModernExtend", () => {
                 1: [
                     ["lightingColorCtrl", ["colorCapabilities"]],
                     ["lightingColorCtrl", ["colorTempPhysicalMin", "colorTempPhysicalMax"]],
+                    ["lightingColorCtrl", ["colorMode"]],
                 ],
             },
             write: {},
@@ -198,6 +199,7 @@ describe("ModernExtend", () => {
                 1: [
                     ["lightingColorCtrl", ["colorCapabilities"]],
                     ["lightingColorCtrl", ["colorTempPhysicalMin", "colorTempPhysicalMax"]],
+                    ["lightingColorCtrl", ["colorMode"]],
                 ],
             },
             write: {},
@@ -247,6 +249,7 @@ describe("ModernExtend", () => {
                 1: [
                     ["lightingColorCtrl", ["colorCapabilities"]],
                     ["lightingColorCtrl", ["colorTempPhysicalMin", "colorTempPhysicalMax"]],
+                    ["lightingColorCtrl", ["colorMode"]],
                 ],
             },
             write: {},
@@ -378,6 +381,7 @@ describe("ModernExtend", () => {
                 1: [
                     ["lightingColorCtrl", ["colorCapabilities"]],
                     ["lightingColorCtrl", ["colorTempPhysicalMin", "colorTempPhysicalMax"]],
+                    ["lightingColorCtrl", ["colorMode"]],
                 ],
             },
             write: {},
