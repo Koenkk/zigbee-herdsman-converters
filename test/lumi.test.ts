@@ -1518,6 +1518,26 @@ describe("TH-S04D (W100) thermostat", () => {
         expect(frames(write)[1].subarray(22).toString()).toStrictEqual("P0_M1_T20_S0_D0");
     });
 
+    it("external sensor: sends the last value when the W100 requests it", async () => {
+        // Frame captured from a W100 (firmware 1643), kind 1 = temperature, 2 = humidity.
+        const request = (kind: number) => ({
+            65522: Buffer.from(`aa710f84163c06410f00158d00019d1b98000${kind}0055`, "hex"),
+        });
+        const {write, report, state} = setup({}, {}, {sensor: "external", external_humidity: 89});
+        await report(request(2));
+        const [ack, value] = frames(write);
+        expect([ack[3], ack[4]]).toStrictEqual([0x24, 0x16]);
+        expectValid(value);
+        expect(value.subarray(6).toString("hex")).toStrictEqual("05411000158d00019d1b9800020055460b1000");
+
+        // No value known yet, or internal sensor: only the acknowledgement.
+        write.mockClear();
+        await report(request(1));
+        state.sensor = "internal";
+        await report(request(2));
+        expect(frames(write).map((f) => f[3])).toStrictEqual([0x24, 0x24]);
+    });
+
     it("0x0174: decodes the thermostat state", async () => {
         const {report} = setup({w100HaMode: "ON"});
         expect(await report({372: Buffer.from("01300302295a0a033005", "hex")})).toStrictEqual({

@@ -8610,6 +8610,15 @@ async function w100WriteExternal(entity: Zh.Endpoint | Zh.Group, key: W100Extern
 }
 
 /**
+ * The W100 requests the external values every 30 minutes: frame from the W100 (0x84), action 0x06, payload
+ * `<virtual sensor IEEE> 00 <01 temperature | 02 humidity> 00 55`. Returns the requested key, undefined for other frames.
+ */
+function w100ExternalRequest(frame: Buffer): W100ExternalKey | undefined {
+    if (frame[3] !== 0x84 || frame[6] !== 0x06 || !frame.subarray(9, 17).equals(w100FictiveSensor)) return undefined;
+    return ({1: "external_temperature", 2: "external_humidity"} as const)[frame[18] as 1 | 2];
+}
+
+/**
  * Requests that need the W100 awake (sleepy end device), sent on a temperature/humidity report: the pending external
  * values, and a read of 0x00F7 (battery) when it was not received for 4 hours, some W100 never send it.
  */
@@ -10062,6 +10071,10 @@ export const fromZigbee = {
                     // Without acknowledgement and sending back the resulting values, the W100 blocks (E01/E02).
                     if (attr[3] === 0x84) await w100WriteFrame(msg.endpoint, 0x24, attr[4], 0x05, [0x00, 0x00, 0x00, ...w100HubMac, 0x00]);
                     if (request || data) await w100SendPMTSD(msg.endpoint, pmtsd, meta.device);
+                    // Requested external value: send the last one, otherwise the W100 only receives it when it changes.
+                    const external = w100ExternalRequest(attr);
+                    const value = external && meta.state[external];
+                    if (meta.state.sensor === "external" && typeof value === "number") await w100WriteExternal(msg.endpoint, external, value);
                 } catch (error) {
                     logger.error(`Aqara W100: Failed to respond to PMTSD frame: ${(error as Error).message}`, NS);
                 }
