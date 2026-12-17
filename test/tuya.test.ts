@@ -1360,6 +1360,42 @@ describe("legacy.fz.moes_thermostat", () => {
         // Captured from a BHT-002: an undefined setpoint is dropped by JSON serialisation and erases the cached state
         expect(convert({dp: 16, datatype: 85, data: Buffer.from([17, 217, 6, 0])})).toBeUndefined();
     });
+
+    it("converts DP 101 to floor_temperature for _TZE284_ye5jkfsb", () => {
+        const result = legacy.fz.moes_thermostat.convert(
+            {model: "BHT-002"} as Definition,
+            {type: "commandDataReport", data: {dpValues: [{dp: 101, datatype: 2, data: Buffer.from([0, 0, 0, 23])}]}} as unknown as Fz.Message,
+            () => {},
+            {},
+            {device: {manufacturerName: "_TZE284_ye5jkfsb", ieeeAddr: "0x84ba20fffee2b3da"}} as unknown as Fz.Meta,
+        );
+        expect(result).toStrictEqual({floor_temperature: 23});
+    });
+});
+
+describe("Moes BHT-002 _TZE284_ye5jkfsb", () => {
+    it("exposes floor_temperature and no program or max_temperature_limit", async () => {
+        const device = mockDevice({modelID: "TS0601", manufacturerName: "_TZE284_ye5jkfsb", endpoints: [{ID: 1}]});
+        const definition = await findByDevice(device);
+        const exposes = typeof definition.exposes === "function" ? definition.exposes(device, {}) : definition.exposes;
+        const names = exposes.map((expose) => expose.name ?? expose.type);
+        expect(names).toContain("floor_temperature");
+        expect(names).not.toContain("program");
+        expect(names).not.toContain("max_temperature_limit");
+        const climate = exposes.find((expose) => expose.type === "climate") as {features: {name: string; description?: string}[]};
+        const description = (name: string) => climate.features.find((feature) => feature.name === name)?.description;
+        expect(description("local_temperature")).toContain("floor in AL");
+        expect(description("current_heating_setpoint")).toContain("floor temperature in AL");
+    });
+
+    it("refuses to write a program schedule to DP 101", async () => {
+        await expect(
+            legacy.tz.moes_thermostat_program_schedule.convertSet({} as never, "program", {weekdays_p1_hour: 6}, {
+                device: {manufacturerName: "_TZE284_ye5jkfsb"},
+                state: {program: {}},
+            } as never),
+        ).rejects.toThrow("Program schedule is not supported by this device");
+    });
 });
 
 describe("Tuya ME201WZ", () => {
