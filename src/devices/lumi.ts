@@ -411,6 +411,7 @@ const {
     lumiLockRelay,
     lumiMultiClick,
     lumiPreventLeave,
+    lumiDimmerOnLevel,
     lumiExternalSensor,
     w600ExternalTempSensor,
     w600Heartbeat,
@@ -2116,7 +2117,8 @@ export const definitions: DefinitionWithExtend[] = [
             {vendor: "Yandex", model: "YNDX-00523"},
         ],
         fromZigbee: [lumi.fromZigbee.lumi_specific],
-        exposes: [e.device_temperature(), e.power_outage_count(false)],
+        exposes: [e.battery(), e.battery_voltage(), e.device_temperature(), e.power_outage_count(false)],
+        meta: {battery: {voltageToPercentage: {min: 2850, max: 3000}}},
         extend: [
             lumi.modernExtend.addManuSpecificLumiCluster(),
             m.temperature(),
@@ -2125,14 +2127,6 @@ export const definitions: DefinitionWithExtend[] = [
                 reporting: {min: "10_SECONDS", max: "1_HOUR", change: 5},
                 // Use the more precise scaledValue when the device reports it
                 fzConvert: lumi.fromZigbee.lumi_pressure.convert,
-            }),
-            m.battery({
-                voltage: true,
-                voltageReporting: true,
-                // Device doesn't support batteryPercentageRemaining, percentage is calculated from voltage
-                // https://github.com/Koenkk/zigbee-herdsman-converters/issues/13759
-                percentageReporting: false,
-                voltageToPercentage: {min: 2850, max: 3000},
             }),
             m.quirkCheckinInterval("1_HOUR"),
             lumiZigbeeOTA(),
@@ -5786,7 +5780,8 @@ export const definitions: DefinitionWithExtend[] = [
             m.electricityMeter({voltage: false, current: {divisor: 1, multiplier: 1}, configureReporting: false}),
             lumiLedIndicator(),
             lumiFlipIndicatorLight(),
-            lumiAction({endpointNames: ["up", "down"], actionLookup: {hold: 0, single: 1, double: 2, release: 255}}),
+            lumiAction({endpointNames: ["up"], actionLookup: {single: 1}}),
+            lumiAction({endpointNames: ["down"], actionLookup: {hold: 0, single: 1, double: 2, release: 255}}),
             lumiOnOff({powerOutageMemory: "enum", endpointNames: ["up"]}),
             lumiOperationMode({description: "Decoupled mode for switch", endpointName: "up"}),
             lumiLockRelay({description: "Lock switch", endpointName: "up"}),
@@ -5960,13 +5955,15 @@ export const definitions: DefinitionWithExtend[] = [
             lumiLedIndicator(),
             lumiFlipIndicatorLight(),
             lumiPowerOnBehavior(),
+            // Before m.light(): its toZigbee converter adds the fade-in to `state`/`brightness` commands
+            lumiDimmerOnLevel(),
             m.light({
                 powerOnBehavior: false,
                 levelConfig: {
                     features: ["execute_if_off", "on_transition_time", "off_transition_time"],
                 },
             }),
-            lumiKnobRotation({withButtonState: true, pressedEndpoint: 72}),
+            lumiKnobRotation({withButtonState: true, pressedEndpoint: 72, withPressTurnWhileOff: true}),
             lumiOperationMode({description: "Decoupled mode for knob"}),
             lumiAction({actionLookup: {hold: 0, single: 1, double: 2, release: 255}}),
             lumiMultiClick(),
@@ -6210,6 +6207,8 @@ export const definitions: DefinitionWithExtend[] = [
                 .withUnit("°C")
                 .withCategory("config")
                 .withDescription("Maximum target temperature for the thermostat (default: 30°C)"),
+            exposes.options.calibration("local_temperature"),
+            exposes.options.precision("local_temperature"),
         ],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
@@ -7213,6 +7212,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.illuminance({endpointNames: ["2"], reporting: false}),
             ...lumi.lumiModernExtend.fp400Settings(),
             ...lumi.lumiModernExtend.fp400Room(),
+            ...lumi.lumiModernExtend.fp400SoftwareZones(),
             ...lumi.lumiModernExtend.fp400Areas(),
             ...lumi.lumiModernExtend.fp400NativeZones(),
             m.identify(),

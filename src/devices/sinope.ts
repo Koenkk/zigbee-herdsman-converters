@@ -107,6 +107,12 @@ interface ManuSpecificSinope {
         reportLocalTemperature: number;
         /** ID=0x0240 | type=ARRAY | write=true */
         flowMeterConfig: ZclArray | unknown[];
+        /** ID=0x0262 | type=ENUM8 | write=true | max=255 */
+        swingMode: number;
+        /** ID=0x0265 | type=ENUM8 | write=true | max=255 */
+        displayLed: number;
+        /** ID=0x0266 | type=ENUM8 | write=true | max=255 */
+        soundConfig: number;
         /** ID=0x0283 | type=UINT8 | write=true | max=255 */
         coldLoadPickupStatus: number;
     };
@@ -184,6 +190,9 @@ const sinopeExtend = {
                 reportLocalTemperature: {name: "reportLocalTemperature", ID: 0x012d, type: Zcl.DataType.INT16, write: true, min: -32768, max: 32767},
                 // attribute ID: 512's readable
                 flowMeterConfig: {name: "flowMeterConfig", ID: 0x0240, type: Zcl.DataType.ARRAY, write: true},
+                swingMode: {name: "swingMode", ID: 0x0262, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+                displayLed: {name: "displayLed", ID: 0x0265, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+                soundConfig: {name: "soundConfig", ID: 0x0266, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
                 coldLoadPickupStatus: {name: "coldLoadPickupStatus", ID: 0x0283, type: Zcl.DataType.UINT8, write: true, max: 0xff},
             },
             commands: {},
@@ -933,7 +942,50 @@ export const definitions: DefinitionWithExtend[] = [
         model: "HP6000ZB",
         vendor: "Sinopé",
         description: "Mini-split air conditioner interface",
-        extend: [sinopeExtend.addManuSpecificSinopeCluster()],
+        extend: [
+            sinopeExtend.addManuSpecificSinopeCluster(),
+            m.binary<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "swing_mode",
+                cluster: "manuSpecificSinope",
+                attribute: "swingMode",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Vertical swing mode",
+            }),
+            m.binary<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "display_led",
+                cluster: "manuSpecificSinope",
+                attribute: "displayLed",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Unit LED display",
+                entityCategory: "config",
+            }),
+            m.binary<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "sound_notification",
+                cluster: "manuSpecificSinope",
+                attribute: "soundConfig",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Audible beep on command reception",
+                entityCategory: "config",
+            }),
+            m.numeric({
+                name: "secondary_temperature",
+                cluster: "msTemperatureMeasurement",
+                attribute: "measuredValue",
+                description: "Secondary temperature sensor (if connected)",
+                unit: "°C",
+                scale: 100,
+                access: "STATE_GET",
+                fzConvert: (model, msg) => {
+                    const value = msg.data.measuredValue;
+                    if (Number.isFinite(value) && value !== -32768) {
+                        return {secondary_temperature: Number.parseFloat((value / 100).toFixed(1))};
+                    }
+                },
+            }),
+        ],
         fromZigbee: [
             fz.fan,
             {
@@ -948,10 +1000,11 @@ export const definitions: DefinitionWithExtend[] = [
                         const modeLookup: Record<number, string> = {0: "off", 3: "cool", 4: "heat", 6: "fan_only", 8: "dry"};
                         result.system_mode = modeLookup[msg.data["systemMode"]];
                     }
-                    // Unified setpoint to prevent "Range" UI issues in Home Assistant
-                    if (Object.hasOwn(msg.data, "occupiedHeatingSetpoint") || Object.hasOwn(msg.data, "occupiedCoolingSetpoint")) {
-                        const val = msg.data["occupiedHeatingSetpoint"] || msg.data["occupiedCoolingSetpoint"];
-                        result.occupied_heating_setpoint = Number.parseFloat((val / 100).toFixed(1));
+                    // Unified setpoint to prevent "Range" UI issues in Home Assistant, only use the one of the active mode
+                    const mode = result.system_mode ?? meta.state.system_mode;
+                    const attribute = mode === "cool" || mode === "dry" ? "occupiedCoolingSetpoint" : "occupiedHeatingSetpoint";
+                    if (msg.data[attribute] !== undefined) {
+                        result.occupied_heating_setpoint = Number.parseFloat((msg.data[attribute] / 100).toFixed(1));
                     }
                     return result;
                 },
@@ -961,8 +1014,6 @@ export const definitions: DefinitionWithExtend[] = [
                 type: ["attributeReport", "readResponse"],
                 convert: (model, msg, publish, options, meta) => {
                     const result: Record<string, unknown> = {};
-                    if (msg.data["610"] !== undefined) result.swing_mode = msg.data["610"] === 1 ? "ON" : "OFF";
-                    if (msg.data["613"] !== undefined) result.display_led = msg.data["613"] === 1 ? "ON" : "OFF";
                     if (msg.data["currentSetpoint"] !== undefined) {
                         result.occupied_heating_setpoint = Number.parseFloat((msg.data["currentSetpoint"] / 100).toFixed(1));
                     }
@@ -978,36 +1029,9 @@ export const definitions: DefinitionWithExtend[] = [
                 key: ["occupied_heating_setpoint"],
                 convertSet: async (entity, key, value, meta) => {
                     const temp = Math.round(Number(value) * 100);
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>(
-                        "manuSpecificSinope",
-                        {currentSetpoint: temp},
-                        {manufacturerCode: 0x119c},
-                    );
+                    const cool = meta.state.system_mode === "cool" || meta.state.system_mode === "dry";
+                    await entity.write("hvacThermostat", cool ? {occupiedCoolingSetpoint: temp} : {occupiedHeatingSetpoint: temp});
                     return {state: {occupied_heating_setpoint: value}};
-                },
-            },
-            {
-                key: ["swing_mode"],
-                convertSet: async (entity, key, value, meta) => {
-                    const val = value === "ON" ? 1 : 0;
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>(
-                        "manuSpecificSinope",
-                        {610: {value: val, type: 0x30}},
-                        {manufacturerCode: 0x119c},
-                    );
-                    return {state: {swing_mode: value}};
-                },
-            },
-            {
-                key: ["display_led"],
-                convertSet: async (entity, key, value, meta) => {
-                    const val = value === "ON" ? 1 : 0;
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>(
-                        "manuSpecificSinope",
-                        {613: {value: val, type: 0x30}},
-                        {manufacturerCode: 0x119c},
-                    );
-                    return {state: {display_led: value}};
                 },
             },
         ],
@@ -1017,9 +1041,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withLocalTemperature()
                 .withSetpoint("occupied_heating_setpoint", 16, 30, 1)
                 .withSystemMode(["off", "heat", "cool", "dry", "fan_only"])
-                .withFanMode(["low", "medium", "high", "auto"]),
-            e.binary("swing_mode", ea.ALL, "ON", "OFF").withDescription("Vertical Swing"),
-            e.binary("display_led", ea.ALL, "ON", "OFF").withDescription("Display LED"),
+                .withFanMode(["off", "low", "medium", "high", "auto"]),
         ],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
@@ -1027,6 +1049,8 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.bind(endpoint, coordinatorEndpoint, binds);
             await reporting.thermostatTemperature(endpoint);
             await reporting.thermostatSystemMode(endpoint);
+            await reporting.thermostatOccupiedHeatingSetpoint(endpoint);
+            await reporting.thermostatOccupiedCoolingSetpoint(endpoint);
             await endpoint.configureReporting<"manuSpecificSinope", ManuSpecificSinope>(
                 "manuSpecificSinope",
                 [

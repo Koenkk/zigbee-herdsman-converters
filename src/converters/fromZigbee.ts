@@ -556,7 +556,7 @@ export const co2: Fz.Converter<"msCO2", undefined, ["attributeReport", "readResp
     cluster: "msCO2",
     type: ["attributeReport", "readResponse"],
     convert: (model, msg, publish, options, meta) => {
-        return {co2: Math.floor(msg.data.measuredValue * 1000000)};
+        return {co2: Math.round(msg.data.measuredValue * 1000000)};
     },
 };
 export const occupancy: Fz.Converter<"msOccupancySensing", undefined, ["attributeReport", "readResponse"]> = {
