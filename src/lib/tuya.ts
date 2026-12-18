@@ -5825,6 +5825,8 @@ const tuyaModernExtend = {
             includeCurrentWeather?: boolean;
             numberOfForecastDays?: number;
             correctForNegativeValues?: boolean;
+            /** Applied to temperatures before sending, takes precedence over `correctForNegativeValues` */
+            temperatureTransform?: (value: number) => number;
             weatherConditionMap?: TuyaWeatherCondition;
             /**
              * Layout of the `tuyaWeatherSync` reply.
@@ -5842,6 +5844,7 @@ const tuyaModernExtend = {
             includeCurrentWeather = true,
             numberOfForecastDays = 3,
             correctForNegativeValues = false,
+            temperatureTransform,
             weatherConditionMap = M8ProTuyaWeatherCondition,
             replyFormat = "default",
         } = args;
@@ -5855,6 +5858,7 @@ const tuyaModernExtend = {
         }
 
         function _vCorr(val: number): number {
+            if (temperatureTransform) return temperatureTransform(val);
             if (correctForNegativeValues && val < 1) {
                 return val - 1;
             }

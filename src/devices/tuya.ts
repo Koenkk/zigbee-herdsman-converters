@@ -2826,6 +2826,31 @@ const zm25tqPosition: Tuya.ValueConverterSingle = {
             : tuya.valueConverter.coverPosition.from(v, meta, options, publish),
 };
 
+const yijaM8ProWeatherCondition = {
+    sunny: 100,
+    heavy_rain: 101,
+    sand: 103,
+    light_snow: 104,
+    snow: 105,
+    rainstorm: 107,
+    shower: 108,
+    dust: 109,
+    rain: 112,
+    sleet: 113,
+    ice: 115,
+    light_rain: 118,
+    clear: 119,
+    fog: 121,
+    heavy_snow: 124,
+    hail: 127,
+    partly_cloudy: 129,
+    moderate_snow: 131,
+    overcast: 132,
+    haze: 140,
+    cloudy: 142,
+    storm: 143,
+};
+
 export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: [{modelID: "TS0601", manufacturerName: "_TZE204_wo2axd51"}],
@@ -17582,6 +17607,94 @@ export const definitions: DefinitionWithExtend[] = [
                 .enum("self_test", ea.STATE, Object.values(legacy.tuyaHPSCheckingResult))
                 .withDescription("Self_test, possible results: checking, check_success, check_failure, others, comm_fault, radar_fault."),
         ],
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_fyo3jcz7"]),
+        model: "YIJA-M8-Pro EN-fyo3jcz7",
+        vendor: "YIJA",
+        description: "4 gang switch with LCD and radar",
+        extend: [
+            tuyaWeatherForecast({
+                numberOfForecastDays: 0,
+                weatherConditionMap: yijaM8ProWeatherCondition,
+                // Device ignores -1 (0xFFFF), but displays -1001 as -1
+                temperatureTransform: (value) => (Math.round(value) === -1 ? -1001 : Math.round(value)),
+            }),
+            tuyaBase({dp: true, queryOnConfigure: true, queryOnDeviceAnnounce: true, forceTimeUpdates: true, timeStart: "1970"}),
+            m.deviceEndpoints({endpoints: {l1: 1, l2: 1, l3: 1, l4: 1}}),
+        ],
+        exposes: [
+            ...[1, 2, 3, 4].flatMap((i) => [
+                tuya.exposes.switch().withEndpoint(`l${i}`),
+                tuya.exposes.countdown().withEndpoint(`l${i}`),
+                e.power_on_behavior(["off", "on", "previous"]).withAccess(ea.STATE_SET).withEndpoint(`l${i}`),
+                e.enum("mode", ea.STATE_SET, ["switch", "scene", "dimmer", "curtain"]).withEndpoint(`l${i}`).withDescription(`Switch ${i} mode`),
+                e.text("name", ea.STATE_SET).withEndpoint(`l${i}`).withDescription(`Name for switch ${i}`),
+                e.text("scene_name", ea.STATE_SET).withEndpoint(`l${i}`).withDescription(`Name for scene ${i}`),
+                e.text("dimmer_name", ea.STATE_SET).withEndpoint(`l${i}`).withDescription(`Name for dimmer ${i}`),
+                e.binary("dimmer_switch", ea.STATE_SET, "ON", "OFF").withEndpoint(`l${i}`).withDescription(`Dimmer ${i}`),
+                e.text("curtain_name", ea.STATE_SET).withEndpoint(`l${i}`).withDescription(`Name for curtain ${i}`),
+                e.binary("curtain_switch", ea.STATE_SET, "ON", "OFF").withEndpoint(`l${i}`).withDescription(`Curtain ${i}`),
+            ]),
+            e.power_on_behavior(["off", "on", "previous"]).withAccess(ea.STATE_SET).withDescription("Power-on behavior for all switches"),
+            e.action([...[1, 2, 3, 4].map((i) => `scene_${i}`), ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => `group_${i}`)]),
+            e
+                .enum("language", ea.STATE_SET, ["english", "french", "spanish", "portuguese", "russian", "lithuanian"])
+                .withDescription("Display language"),
+            e.binary("time_display", ea.STATE_SET, "ON", "OFF").withDescription("Show the time"),
+            e.binary("backlight", ea.STATE_SET, "ON", "OFF").withDescription("Backlight"),
+            e.binary("radar", ea.STATE_SET, "ON", "OFF").withDescription("Radar"),
+            e.numeric("temperature_0", ea.STATE_SET).withUnit("°C").withValueMin(-65).withValueMax(99).withDescription("Temperature to display"),
+            e.enum("condition_0", ea.STATE_SET, Object.keys(yijaM8ProWeatherCondition)).withDescription("Weather condition to display"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "action", tuya.valueConverter.static("scene_1")],
+                [2, "action", tuya.valueConverter.static("scene_2")],
+                [3, "action", tuya.valueConverter.static("scene_3")],
+                [4, "action", tuya.valueConverter.static("scene_4")],
+                [
+                    15,
+                    "language",
+                    tuya.valueConverterBasic.lookup({
+                        english: tuya.enum(0),
+                        french: tuya.enum(1),
+                        spanish: tuya.enum(2),
+                        portuguese: tuya.enum(3),
+                        russian: tuya.enum(4),
+                        lithuanian: tuya.enum(5),
+                    }),
+                ],
+                [16, "time_display", tuya.valueConverter.onOff],
+                [38, "power_on_behavior", tuya.valueConverter.powerOnBehaviorEnum],
+                [101, "backlight", tuya.valueConverter.onOff],
+                [102, "action", {from: (v: number) => `group_${v + 1}`}],
+                [128, "radar", tuya.valueConverter.onOff],
+                ...[0, 1, 2, 3].flatMap(
+                    (i): Tuya.MetaTuyaDataPoints => [
+                        [7 + i, `countdown_l${i + 1}`, tuya.valueConverter.countdown],
+                        [
+                            18 + i,
+                            `mode_l${i + 1}`,
+                            tuya.valueConverterBasic.lookup({
+                                switch: tuya.enum(0),
+                                scene: tuya.enum(1),
+                                dimmer: tuya.enum(2),
+                                curtain: tuya.enum(3),
+                            }),
+                        ],
+                        [24 + i, `state_l${i + 1}`, tuya.valueConverter.onOff],
+                        [39 + i, `power_on_behavior_l${i + 1}`, tuya.valueConverter.powerOnBehaviorEnum],
+                        [103 + i, `name_l${i + 1}`, tuya.valueConverter.utf16BEHexString],
+                        [107 + i, `scene_name_l${i + 1}`, tuya.valueConverter.utf16BEHexString],
+                        [111 + i, `dimmer_name_l${i + 1}`, tuya.valueConverter.utf16BEHexString],
+                        [115 + i, `curtain_name_l${i + 1}`, tuya.valueConverter.utf16BEHexString],
+                        [119 + i, `curtain_switch_l${i + 1}`, tuya.valueConverter.onOff],
+                        [123 + i, `dimmer_switch_l${i + 1}`, tuya.valueConverter.onOff],
+                    ],
+                ),
+            ],
+        },
     },
     {
         fingerprint: tuya.fingerprint("TS0601", ["_TZE284_atuj3i0w"]),
