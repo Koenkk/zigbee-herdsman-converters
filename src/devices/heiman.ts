@@ -4415,17 +4415,11 @@ export const definitions: DefinitionWithExtend[] = [
                     "smokeConcentrationLevel",
                     "smokeChamberContaminationLevel",
                     "smokeConcentationUnit",
+                    "temperatureOffset",
                     "rebootedCount",
                     "rejoinedCount",
                     "reportedPackages",
                 ],
-                {
-                    manufacturerCode: Zcl.ManufacturerCode.HEIMAN_TECHNOLOGY_CO_LTD,
-                },
-            );
-            await endpoint.read<"heimanClusterSpecial", HeimanPrivateCluster>(
-                "heimanClusterSpecial",
-                ["humidityOffset", "temperatureOffset", "shieldingSensorDetection"],
                 {
                     manufacturerCode: Zcl.ManufacturerCode.HEIMAN_TECHNOLOGY_CO_LTD,
                 },
