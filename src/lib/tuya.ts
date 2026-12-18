@@ -4582,12 +4582,17 @@ const tuyaFz = {
                 return;
             }
 
-            const zVer = decodeTuyaVersion(z);
-            const mVer = decodeTuyaVersion(m);
+            const swBuildId = `Zigbee module: ${decodeTuyaVersion(z)}, MCU module: ${decodeTuyaVersion(m)}`;
 
-            msg.device.genBasic.swBuildId = `Zigbee module: ${zVer}, MCU module: ${mVer}`;
-            msg.device.save();
+            // Some devices send this on every data query; saving rewrites the whole database synchronously,
+            // https://github.com/Koenkk/zigbee2mqtt/issues/33609
+            if (msg.device.genBasic.swBuildId === swBuildId && msg.device.meta.hasCustomFirmwareId) {
+                return;
+            }
+
+            msg.device.genBasic.swBuildId = swBuildId;
             msg.device.meta.hasCustomFirmwareId = true;
+            msg.device.save();
         },
     } satisfies Fz.Converter<"manuSpecificTuya", undefined, ["commandMcuVersionResponse"]>,
 };

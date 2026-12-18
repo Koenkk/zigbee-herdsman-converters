@@ -294,6 +294,44 @@ describe("lib/tuya", () => {
         });
     });
 
+    describe("Tuya firmware ID", () => {
+        afterEach(() => vi.restoreAllMocks());
+
+        it("saves the firmware ID only when it changes", async () => {
+            const device = mockDevice({modelID: "TS0601", manufacturerName: "_TZE284_iwn0gpzz", endpoints: [{ID: 1}]});
+            device.updateGenBasic({appVersion: 74});
+            const save = vi.spyOn(device, "save").mockImplementation(() => {});
+            const endpoint = device.getEndpoint(1);
+            const receive = async (version: number) => {
+                await tuya.fz.mcu_version.convert(
+                    {} as Definition,
+                    {
+                        data: {seq: 1, version},
+                        endpoint,
+                        device,
+                        meta: {rawData: Buffer.alloc(0)},
+                        groupID: 0,
+                        type: "commandMcuVersionResponse",
+                        cluster: "manuSpecificTuya",
+                        linkquality: 0,
+                    } as never,
+                    () => {},
+                    {},
+                    {device, state: {}, deviceExposesChanged: () => {}},
+                );
+            };
+
+            for (let i = 0; i < 5; i++) await receive(227);
+            expect(device.genBasic.swBuildId).toBe("Zigbee module: 1.0.10, MCU module: 3.2.3");
+            expect(device.meta.hasCustomFirmwareId).toBe(true);
+            expect(save).toHaveBeenCalledTimes(1);
+
+            await receive(228);
+            expect(device.genBasic.swBuildId).toBe("Zigbee module: 1.0.10, MCU module: 3.2.4");
+            expect(save).toHaveBeenCalledTimes(2);
+        });
+    });
+
     describe("closuresWindowCovering custom cluster (Tuya covers)", () => {
         // Regression: moesCalibrationTime was declared as ENUM8 (a single byte,
         // max 255). The calibration_time converter writes value * 10 and the
