@@ -1272,6 +1272,7 @@ export function co2(args: Partial<NumericArgs<"msCO2">> = {}) {
         description: "Measured value",
         unit: "ppm",
         scale: 0.000001,
+        precision: 0,
         access: "STATE_GET",
         ...args,
     });

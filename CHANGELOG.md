@@ -1,5 +1,38 @@
 # Changelog
 
+## [26.143.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.142.0...v26.143.0) (2026-12-15)
+
+
+### Features
+
+* **add:** 3009901 ([#14167](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14167)) ([2a8e61e](https://github.com/Koenkk/zigbee-herdsman-converters/commit/2a8e61ed5b5de10b9554f2c6783efb58e580d69b))
+* **add:** Efekta_Air_Freshener ([#14158](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14158)) ([5bb7249](https://github.com/Koenkk/zigbee-herdsman-converters/commit/5bb724908dffa8f2d54ff0ffb6b8a46aec7c5d06))
+* Aqara FP400: restore settings after a power cut ([#14106](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14106)) ([e9ea21f](https://github.com/Koenkk/zigbee-herdsman-converters/commit/e9ea21f5f7a8d8aba533dae2e60768b64b2f5d8b))
+* Heiman M1P-E: keep illuminance threshold disabled by default in Home Assistant ([#14166](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14166)) ([3522d97](https://github.com/Koenkk/zigbee-herdsman-converters/commit/3522d973f4d49e218fba150688f2d5cdbaa28c7e))
+* Moes AM43-0.45/40-ES-EB: expose `moving` status while the blind is moving ([#14162](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14162)) ([abe655a](https://github.com/Koenkk/zigbee-herdsman-converters/commit/abe655a745ab78127bd913d42fd8be8e135e406d))
+* Namron Edge Thermostat: support regulator mode ([#14152](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14152)) ([3564dd0](https://github.com/Koenkk/zigbee-herdsman-converters/commit/3564dd004d9b0568c77df139f990573f5a03dbc1))
+* SONOFF SNZB-02UL: expose battery voltage ([#14126](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14126)) ([1e7d823](https://github.com/Koenkk/zigbee-herdsman-converters/commit/1e7d8239fe044e2bd88e41ea290764905fd6be6f))
+* Tuya TS0001: expose countdown, inching, switch type and power-on behavior ([#14159](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14159)) ([4119af5](https://github.com/Koenkk/zigbee-herdsman-converters/commit/4119af51a2b7b11a3425a4db1f36b0ea02f18643))
+
+
+### Bug Fixes
+
+* Aqara WS-K07E: report only single press actions for top button ([#14147](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14147)) ([d2b15ac](https://github.com/Koenkk/zigbee-herdsman-converters/commit/d2b15ac3b9098ed5729dea29d64bbc4844441d4a))
+* CO2 sensors: report whole ppm readings ([#14153](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14153)) ([0a84327](https://github.com/Koenkk/zigbee-herdsman-converters/commit/0a8432773e3b29d48810d844cef1da98e15a6df7))
+* **detect:** Detect `_TZ3000_oknvq1nn` as Tuya ZN231392 https://github.com/Koenkk/zigbee-herdsman-converters/issues/14149 ([448a03f](https://github.com/Koenkk/zigbee-herdsman-converters/commit/448a03f307d4a05467aa23e797478cb6e943df41))
+* **detect:** Detect `_TZ3000_rzrykyhb` as Lidl HG06338 ([#14156](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14156)) ([44acda7](https://github.com/Koenkk/zigbee-herdsman-converters/commit/44acda70b3215cfa276c2ec752203b4e25a152d4))
+* **detect:** Detect `20160712` as Paulmann 500.54 ([#14139](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14139)) ([df3ce49](https://github.com/Koenkk/zigbee-herdsman-converters/commit/df3ce497d0b06301c8591bd99e9495f2b08708a6))
+* **detect:** Detect `LCX015` as Philips 9290036744, `LCX016` as Philips 9290036745 and `LCX017` as Philips 929003674601 ([#14161](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14161)) ([6d733ce](https://github.com/Koenkk/zigbee-herdsman-converters/commit/6d733ceee67b1abdd8ebb3d2de3263a723a207f6))
+* **detect:** Detect `RGBWW` as Paulmann 291.46 ([#14154](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14154)) ([bc6ec18](https://github.com/Koenkk/zigbee-herdsman-converters/commit/bc6ec18444676ba6d97fd70c8fd5436cb3bcad70))
+* **ignore:** bump @biomejs/biome from 2.6.9 to 2.6.10 in the minor-patch group ([#14145](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14145)) ([737fb36](https://github.com/Koenkk/zigbee-herdsman-converters/commit/737fb3634e7f1ad87c5a6ed6b4e2e9c7a2c52d20))
+* MiBoxer E3-ZR: apply requested brightness when turning on ([#14141](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14141)) ([c3b988d](https://github.com/Koenkk/zigbee-herdsman-converters/commit/c3b988d5d9be71632d77591aec5def554ed02bbb))
+* Philips Hue: fix washed-out gradient colors ([#14165](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14165)) ([aba9cbd](https://github.com/Koenkk/zigbee-herdsman-converters/commit/aba9cbdd3095a2ec8eef4b9cdbeb039d2c7d8d1a))
+* Sonoff SWV-ZF2: fix configuration failing on older firmware ([#14140](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14140)) ([c0a3bb9](https://github.com/Koenkk/zigbee-herdsman-converters/commit/c0a3bb98b8391f685df5a2975bfab02fab9ecc30))
+* Sonoff TRVZB: clear stale timer target temperature when no timer is set ([#14102](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14102)) ([5f8f54b](https://github.com/Koenkk/zigbee-herdsman-converters/commit/5f8f54b8f4c89005f369fbb16c6a0994d9034725))
+* Tuya TS0201: fix incorrect humidity readings with 0.01% firmware ([#13946](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13946)) ([ccd5dfb](https://github.com/Koenkk/zigbee-herdsman-converters/commit/ccd5dfb6118b959ff305504623a86d7d64c41073))
+* Tuya TS0601_thermostat_4: report heating status correctly ([#14148](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14148)) ([cc48934](https://github.com/Koenkk/zigbee-herdsman-converters/commit/cc48934cfcbb0f92494f6195670765851dd235a6))
+* Tuya: clamp out-of-range inputs in utils.mapNumberRange ([#14112](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14112)) ([e70e9c6](https://github.com/Koenkk/zigbee-herdsman-converters/commit/e70e9c6e1a96e85f7ce12b837e75e5c26f162610))
+
 ## [26.142.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.141.0...v26.142.0) (2026-12-12)
 
 

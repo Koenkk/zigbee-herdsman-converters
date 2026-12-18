@@ -57,4 +57,17 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Zigbee din rail smart dimmer",
         extend: [m.light({configureReporting: true}), m.electricityMeter()],
     },
+    {
+        zigbeeModel: ["WSZ G2 3009901"],
+        model: "3009901",
+        vendor: "Nordtronic",
+        description: "Zigbee 4 button wall switch",
+        extend: [
+            m.deviceEndpoints({endpoints: {"1": 1, "2": 2}}),
+            m.battery(),
+            m.identify(),
+            m.commandsOnOff({commands: ["on", "off"], endpointNames: ["1", "2"]}),
+            m.commandsLevelCtrl({commands: ["brightness_move_up", "brightness_move_down", "brightness_stop"], endpointNames: ["1", "2"]}),
+        ],
+    },
 ];

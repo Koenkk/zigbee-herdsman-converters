@@ -5,7 +5,7 @@ import {findByDevice} from "../src/index";
 import {repInterval} from "../src/lib/constants";
 import type {Numeric} from "../src/lib/exposes";
 import {fromZigbee as lumiFz} from "../src/lib/lumi";
-import {binary, electricityMeter, light, numeric, setupAttributes} from "../src/lib/modernExtend";
+import {binary, co2, electricityMeter, light, numeric, setupAttributes} from "../src/lib/modernExtend";
 import * as philips from "../src/lib/philips";
 import {assertDefinition, mockDevice, reportingItem} from "./utils";
 
@@ -50,6 +50,14 @@ describe("ModernExtend", () => {
         await extend.toZigbee[0].convertSet(endpoint, "occupied_heating_setpoint", 19.9, {device} as never);
 
         expect(endpoint.write).toHaveBeenCalledWith("hvacThermostat", {occupiedHeatingSetpoint: 1990}, undefined);
+    });
+
+    test("co2 reports whole ppm for a single precision measuredValue", () => {
+        const converter = co2().fromZigbee[0];
+        for (const ppm of [301, 415, 1000, 2500]) {
+            const payload = converter.convert({} as never, {data: {measuredValue: Math.fround(ppm / 1000000)}} as never, () => {}, {}, {} as never);
+            expect(payload).toStrictEqual({co2: ppm});
+        }
     });
 
     test("binary preserves explicit per-endpoint optional values", () => {

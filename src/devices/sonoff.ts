@@ -9643,9 +9643,10 @@ const sonoffExtend = {
     }),
 };
 
-// Filter out 0 value for timer_mode_target_temp, as 0 indicates "no timer target temperature set"
-// and would be outside the valid range of 4-35°C, causing Home Assistant validation errors.
-// See: https://github.com/Koenkk/zigbee-herdsman-converters/issues/12847
+// Convert 0 (or non-finite) temporaryModeTemp to null for timer_mode_target_temp, as 0 indicates
+// "no timer target temperature set" and would be outside the valid range of 4-35°C, causing Home Assistant
+// validation errors. Returning null (instead of undefined) also clears any stale 0 in Z2M's cached state.
+// See: https://github.com/Koenkk/zigbee-herdsman-converters/issues/12847 and #14068
 const trvzbTimerModeTempFzConvert: Fz.Converter<"customSonoffTrvzb", SonoffTrvzb, ["attributeReport", "readResponse"]>["convert"] = (
     model,
     msg,
@@ -9654,8 +9655,12 @@ const trvzbTimerModeTempFzConvert: Fz.Converter<"customSonoffTrvzb", SonoffTrvzb
     meta,
 ) => {
     const value = msg.data["temporaryModeTemp"];
-    if (value !== undefined && value !== 0) {
-        return {timer_mode_target_temp: value / 100};
+    if (value !== undefined) {
+        const numericValue = Number(value);
+        if (!Number.isFinite(numericValue) || numericValue === 0) {
+            return {timer_mode_target_temp: null};
+        }
+        return {timer_mode_target_temp: numericValue / 100};
     }
     return undefined;
 };
@@ -13318,7 +13323,6 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Shared measured water flow across both outlets",
                 unit: "m³/h",
                 access: "STATE",
-                reporting: {min: 10, max: 3600, change: 1},
                 fzConvert: (_model, msg) => {
                     if (msg.endpoint.ID !== 1 || !Object.hasOwn(msg.data, "measuredValue")) return;
                     // Null reports interleave with measured values; do not turn unknown flow into zero.
@@ -13463,6 +13467,16 @@ export const definitions: DefinitionWithExtend[] = [
 
             const endpoint = device.getEndpoint(1);
             if (endpoint) {
+                if (endpoint.supportsInputCluster("msFlowMeasurement")) {
+                    try {
+                        await reporting.bind(endpoint, coordinatorEndpoint, ["msFlowMeasurement"]);
+                        await endpoint.configureReporting("msFlowMeasurement", [
+                            {attribute: "measuredValue", minimumReportInterval: 10, maximumReportInterval: 3600, reportableChange: 1},
+                        ]);
+                    } catch (error) {
+                        logger.warning(`SWV-ZF2 msFlowMeasurement bind/reporting failed: ${error}`, NS);
+                    }
+                }
                 await endpoint.read("customClusterEwelink", [0x500c]).catch((error) => {
                     logger.warning(`SWV-ZF2 read customClusterEwelink(valveAbnormalState) failed: ${error}`, NS);
                 });
@@ -14822,7 +14836,7 @@ export const definitions: DefinitionWithExtend[] = [
                     },
                 },
             }),
-            m.battery(),
+            m.battery({voltage: true, voltageReporting: true}),
             m.temperature({reporting: {min: 5, max: 1800, change: 20}}),
             m.humidity({reporting: {min: 5, max: 1800, change: 100}}),
             sonoffExtend.temperatureHumidityCalculatedValues(),

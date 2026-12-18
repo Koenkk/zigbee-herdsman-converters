@@ -146,6 +146,7 @@ export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: [
             {modelID: "RGBW light ", manufacturerName: "Paulmann Licht GmbH ", softwareBuildID: "1218-0909", dateCode: "Jan 24 2019", priority: 1},
+            {modelID: "RGBW light ", manufacturerName: "Paulmann Licht GmbH ", softwareBuildID: "1218-0909", dateCode: "20160712", priority: 1},
         ],
         model: "500.54",
         vendor: "Paulmann",
@@ -465,6 +466,11 @@ export const definitions: DefinitionWithExtend[] = [
                 modelID: "RGBWW",
                 manufacturerName: "Paulmann Licht GmbH",
                 softwareBuildID: "PIIC51109",
+            },
+            {
+                modelID: "RGBWW",
+                manufacturerName: "Paulmann Licht GmbH",
+                softwareBuildID: "PIIC5120",
             },
         ],
         model: "291.46",
