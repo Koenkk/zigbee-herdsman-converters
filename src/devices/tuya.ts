@@ -22992,6 +22992,7 @@ export const definitions: DefinitionWithExtend[] = [
                 );
             } else if (device.manufacturerName === "_TZE284_s5vuaadg") {
                 exps.push(
+                    e.power_on_behavior().withAccess(ea.STATE_SET),
                     e.enum("over_current_setting", ea.STATE_SET, ["Ignore", "Alarm", "Trip"]).withDescription("Over current setting"),
                     e
                         .numeric("over_current_threshold", ea.STATE_SET)
@@ -23120,6 +23121,7 @@ export const definitions: DefinitionWithExtend[] = [
                 [118, "temperature_threshold", tuya.valueConverter.divideBy10],
                 [119, "over_power_threshold", tuya.valueConverter.raw],
                 [131, "temperature", tuya.valueConverter.divideBy10],
+                [142, "power_on_behavior", tuya.valueConverter.powerOnBehaviorEnum],
                 // The ones below might only work for _TZE284_432zhuwe
                 // https://github.com/Koenkk/zigbee-herdsman-converters/pull/9747
                 [143, "overcurrent_recloser", tuya.valueConverter.onOff],
