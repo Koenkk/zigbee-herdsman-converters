@@ -8814,7 +8814,6 @@ export const definitions: DefinitionWithExtend[] = [
             m.enumLookup({
                 name: "aqi",
                 lookup: {UNKNOWN: 0, Excellent: 1, Good: 2, Moderate: 3, Poor: 4, Unhealthy: 5},
-                unit: "index",
                 cluster: "genAnalogInput",
                 attribute: {ID: 0x0185, type: 0x39},
                 description: "Air Quality Index rating",
