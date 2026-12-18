@@ -310,19 +310,14 @@ export const tzLegrand = {
             const result = (await tz.cover_state.convertSet?.(entity, key, value, meta)) as KeyValueAny | undefined;
             const cmd = (value as string).toLowerCase();
             const pos = meta.state?.position as number | undefined;
-            if (cmd === "open") {
-                if (pos !== undefined && pos >= 100) {
-                    return {...result, state: {...(result?.state ?? {}), state: "OPEN", action: "stopped", moving: false}};
-                }
+            // When already at the end-stop the motor doesn't move and no stop is reported
+            if (cmd === "open" && pos !== 100) {
                 return {...result, state: {...(result?.state ?? {}), state: "opening", action: "opening", moving: true}};
             }
-            if (cmd === "close") {
-                if (pos !== undefined && pos <= 0) {
-                    return {...result, state: {...(result?.state ?? {}), state: "CLOSE", action: "stopped", moving: false}};
-                }
+            if (cmd === "close" && pos !== 0) {
                 return {...result, state: {...(result?.state ?? {}), state: "closing", action: "closing", moving: true}};
             }
-            if (cmd === "stop") {
+            if (["open", "close", "stop"].includes(cmd)) {
                 const stoppedState = pos !== undefined && pos <= 0 ? "CLOSE" : "OPEN";
                 return {...result, state: {...(result?.state ?? {}), state: stoppedState, action: "stopped", moving: false}};
             }
@@ -601,21 +596,15 @@ export const fzLegrand = {
         type: ["attributeReport", "readResponse"],
         convert: (model, msg, publish, options, meta) => {
             const reportedLift = (msg.data as KeyValueAny).currentPositionLiftPercentage;
-
             if (msg.data.tuyaMovingState === undefined) {
-                if (meta.state.moving === true) {
-                    if (reportedLift !== undefined && reportedLift <= 100) {
-                        const invert = Boolean(model.meta?.coverInverted ? !options.invert_cover : options.invert_cover);
-                        const currentPos = invert ? reportedLift : 100 - reportedLift;
-                        if ((meta.state.state === "closing" && currentPos <= 0) || (meta.state.state === "opening" && currentPos >= 100)) {
-                            // Reached the end-stop in the direction of travel; state is set by fz.cover_position_tilt
-                            return {action: "stopped", moving: false};
-                        }
-                    }
-                    // A position-only report doesn't mean the cover stopped, keep the direction
-                    return {state: meta.state.state};
+                if (meta.state.moving !== true) return;
+                const position = options.invert_cover ? reportedLift : 100 - reportedLift;
+                if (position === (meta.state.state === "opening" ? 100 : 0)) {
+                    // Reached the end-stop, state is set by fz.cover_position_tilt
+                    return {action: "stopped", moving: false};
                 }
-                return undefined;
+                // A position-only report doesn't mean the cover stopped, keep the direction
+                return {state: meta.state.state};
             }
 
             const targetPos = 100 - msg.data.tuyaMovingState;
