@@ -11116,6 +11116,7 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZE204_g5xqosu7",
             "_TZE200_9vpe3fl1",
             "_TZE28C1000000_alh14edn",
+            "_TZE28C1000000_hpyu4boh",
         ]),
         model: "TS0601_cover_8",
         vendor: "Tuya",
@@ -11127,7 +11128,7 @@ export const definitions: DefinitionWithExtend[] = [
                 te.coverPosition(),
                 e.enum("reverse_direction", ea.STATE_SET, ["forward", "back"]).withDescription("Reverse the motor direction"),
             ];
-            if (device?.manufacturerName !== "_TZE28C1000000_alh14edn") {
+            if (!["_TZE28C1000000_alh14edn", "_TZE28C1000000_hpyu4boh"].includes(device?.manufacturerName)) {
                 exps.push(
                     e.binary("motor_fault", ea.STATE, true, false).withDescription("Motor Fault"),
                     e
