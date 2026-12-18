@@ -80,7 +80,7 @@ const HUE_TAP_LOOKUP: Record<number, string> = {
     101: "release_1_and_2",
 };
 
-interface PhilipsGenBasic {
+export interface PhilipsGenBasic {
     attributes: {
         ledIndication: boolean;
         deviceMode: number;
