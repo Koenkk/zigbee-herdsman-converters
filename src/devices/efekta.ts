@@ -8782,7 +8782,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
         ],
     },
-	{
+    {
         zigbeeModel: ["DIYRuZ_AirSense_Reloaded_2"],
         model: "DIYRuZ_AirSense_Reloaded_2",
         vendor: "EFEKTA",
@@ -8802,7 +8802,7 @@ export const definitions: DefinitionWithExtend[] = [
                 access: "STATE_GET",
                 reporting: {min: 20, max: 600, change: 0.001},
             }),
-			m.numeric({
+            m.numeric({
                 name: "tvoc",
                 unit: "ppb",
                 cluster: "genAnalogInput",
@@ -8811,9 +8811,9 @@ export const definitions: DefinitionWithExtend[] = [
                 access: "STATE",
                 reporting: defaultReporting,
             }),
-			m.enumLookup({
-                name: 'aqi',
-                lookup: {'UNKNOWN':0,'Excellent':1,'Good':2,'Moderate':3,'Poor':4,'Unhealthy':5},
+            m.enumLookup({
+                name: "aqi",
+                lookup: {UNKNOWN: 0, Excellent: 1, Good: 2, Moderate: 3, Poor: 4, Unhealthy: 5},
                 unit: "index",
                 cluster: "genAnalogInput",
                 attribute: {ID: 0x0185, type: 0x39},
@@ -10948,7 +10948,7 @@ export const definitions: DefinitionWithExtend[] = [
                 access: "STATE",
                 precision: 1,
             }),
-			m.pm25({
+            m.pm25({
                 reporting: false,
                 access: "STATE",
                 description: "Measured PM2.5 (particulate matter) concentration",
@@ -11180,7 +11180,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "pm25Measurement",
                 attribute: {ID: 0x0220, type: 0x10},
                 description: "Enable PM2.5 Control",
-				access: "STATE_SET",
+                access: "STATE_SET",
             }),
             m.numeric({
                 name: "high_pm25",
@@ -11190,7 +11190,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "pm25Measurement",
                 attribute: {ID: 0x0221, type: 0x21},
                 description: "Setting High PM2.5 Border",
-				access: "STATE_SET",
+                access: "STATE_SET",
             }),
             m.numeric({
                 name: "low_pm25",
@@ -11200,16 +11200,16 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "pm25Measurement",
                 attribute: {ID: 0x0222, type: 0x21},
                 description: "Setting Low PM2.5 Border",
-				access: "STATE_SET",
+                access: "STATE_SET",
             }),
-			m.binary({
+            m.binary({
                 name: "enable_tvoc",
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
                 cluster: "genAnalogInput",
                 attribute: {ID: 0x0220, type: 0x10},
                 description: "Enable tVOC Control",
-				access: "STATE_SET",
+                access: "STATE_SET",
             }),
             m.numeric({
                 name: "high_tvoc",
@@ -11219,7 +11219,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "genAnalogInput",
                 attribute: {ID: 0x0221, type: 0x21},
                 description: "Setting High tVOC Border",
-				access: "STATE_SET",
+                access: "STATE_SET",
             }),
             m.numeric({
                 name: "low_tvoc",
@@ -11229,7 +11229,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "genAnalogInput",
                 attribute: {ID: 0x0222, type: 0x21},
                 description: "Setting Low tVOC Border",
-				access: "STATE_SET",
+                access: "STATE_SET",
             }),
             m.binary({
                 name: "invert_illuminance_control",
