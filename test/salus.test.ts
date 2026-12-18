@@ -128,8 +128,11 @@ describe("Salus iT600", () => {
         expect(writes[1].subarray(3, 8).toString("hex")).toBe("8050010700");
     });
 
-    it("publishes occupied and empty KL08RF zones and requests the whole table on get", async () => {
-        const device = mockDevice({modelID: "", manufacturerName: "Computime", endpoints: [{ID: 8, profileID: 260}]});
+    it.each([
+        ["", "Computime"],
+        ["KL08RFNH", "computime"],
+    ])("publishes occupied and empty KL08RF zones and requests the whole table on get (modelID %j, %s)", async (modelID, manufacturerName) => {
+        const device = mockDevice({modelID, manufacturerName, endpoints: [{ID: 8, profileID: 260}]});
         const definition = await findByDevice(device);
         expect(definition.model).toBe("KL08RF");
         const endpoint = device.getEndpoint(8);
