@@ -1566,6 +1566,7 @@ const featureGates = {
     tpwgzba_support_iteration: firmwareSupportFeaturesVersion("1.0.6", "higher", {modelID: "TP-WGZBA"}),
     zbminir2_external_switch_actions: firmwareSupportFeaturesVersion("1.1.0", "higher", {modelID: "ZBMINIR2"}),
     zbminil2_external_switch_trigger_mode: firmwareSupportFeaturesVersion("1.0.19", "higher", {modelID: "ZBMINIL2"}),
+    zbrbs_manual_calibration_compensation: firmwareSupportFeaturesVersion("1.1.0", "higher", {modelID: "MINI-ZBRBS"}),
     zbrbs_single_switch_mode: firmwareSupportFeaturesVersion("1.2.0", "higher", {modelID: "MINI-ZBRBS"}),
     mini_zb2gs_external_switch_actions: firmwareSupportFeaturesVersion("1.1.2", "higher", {modelID: "MINI-ZB2GS"}),
     mini_zb2gsl_external_switch_actions: firmwareSupportFeaturesVersion("1.0.5", "higher", {modelID: "MINI-ZB2GS-L"}),
@@ -1802,6 +1803,7 @@ export interface SonoffEwelink {
         detachRelayActionEvent: number;
         pulseFastClickEnableBitmap: number;
         motorTravelCalibrationAction: number;
+        upperLimitCompensation: number[];
         lackWaterCloseValveTimeout: number;
         motorTravelCalibrationStatus: number;
         motorRunStatus: number;
@@ -2600,6 +2602,7 @@ const sonoffExtend = {
                 deviceWorkMode: {name: "deviceWorkMode", ID: 0x0018, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 detachRelayMode2: {name: "detachRelayMode2", ID: 0x0019, type: Zcl.DataType.BITMAP8, write: true},
                 motorTravelCalibrationAction: {name: "motorTravelCalibrationAction", ID: 0x5001, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                upperLimitCompensation: {name: "upperLimitCompensation", ID: 0x5002, type: Zcl.DataType.CHAR_STR, write: true},
                 lackWaterCloseValveTimeout: {name: "lackWaterCloseValveTimeout", ID: 0x5011, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
                 motorTravelCalibrationStatus: {name: "motorTravelCalibrationStatus", ID: 0x5012, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 motorRunStatus: {name: "motorRunStatus", ID: 0x5013, type: Zcl.DataType.UINT8, write: true, max: 0xff},
@@ -12820,7 +12823,46 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "The motor's current operating status, such as forward rotation, reverse rotation, and stop.",
                 access: "STATE_GET",
             }),
-            sonoffExtend.externalSwitchTriggerMode(),
+            sonoffExtend.externalSwitchTriggerMode({values: ["edge", "pulse"]}),
+            m.binary({
+                name: "motor_reversal",
+                cluster: "closuresWindowCovering",
+                attribute: "windowCoveringMode",
+                description: "Reverse the motor direction for both Zigbee commands and external switch controls",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                entityCategory: "config",
+            }),
+            withConditionalExpose(
+                m.numeric<"customClusterEwelink", SonoffEwelink>({
+                    name: "manual_calibration_compensation_time",
+                    cluster: "customClusterEwelink",
+                    attribute: "upperLimitCompensation",
+                    description: "Additional runtime when fully opening/closing the blind with manual calibration, 0 disables it",
+                    unit: "s",
+                    valueMin: 0,
+                    valueMax: 120,
+                    valueStep: 0.5,
+                    entityCategory: "config",
+                    // Payload: [length (3), enabled, time length (1), time in 0.5s]
+                    fzConvert: (model, msg, publish, options, meta) => {
+                        if (msg.data.upperLimitCompensation === undefined) return;
+                        // Use the raw data since decoding as UTF-8 string corrupts bytes >= 0x80 (64s)
+                        const start = msg.meta.rawData.indexOf(Buffer.from([Zcl.DataType.CHAR_STR, 3]));
+                        if (start === -1) return;
+                        const [enabled, , time] = msg.meta.rawData.subarray(start + 2);
+                        return {manual_calibration_compensation_time: enabled ? time / 2 : 0};
+                    },
+                    tzConvertSet: async (entity, key, value, meta) => {
+                        utils.assertNumber(value, key);
+                        await entity.write<"customClusterEwelink", SonoffEwelink>("customClusterEwelink", {
+                            upperLimitCompensation: [3, value > 0 ? 1 : 0, 1, Math.round(value * 2)],
+                        });
+                        return {state: {[key]: value}};
+                    },
+                }),
+                featureGates.zbrbs_manual_calibration_compensation,
+            ),
             withConditionalExpose(
                 m.binary<"customClusterEwelink", SonoffEwelink>({
                     name: "single_switch_mode",
@@ -12835,7 +12877,7 @@ export const definitions: DefinitionWithExtend[] = [
                 featureGates.zbrbs_single_switch_mode,
             ),
         ],
-        version: "0.0.1",
+        version: "0.0.2",
         ota: {
             // imageType is duplicated with SWV-ZFE/ZNE, so modelId is added to prevent OTA firmware error detection
             modelId: "MINI-ZBRBS",
