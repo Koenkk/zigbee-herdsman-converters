@@ -2450,7 +2450,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withSystemMode(["off", "auto", "heat"])
                 .withRunningState(["idle", "heat"]),
             e.binary("away_mode", ea.ALL, "ON", "OFF").withDescription("Enable/disable away mode"),
-            e.binary("child_lock", ea.ALL, "UNLOCK", "LOCK").withDescription("Enables/disables physical input on the device"),
+            e.binary("child_lock", ea.ALL, "LOCK", "UNLOCK").withDescription("Enables/disables physical input on the device"),
             e.power(),
             e.current(),
             e.voltage(),
@@ -2825,7 +2825,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withFanMode(["off", "low", "medium", "high", "auto"])
                 .withControlSequenceOfOperation(["cooling_only", "heating_only", "cooling_and_heating_4-pipes"]),
             e.binary("away_mode", ea.ALL, "ON", "OFF").withDescription("Enable/disable away mode"),
-            e.binary("child_lock", ea.ALL, "UNLOCK", "LOCK").withDescription("Enables/disables physical input on the device"),
+            e.binary("child_lock", ea.ALL, "LOCK", "UNLOCK").withDescription("Enables/disables physical input on the device"),
             e.enum("lcd_brightness", ea.ALL, ["low", "mid", "high"]).withDescription("OLED brightness when operating the buttons.  Default: Medium."),
             e.enum("button_vibration_level", ea.ALL, ["off", "low", "high"]).withDescription("Key beep volume and vibration level.  Default: Low."),
             e
