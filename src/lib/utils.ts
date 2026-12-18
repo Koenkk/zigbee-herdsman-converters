@@ -461,10 +461,21 @@ export function getLabelFromName(name: string) {
 }
 
 export function saveSceneState(entity: Zh.Endpoint, sceneID: number, groupID: number, state: KeyValue, name: string) {
-    const attributes = ["state", "brightness", "color", "color_temp", "color_mode"];
+    const supportsCluster = (cluster: string) => {
+        try {
+            return typeof entity.supportsInputCluster === "function" ? entity.supportsInputCluster(cluster) : true;
+        } catch {
+            return true;
+        }
+    };
+    const attributes: string[] = [];
+    if (supportsCluster("genOnOff")) attributes.push("state");
+    if (supportsCluster("genLevelCtrl")) attributes.push("brightness");
+    if (supportsCluster("lightingColorCtrl")) attributes.push("color", "color_temp", "color_mode");
+
     if (entity.meta.scenes === undefined) entity.meta.scenes = {};
     const metaKey = `${sceneID}_${groupID}`;
-    entity.meta.scenes[metaKey] = {name, state: filterObject(state, attributes)};
+    entity.meta.scenes[metaKey] = {name, state: filterObject(state ?? {}, attributes)};
     entity.save();
 }
 
