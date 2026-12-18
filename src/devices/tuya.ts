@@ -16678,11 +16678,10 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("ONENUO", "TS0210_5oy7cysk", "Vibration sensor", ["'_TZ32101000000_5oy7cysk'"]),
             tuya.whitelabel("EKAZA", "EKVZ-T1016", "Vibration sensor", ["_TZ3210_kjafhwd2"]),
         ],
-        fromZigbee: [fz.battery, fz.ias_vibration_alarm_1_with_timeout],
+        extend: [m.battery({voltage: true, voltageReporting: true})],
+        fromZigbee: [fz.ias_vibration_alarm_1_with_timeout],
         toZigbee: [tzLocal.TS0210_sensitivity],
         exposes: [
-            e.battery(),
-            e.battery_voltage(),
             e.vibration(),
             e
                 .numeric("sensitivity", ea.STATE_SET)
