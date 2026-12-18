@@ -534,32 +534,20 @@ function fp310DetectionRange(): ModernExtend {
     };
 }
 
-// Two motors in one housing, each with its own position and limits: endpoint 2 is left, endpoint 3 is right.
+// Two motors in one housing, each with its own position and limits.
 function dskdj11lmCovers(): ModernExtend {
     const endpointNames = ["left", "right"];
     const cover = m.windowCovering({controls: ["lift"], coverInverted: true, endpointNames});
 
-    // Saving the open limit sets windowCoveringMode to 1, which reverses upOpen and downClose.
-    // Reset does not clear the bit. Leaving it set overshoots the limit, so write it back to 0.
-
-    // Home Assistant disables open at 100% and close at 0%. Keep both available by publishing 50% from a
-    // calibration reset until both limits are stored.
+    // Home Assistant disables open at 100% and close at 0%, publish 50% until both limits are stored to keep both available.
     const isCalibrating = (endpoint: Zh.Endpoint) => globalStore.getValue(endpoint, "calibrated_limits")?.size < 2;
 
-    // The motor does not report its position after a command.
-    const pollPosition = async (endpoint: Zh.Endpoint) => {
+    // The motor does not report its position and state after a command, reads are often ignored while moving.
+    const poll = async (endpoint: Zh.Endpoint) => {
         for (let i = 0; i < 8; i++) {
             await sleep(500);
-            try {
-                await endpoint.read("closuresWindowCovering", ["currentPositionLiftPercentage"]);
-            } catch {
-                // Reads are often ignored while moving.
-            }
-            try {
-                await endpoint.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x0421], {manufacturerCode});
-            } catch {
-                // The motor-state read is ignored in the same situations.
-            }
+            await endpoint.read("closuresWindowCovering", ["currentPositionLiftPercentage"]).catch(() => {});
+            await endpoint.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [0x0421], {manufacturerCode}).catch(() => {});
         }
     };
 
@@ -573,12 +561,6 @@ function dskdj11lmCovers(): ModernExtend {
                     .withDescription("Calibrate the position limits: start = fully open, end = fully closed")
                     .withEndpoint(endpointName),
             ),
-            e
-                .enum("swap_sides", ea.SET, ["swap"])
-                .withDescription(
-                    "Swap which curtain the left and right endpoints drive. Each use swaps once. Travel limits stay with the endpoint, so calibrate both sides again, or swap once more to restore them.",
-                )
-                .withCategory("config"),
         ],
         fromZigbee: cover.fromZigbee.map((converter) => ({
             ...converter,
@@ -589,48 +571,35 @@ function dskdj11lmCovers(): ModernExtend {
                 return converter.convert(model, msg, publish, options, meta);
             },
         })),
-        toZigbee: [
-            ...[...cover.toZigbee, lumi.toZigbee.lumi_curtain_limits_calibration].map(
-                (converter: Tz.Converter): Tz.Converter => ({
-                    ...converter,
-                    endpoints: endpointNames,
-                    convertSet: async (entity, key, value, meta) => {
-                        utils.assertEndpoint(entity);
-                        const action = typeof value === "string" ? value.toLowerCase() : value;
-                        const result = await converter.convertSet(entity, key, action, meta);
-
-                        if (key === "limits_calibration") {
-                            const limits = action === "reset" ? [] : [...globalStore.getValue(entity, "calibrated_limits", []), action];
-                            globalStore.putValue(entity, "calibrated_limits", new Set(limits));
-                            await entity.write("closuresWindowCovering", {windowCoveringMode: 0});
-                        } else if (action !== "stop") {
-                            void pollPosition(entity);
-                        }
-
-                        if (isCalibrating(entity)) return {state: {position: 50, state: "STOP"}};
-                        if (action === "open" || action === "start") return {state: {position: 100, state: "OPEN"}};
-                        if (action === "close" || action === "end") return {state: {position: 0, state: "CLOSE"}};
-                        return result;
-                    },
-                }),
-            ),
-            {
-                key: ["swap_sides"],
+        toZigbee: [...cover.toZigbee, lumi.toZigbee.lumi_curtain_limits_calibration].map(
+            (converter: Tz.Converter): Tz.Converter => ({
+                ...converter,
+                endpoints: endpointNames,
                 convertSet: async (entity, key, value, meta) => {
-                    const endpoint = meta.device.getEndpoint(1);
-                    if (!endpoint) return;
-                    // Each write of 1 swaps once. Writing 0 does not select a side.
-                    await endpoint.write<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", {curtainSideSwap: 1}, {manufacturerCode});
+                    utils.assertEndpoint(entity);
+                    const action = typeof value === "string" ? value.toLowerCase() : value;
+                    const result = await converter.convertSet(entity, key, action, meta);
+
+                    if (key === "limits_calibration") {
+                        const limits = action === "reset" ? [] : [...globalStore.getValue(entity, "calibrated_limits", []), action];
+                        globalStore.putValue(entity, "calibrated_limits", new Set(limits));
+                        // Saving the open limit reverses the motor, which makes it overshoot the limits.
+                        await entity.write("closuresWindowCovering", {windowCoveringMode: 0});
+                    } else if (action !== "stop") {
+                        void poll(entity);
+                    }
+
+                    if (isCalibrating(entity)) return {state: {position: 50, state: "STOP"}};
+                    if (action === "open" || action === "start") return {state: {position: 100, state: "OPEN"}};
+                    if (action === "close" || action === "end") return {state: {position: 0, state: "CLOSE"}};
+                    return result;
                 },
-            },
-        ],
+            }),
+        ),
         configure: [
-            ...(cover.configure ?? []),
+            ...cover.configure,
             async (device) => {
-                for (const endpointId of [2, 3]) {
-                    const endpoint = device.getEndpoint(endpointId);
-                    if (endpoint) await endpoint.write("closuresWindowCovering", {windowCoveringMode: 0});
-                }
+                for (const ID of [2, 3]) await device.getEndpoint(ID).write("closuresWindowCovering", {windowCoveringMode: 0});
             },
         ],
     };
@@ -3370,12 +3339,23 @@ export const definitions: DefinitionWithExtend[] = [
             lumi.modernExtend.addManuSpecificLumiCluster(),
             m.deviceEndpoints({endpoints: {left: 2, right: 3}}),
             dskdj11lmCovers(),
-            // Movement is reported by the motor endpoint. Endpoint 1 stays stopped.
             lumiCurtainStatus({name: "motor_state", endpointName: "left"}),
             lumiCurtainStatus({name: "motor_state", endpointName: "right"}),
             lumiCurtainManualOpenClose(),
             lumiCurtainSpeed(),
             lumiCurtainCalibrated({endpointName: ["left", "right"]}),
+            m.enumLookup<"manuSpecificLumi", ManuSpecificLumi>({
+                name: "swap_sides",
+                lookup: {swap: 1},
+                cluster: "manuSpecificLumi",
+                attribute: {ID: 0x0443, type: 0x20},
+                description: "Swap the left and right curtain, the limits are not swapped so both sides have to be calibrated again",
+                access: "SET",
+                entityCategory: "config",
+                zigbeeCommandOptions: {manufacturerCode},
+                // Every write of 1 swaps the sides, the value read back does not indicate the current assignment.
+                fzConvert: () => {},
+            }),
         ],
     },
     {
