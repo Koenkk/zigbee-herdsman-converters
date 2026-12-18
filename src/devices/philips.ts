@@ -2932,8 +2932,11 @@ export const definitions: DefinitionWithExtend[] = [
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg", "genOnOff", "manuSpecificPhilips"]);
             await reporting.batteryPercentageRemaining(endpoint);
-            const options = {manufacturerCode: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V, disableDefaultResponse: true};
-            await endpoint.write("genBasic", {52: {value: 0, type: 48}}, options);
+            // Configure also runs on reconfigure and after every OTA update, so read the device mode instead of
+            // resetting it: a reset silently turns a push button setup into a rocker while the state still shows the old mode.
+            await endpoint.read<"genBasic", philips.PhilipsGenBasic>("genBasic", ["deviceMode"], {
+                manufacturerCode: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V,
+            });
         },
         ota: true,
     },
@@ -2965,8 +2968,10 @@ export const definitions: DefinitionWithExtend[] = [
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff", "manuSpecificPhilips"]);
-            const options = {manufacturerCode: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V, disableDefaultResponse: true};
-            await endpoint.write("genBasic", {52: {value: 0, type: 48}}, options);
+            // Read the device mode instead of resetting it, like 929003017102.
+            await endpoint.read<"genBasic", philips.PhilipsGenBasic>("genBasic", ["deviceMode"], {
+                manufacturerCode: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V,
+            });
         },
         ota: true,
     },
