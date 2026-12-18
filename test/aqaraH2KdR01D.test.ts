@@ -78,6 +78,7 @@ describe("Aqara H2 KD-R01D press-and-turn while off", () => {
     const device = new Device("0x54ef44100124f15e");
     let state: {state: string; brightness: number};
     let read: ReturnType<typeof vi.fn>;
+    let command: ReturnType<typeof vi.fn>;
     let publish: ReturnType<typeof vi.fn>;
 
     async function report(cluster: string, data: Record<string, number>) {
@@ -85,10 +86,10 @@ describe("Aqara H2 KD-R01D press-and-turn while off", () => {
         if (!c) throw new Error(`${cluster} converter is missing`);
         const result = await c.convert(
             {model: "KD-R01D"} as never,
-            {device, endpoint: {read}, data} as never,
+            {device, endpoint: {read, command}, data} as never,
             publish as never,
             {} as never,
-            {state: {...state}} as never,
+            {state: {...state, level_config: {on_transition_time: 1.4}}} as never,
         );
         // what the light extend publishes for the same report
         if (data.onOff !== undefined) state.state = data.onOff ? "ON" : "OFF";
@@ -105,6 +106,7 @@ describe("Aqara H2 KD-R01D press-and-turn while off", () => {
     beforeEach(() => {
         vi.useFakeTimers();
         read = vi.fn(async () => ({onOff: 0}));
+        command = vi.fn(async () => {});
         publish = vi.fn();
     });
 
@@ -120,7 +122,83 @@ describe("Aqara H2 KD-R01D press-and-turn while off", () => {
         expect(await report("genLevelCtrl", {currentLevel: 120})).toBeUndefined();
         await offForAWhile();
         await report("genMultistateInput", {presentValue: 1});
-        expect(await report("genLevelCtrl", {currentLevel: 200})).toEqual({action: "press_turn_right"});
+        expect(await report("genLevelCtrl", {currentLevel: 210})).toEqual({action: "press_turn_right"});
+    });
+
+    it("ignores a slight twist while pressing to switch on", async () => {
+        await offForAWhile();
+        await report("genMultistateInput", {presentValue: 1});
+        expect(await report("genLevelCtrl", {currentLevel: 187})).toBeUndefined();
+        await report("genOnOff", {onOff: 1});
+        await offForAWhile();
+        await report("genMultistateInput", {presentValue: 1});
+        expect(await report("genLevelCtrl", {currentLevel: 187})).toBeUndefined();
+        expect(await report("genLevelCtrl", {currentLevel: 210})).toEqual({action: "press_turn_right"});
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(command).not.toHaveBeenCalled();
+    });
+
+    it("switches on after a press with a slight twist, as the device doesn't", async () => {
+        await offForAWhile();
+        await report("genMultistateInput", {presentValue: 1});
+        await report("genLevelCtrl", {currentLevel: 183});
+        await vi.advanceTimersByTimeAsync(500);
+        await report("genLevelCtrl", {currentLevel: 187});
+        await vi.advanceTimersByTimeAsync(999);
+        expect(command).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(publish).not.toHaveBeenCalled();
+        expect(command).toHaveBeenCalledExactlyOnceWith("genLevelCtrl", "moveToLevelWithOnOff", {
+            level: 178,
+            transtime: 14,
+            optionsMask: 0,
+            optionsOverride: 0,
+        });
+        // the press is used up
+        expect(await report("genLevelCtrl", {currentLevel: 254})).toBeUndefined();
+    });
+
+    it("does not switch on after a slight twist when the press switched the light on", async () => {
+        await offForAWhile();
+        await report("genMultistateInput", {presentValue: 1});
+        await report("genLevelCtrl", {currentLevel: 187});
+        // the on report is late or lost
+        read.mockResolvedValue({onOff: 1});
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(command).not.toHaveBeenCalled();
+        await offForAWhile();
+        await report("genMultistateInput", {presentValue: 1});
+        await report("genLevelCtrl", {currentLevel: 187});
+        await report("genOnOff", {onOff: 1});
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(read).toHaveBeenCalledOnce();
+        expect(command).not.toHaveBeenCalled();
+    });
+
+    it("counts a turn right after switching off", async () => {
+        state = {state: "ON", brightness: 178};
+        await report("genOnOff", {onOff: 0});
+        await vi.advanceTimersByTimeAsync(1000);
+        await report("genMultistateInput", {presentValue: 1});
+        expect(await report("genLevelCtrl", {currentLevel: 254})).toEqual({action: "press_turn_right"});
+    });
+
+    it("counts a small turn towards the end of the range", async () => {
+        await offForAWhile(3);
+        await report("genMultistateInput", {presentValue: 1});
+        expect(await report("genLevelCtrl", {currentLevel: 2})).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(publish).toHaveBeenCalledExactlyOnceWith({action: "press_turn_left"});
+        expect(command).not.toHaveBeenCalled();
+    });
+
+    it("switches on after a small turn away from the end of the range", async () => {
+        await offForAWhile(3);
+        await report("genMultistateInput", {presentValue: 1});
+        expect(await report("genLevelCtrl", {currentLevel: 10})).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(publish).not.toHaveBeenCalled();
+        expect(command).toHaveBeenCalledExactlyOnceWith("genLevelCtrl", "moveToLevelWithOnOff", expect.objectContaining({level: 3}));
     });
 
     it("infers the direction of a turn past the end of the range", async () => {
