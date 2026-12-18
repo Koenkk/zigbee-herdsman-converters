@@ -1,5 +1,48 @@
 # Changelog
 
+## [26.144.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.143.0...v26.144.0) (2026-12-18)
+
+
+### Features
+
+* **add:** 9290038549A ([#14194](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14194)) ([63d3ec1](https://github.com/Koenkk/zigbee-herdsman-converters/commit/63d3ec1ecab736b62268895c0c3d8f10a58f6e58))
+* **add:** BLU Inkbird - IAM-T1 ([#14188](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14188)) ([c9107f3](https://github.com/Koenkk/zigbee-herdsman-converters/commit/c9107f3ff325300bd4eda27944633dc11dad60c9))
+* **add:** DIYRuZ_AirSense_Reloaded_2, EFEKTA_MS_V1_B ([#14199](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14199)) ([2f97752](https://github.com/Koenkk/zigbee-herdsman-converters/commit/2f97752f09c581a622a0b60c901f37b733d0f106))
+* **add:** MG-AU01ZLPV01-NoMeter, MG-AU02ZLPV01-NoMeter, MG-AU03ZLPV01-NoMeter, MG-AU04ZLPV01-NoMeter, MG-AU05ZLPV01-NoMeter, MG-AU06ZLPV01-NoMeter ([#14109](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14109)) ([35fb81e](https://github.com/Koenkk/zigbee-herdsman-converters/commit/35fb81ecd6a1e09da737060d63e5c628df2deebe))
+* **add:** S1-TL ([#14177](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14177)) ([134276d](https://github.com/Koenkk/zigbee-herdsman-converters/commit/134276d14e717c9e17792e02790024abbfb93152))
+* **add:** Vitrum ([#14164](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14164)) ([ef9cbee](https://github.com/Koenkk/zigbee-herdsman-converters/commit/ef9cbeeee96b0fbaea37a49e78fe7c714337a94d))
+* Aqara WSDCGQ11LM: expose `power_outage_count` ([#14178](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14178)) ([f1d68ae](https://github.com/Koenkk/zigbee-herdsman-converters/commit/f1d68aefd00da49834a4db3f5cb99e9de0bca590))
+* Chayo TOWSMR1-40A-A: expose `power_on_behavior` https://github.com/Koenkk/zigbee-herdsman-converters/issues/14175 ([a6a5510](https://github.com/Koenkk/zigbee-herdsman-converters/commit/a6a55100cdd5f86bb698fc287e35191fea810321))
+* Heatzy Micro Duo: expose internal temperature, protection thresholds and last alarm ([#14108](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14108)) ([6cbcb22](https://github.com/Koenkk/zigbee-herdsman-converters/commit/6cbcb225976b9fb6f1402ca86778f5d190bd1741))
+* Moes BHT-002: expose floor temperature and identify the sensor controlling heating ([#14191](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14191)) ([a898b3b](https://github.com/Koenkk/zigbee-herdsman-converters/commit/a898b3b6ec2cd425bc9c4fef6c67d6ebe104d102))
+* Namron 4512785: support standard OTA updates ([#14169](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14169)) ([4f2e66b](https://github.com/Koenkk/zigbee-herdsman-converters/commit/4f2e66b5da7006676d77637144f7aff329146704))
+* SONOFF S60ZBTPF and S60ZBTPG: expose `child_lock` on firmware 2.1.4 and later ([#14186](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14186)) ([9a3ca18](https://github.com/Koenkk/zigbee-herdsman-converters/commit/9a3ca18b77e9fc4323bdc84b47ea9b0621724892))
+* Third Reality 3RSP02028BZ: allow querying power, energy, voltage, current, frequency and power factor ([#14195](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14195)) ([2bcdc16](https://github.com/Koenkk/zigbee-herdsman-converters/commit/2bcdc1680ee78cbcfc45ca4cdc1b4c3f0dd7a683))
+
+
+### Bug Fixes
+
+* add GL-C-203P white-label to GL-C-009P ([#14170](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14170)) ([99bf510](https://github.com/Koenkk/zigbee-herdsman-converters/commit/99bf51016d6d24df5a42f6972118eb3e784b4588))
+* Aqara dimmers: list settings under Configuration ([#14180](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14180)) ([9ab96df](https://github.com/Koenkk/zigbee-herdsman-converters/commit/9ab96dffec5fda1640f38bd27913c3e670ec5372))
+* Aqara KD-R01D: prevent accidental scene changes when pressing the knob ([#14135](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14135)) ([62b8166](https://github.com/Koenkk/zigbee-herdsman-converters/commit/62b8166c271b6ecf3b3e3678908765ecd97c941a))
+* Aqara PS-S04D and FP310: allow configuration with newer firmware ([#14189](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14189)) ([7cc921c](https://github.com/Koenkk/zigbee-herdsman-converters/commit/7cc921c4900cc34a3e03fb379454a6ebead88b84))
+* Aqara W100: provide external temperature and humidity readings on request ([#14190](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14190)) ([ec11af9](https://github.com/Koenkk/zigbee-herdsman-converters/commit/ec11af9bc29b58e6d1880d3ff8ab4ad1dccb7ccc))
+* Aqara WSDCGQ12LM: report more accurate battery percentage ([#14173](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14173)) ([07c0cb9](https://github.com/Koenkk/zigbee-herdsman-converters/commit/07c0cb93fefd3eb36ae0a36efd1c2697b69048fb))
+* **detect:** Detect `_TZ3000_v5498kdm` as Nous B1Z ([#14184](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14184)) ([21e08c4](https://github.com/Koenkk/zigbee-herdsman-converters/commit/21e08c495322417bc5db1de5df4736a912551f26))
+* **detect:** Detect `_TZE28C1000000_hpyu4boh` as Tuya TS0601_cover_8 https://github.com/Koenkk/zigbee2mqtt/issues/34050 ([61328bc](https://github.com/Koenkk/zigbee-herdsman-converters/commit/61328bc022091ae3674bacdf437f029548fe9c1a))
+* **detect:** Detect `929004457701` as Philips 929004457701 ([#14176](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14176)) ([296a386](https://github.com/Koenkk/zigbee-herdsman-converters/commit/296a38660defffd827edfa2818ea7999573f0cf0))
+* **detect:** Detect `Cap` as Yale ZYA-C4-MOD-S ([#14171](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14171)) ([768503b](https://github.com/Koenkk/zigbee-herdsman-converters/commit/768503b075685f841f1a4c60285c8bc76c5ba0d9))
+* **detect:** Detect `KL08RFNH` as Salus Controls KL08RF ([#14198](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14198)) ([3384739](https://github.com/Koenkk/zigbee-herdsman-converters/commit/33847392b42e9494bf3ce1e8038e39c9e14d66f8))
+* **detect:** Detect `TZE2841000000_o3x45p96` as AVATTO TRV06_1 ([#14187](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14187)) ([41af6dc](https://github.com/Koenkk/zigbee-herdsman-converters/commit/41af6dcf12b3f10e1c68fd10d93ada1352bb0d1b))
+* **detect:** Detect `V1.0.6` as Gluon DWS332 ([#14193](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14193)) ([6797f0f](https://github.com/Koenkk/zigbee-herdsman-converters/commit/6797f0f5d4257bdc16012ec5481bae113a78a685))
+* **ignore:** bump vite from 8.3.5 to 8.4.4 ([#14183](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14183)) ([c5a41a1](https://github.com/Koenkk/zigbee-herdsman-converters/commit/c5a41a144a1f11af2f83b3ea554ed2ee81723b94))
+* Lutron Z3-1BRL: resolve unreliable button presses ([#14151](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14151)) ([0ecebce](https://github.com/Koenkk/zigbee-herdsman-converters/commit/0ecebce1a615f2d55856d3c4b3b258b796ff9c49))
+* Philips 929003017102 and 9290042970A: preserve the selected `device_mode` after reconfigure and OTA updates ([#14197](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14197)) ([8b9c16f](https://github.com/Koenkk/zigbee-herdsman-converters/commit/8b9c16f9819d2f9440583634017491551fac466b))
+* Scenes: filter saved scene attributes by endpoint cluster capabilities ([#14196](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14196)) ([7f74c8c](https://github.com/Koenkk/zigbee-herdsman-converters/commit/7f74c8c7e51d12d109af7dd8ff6842e07e3b3731))
+* Sunricher SR-ZG9092A and SR-ZG9095B: fix inverted `child_lock` state in Home Assistant https://github.com/Koenkk/zigbee2mqtt/issues/34058 ([2d5e7ec](https://github.com/Koenkk/zigbee-herdsman-converters/commit/2d5e7ec7693fa09c82ea11d8a1657c100d7e4ffb))
+* Tuya TS0210: fix battery and voltage reporting ([#14174](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14174)) ([79caaef](https://github.com/Koenkk/zigbee-herdsman-converters/commit/79caaefe40b507991699e3f50b143e91f9cdc2f8))
+* Tuya: fix the database being rewritten each time a device reports its firmware version ([#14172](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14172)) ([d047047](https://github.com/Koenkk/zigbee-herdsman-converters/commit/d04704782ac9e99d6fc9f02291f49ff11772d852))
+
 ## [26.143.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.142.0...v26.143.0) (2026-12-15)
 
 
