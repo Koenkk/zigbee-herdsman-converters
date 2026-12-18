@@ -4499,7 +4499,7 @@ export const definitions: DefinitionWithExtend[] = [
     },
     {
         zigbeeModel: ["S2-E", "S2-E Edge"],
-        model: "S2-E",
+        model: "S2-E Edge",
         vendor: "Heiman",
         description: "Smart smoke alarm",
         fromZigbee: [fzLocal.heimanClusterSpecialfz],
