@@ -188,6 +188,27 @@ describe("lib/lumi", () => {
         });
     });
 
+    describe("Lumi cluster reporting configuration", () => {
+        const configure = async (modelID: string, error: Error) => {
+            const device = mockDevice({modelID, endpoints: [{ID: 1, inputClusterIDs: [0xfcc0, 1024, 1029, 1026]}]}, "EndDevice");
+            const coordinatorEndpoint = mockDevice({modelID: "coordinator", endpoints: [{ID: 1}]}).getEndpoint(1);
+            const definition = await findByDevice(device);
+            vi.mocked(device.getEndpoint(1).configureReporting).mockRejectedValueOnce(error);
+            return definition.configure?.(device, coordinatorEndpoint, definition);
+        };
+
+        it.each(["lumi.sensor_occupy.agl8", "lumi.sensor_occupy.acn1"])(
+            "%s: newer firmware rejecting it does not fail configure",
+            async (modelID) => {
+                await expect(configure(modelID, new Zcl.StatusError(Zcl.Status.UNSUPPORTED_ATTRIBUTE))).resolves.toBeUndefined();
+            },
+        );
+
+        it("other errors still fail configure", async () => {
+            await expect(configure("lumi.sensor_occupy.agl8", new Error("Timeout"))).rejects.toThrow("Timeout");
+        });
+    });
+
     describe("PS-S04D battery", () => {
         it("decodes battery percentage (tag 24) and voltage (tag 23) from the 0x00F7 struct", () => {
             const extend = lumiModernExtend.lumiBattery({voltageAttribute: 0x0017, percentageAttribute: 0x0018});

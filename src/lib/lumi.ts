@@ -2093,6 +2093,30 @@ export const manufacturerCode = 0x115f; // TODO: from Zcl
 const manufacturerOptions = {
     lumi: {manufacturerCode: manufacturerCode, disableDefaultResponse: true},
 };
+
+/**
+ * Configures reporting of UINT8 attributes of the Lumi cluster (on change, at least hourly). Older firmware needs it
+ * to keep reporting them, newer firmware rejects it (the device reports them on its own): a status error from the
+ * device is not fatal so that `configure` still succeeds.
+ */
+export async function configureManuSpecificReporting(endpoint: Zh.Endpoint, attributes: number[]): Promise<void> {
+    try {
+        await endpoint.configureReporting<"manuSpecificLumi", ManuSpecificLumi>(
+            "manuSpecificLumi",
+            attributes.map((id) => ({
+                attribute: {ID: id, type: Zcl.DataType.UINT8},
+                minimumReportInterval: 0,
+                maximumReportInterval: 3600,
+                reportableChange: 1,
+            })),
+            {manufacturerCode},
+        );
+    } catch (error) {
+        if (!(error instanceof Zcl.StatusError)) throw error;
+        logger.debug(`'${endpoint.deviceIeeeAddress}' rejected the Lumi cluster reporting configuration (${error.message})`, NS);
+    }
+}
+
 const p1DetectionDistanceLookup = {"10mm": 1, "20mm": 2, "30mm": 3} as const;
 const isValidBatteryVoltageRange = (r: unknown): r is BatteryLinearVoltage =>
     isObject(r) && typeof r.min === "number" && typeof r.max === "number" && r.min < r.max;
