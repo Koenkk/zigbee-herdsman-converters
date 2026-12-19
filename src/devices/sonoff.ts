@@ -13068,7 +13068,7 @@ export const definitions: DefinitionWithExtend[] = [
                 attribute: "delayedPowerOnTime",
                 description: "Delayed Power-on time",
                 entityCategory: "config",
-                valueMin: 0.5,
+                valueMin: 0,
                 valueMax: 3599.5,
                 valueStep: 0.5,
                 unit: "seconds",
