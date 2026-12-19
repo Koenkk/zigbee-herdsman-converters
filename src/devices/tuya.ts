@@ -3738,7 +3738,7 @@ export const definitions: DefinitionWithExtend[] = [
         // Configure battery % fails
         // https://github.com/Koenkk/zigbee2mqtt/issues/22421
         extend: [
-            m.battery({percentageReporting: false}),
+            m.battery({voltage: true, percentageReporting: false}),
             m.iasZoneAlarm({
                 zoneType: "smoke",
                 zoneAttributes: ["alarm_1", "tamper"],
