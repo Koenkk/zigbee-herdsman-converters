@@ -16658,7 +16658,7 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Light intensity sensor",
         fromZigbee: [fz.battery, legacy.fromZigbee.TS0222],
         toZigbee: [],
-        exposes: [e.battery()],
+        exposes: [e.battery(), e.battery_voltage()],
         configure: tuya.configureMagicPacket,
         extend: [m.illuminance()],
     },

@@ -2279,7 +2279,7 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.batteryPercentageRemaining(endpoint);
         },
         exposes: (device, options) => {
-            const exps: Expose[] = [e.water_leak(), e.battery_low(), e.battery()];
+            const exps: Expose[] = [e.water_leak(), e.battery_low(), e.battery(), e.battery_voltage()];
             return exps;
         },
     },
