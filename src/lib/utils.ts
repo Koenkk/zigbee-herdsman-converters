@@ -496,7 +496,7 @@ export function deleteSceneState(entity: Zh.Endpoint, sceneID: number = null, gr
 export function getSceneState(entity: Zh.Group | Zh.Endpoint, sceneID: number, groupID: number) {
     const metaKey = `${sceneID}_${groupID}`;
     if (entity.meta.scenes !== undefined && entity.meta.scenes[metaKey] !== undefined) {
-        return entity.meta.scenes[metaKey].state;
+        return structuredClone(entity.meta.scenes[metaKey].state);
     }
 
     return null;
