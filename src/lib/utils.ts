@@ -88,7 +88,7 @@ export function numberWithinRange(number: number, min: number, max: number) {
 
 /**
  * Maps number from one range to another. In other words it performs a linear interpolation.
- * Note that this function can interpolate values outside source range (linear extrapolation).
+ * Values outside the source range are clamped to the source range bounds.
  * @param value - value to map
  * @param fromLow - source range lower value
  * @param fromHigh - source range upper value
@@ -98,7 +98,8 @@ export function numberWithinRange(number: number, min: number, max: number) {
  * @returns value mapped to new range
  */
 export function mapNumberRange(value: number, fromLow: number, fromHigh: number, toLow: number, toHigh: number, precision = 0): number {
-    const mappedValue = toLow + ((value - fromLow) * (toHigh - toLow)) / (fromHigh - fromLow);
+    const clampedValue = Math.min(Math.max(value, Math.min(fromLow, fromHigh)), Math.max(fromLow, fromHigh));
+    const mappedValue = toLow + ((clampedValue - fromLow) * (toHigh - toLow)) / (fromHigh - fromLow);
     return precisionRound(mappedValue, precision);
 }
 
@@ -161,6 +162,7 @@ export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model
 export const calibrateAndPrecisionRoundOptionsDefaultPrecision: KeyValue = {
     ac_frequency: 2,
     temperature: 2,
+    local_temperature: 2,
     humidity: 2,
     pressure: 1,
     pm25: 0,
@@ -459,10 +461,21 @@ export function getLabelFromName(name: string) {
 }
 
 export function saveSceneState(entity: Zh.Endpoint, sceneID: number, groupID: number, state: KeyValue, name: string) {
-    const attributes = ["state", "brightness", "color", "color_temp", "color_mode"];
+    const supportsCluster = (cluster: string) => {
+        try {
+            return typeof entity.supportsInputCluster === "function" ? entity.supportsInputCluster(cluster) : true;
+        } catch {
+            return true;
+        }
+    };
+    const attributes: string[] = [];
+    if (supportsCluster("genOnOff")) attributes.push("state");
+    if (supportsCluster("genLevelCtrl")) attributes.push("brightness");
+    if (supportsCluster("lightingColorCtrl")) attributes.push("color", "color_temp", "color_mode");
+
     if (entity.meta.scenes === undefined) entity.meta.scenes = {};
     const metaKey = `${sceneID}_${groupID}`;
-    entity.meta.scenes[metaKey] = {name, state: filterObject(state, attributes)};
+    entity.meta.scenes[metaKey] = {name, state: filterObject(state ?? {}, attributes)};
     entity.save();
 }
 

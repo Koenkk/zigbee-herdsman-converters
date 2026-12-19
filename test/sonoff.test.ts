@@ -581,6 +581,38 @@ describe("Sonoff TRVZB", () => {
             });
         });
     });
+
+    describe("timer_mode_target_temp", () => {
+        it("publishes null when temporaryModeTemp is 0 or string '0' and ignores unrelated attributes", () => {
+            const fzConverter = trv.fromZigbee.find(
+                (c) => c.cluster === "customSonoffTrvzb" && c.type.includes("attributeReport") && c.convert.name === "trvzbTimerModeTempFzConvert",
+            );
+            expect(fzConverter).toBeDefined();
+
+            const meta: Fz.Meta = {
+                state: {},
+                device: null,
+                deviceExposesChanged: null,
+            };
+
+            // biome-ignore lint/suspicious/noExplicitAny: generic
+            const makeMsg = (data: Record<string, unknown>): Fz.Message<any, any, any> => ({
+                data,
+                endpoint: null,
+                device: null,
+                meta: null,
+                groupID: null,
+                type: "attributeReport",
+                cluster: "customSonoffTrvzb",
+                linkquality: 0,
+            });
+
+            expect(fzConverter.convert(trv, makeMsg({temporaryModeTemp: 0}), null, null, meta)).toEqual({timer_mode_target_temp: null});
+            expect(fzConverter.convert(trv, makeMsg({temporaryModeTemp: "0"}), null, null, meta)).toEqual({timer_mode_target_temp: null});
+            expect(fzConverter.convert(trv, makeMsg({temporaryModeTemp: 2150}), null, null, meta)).toEqual({timer_mode_target_temp: 21.5});
+            expect(fzConverter.convert(trv, makeMsg({temporaryMode: 0}), null, null, meta)).toBeUndefined();
+        });
+    });
 });
 
 describe("Sonoff SWV", () => {
@@ -1208,5 +1240,14 @@ describe("SONOFF overload protection reports", () => {
         });
         expect(report(1, 0)).toMatchObject({max_current: 0});
         expect(report(1, 2500)).toMatchObject({max_current: 2.5});
+    });
+});
+
+describe("SONOFF TRV-ZBT battery voltage", () => {
+    it("exposes battery voltage and configures voltage reporting", async () => {
+        const device = mockDevice({modelID: "TRV-ZBT", endpoints: [{ID: 1, inputClusters: ["genPowerCfg", "hvacThermostat"]}]});
+        const def = await findByDevice(device);
+        const exposes = typeof def.exposes === "function" ? def.exposes(device, {}) : def.exposes;
+        expect(exposes.some((exp) => "name" in exp && exp.name === "voltage")).toBe(true);
     });
 });

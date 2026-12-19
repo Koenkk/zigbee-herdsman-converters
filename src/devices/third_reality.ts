@@ -210,6 +210,7 @@ interface ThirdPlug {
         countdownToTurnOn: number;
         redLedBrightness: number;
         meteringOnlyMode: number;
+        overloadProtection: number;
     };
     commands: never;
     commandResponses: never;
@@ -224,7 +225,6 @@ interface ThirdPlugGen3 {
         resetTotalEnergy: number;
         countdownToTurnOff: number;
         countdownToTurnOn: number;
-        overloadProtection: number;
     };
     commands: never;
     commandResponses: never;
@@ -1330,9 +1330,27 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Third Reality",
         description: "Zigbee / BLE smart plug with power",
         fromZigbee: [fz.on_off, fz.electrical_measurement, fz.metering, fz.power_on_behavior],
-        toZigbee: [tz.on_off, tz.power_on_behavior],
+        toZigbee: [
+            tz.on_off,
+            tz.power_on_behavior,
+            tz.electrical_measurement_power,
+            tz.currentsummdelivered,
+            tz.acvoltage,
+            tz.accurrent,
+            tz.frequency,
+            tz.powerfactor,
+        ],
         ota: true,
-        exposes: [e.switch(), e.power_on_behavior(), e.ac_frequency(), e.power(), e.power_factor(), e.energy(), e.current(), e.voltage()],
+        exposes: [
+            e.switch(),
+            e.power_on_behavior(),
+            e.ac_frequency().withAccess(ea.STATE_GET),
+            e.power().withAccess(ea.STATE_GET),
+            e.power_factor().withAccess(ea.STATE_GET),
+            e.energy().withAccess(ea.STATE_GET),
+            e.current().withAccess(ea.STATE_GET),
+            e.voltage().withAccess(ea.STATE_GET),
+        ],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff", "haElectricalMeasurement", "seMetering"]);
@@ -1389,7 +1407,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "3rPlugGen2SpecialCluster",
                 attribute: "resetTotalEnergy",
                 description: "Reset the sum of consumed energy",
-                access: "ALL",
+                access: "STATE_SET",
             }),
             m.numeric<"3rPlugGen2SpecialCluster", ThirdPlug>({
                 name: "countdown_to_turn_off",
@@ -1439,7 +1457,6 @@ export const definitions: DefinitionWithExtend[] = [
                     powerRiseThreshold: {name: "powerRiseThreshold", ID: 0x0040, type: Zcl.DataType.UINT16, write: true, min: 0x01, max: 0xc80},
                     powerDropThreshold: {name: "powerDropThreshold", ID: 0x0041, type: Zcl.DataType.UINT16, write: true, min: 0x01, max: 0xc80},
                     meteringOnlyMode: {name: "meteringOnlyMode", ID: 0x0050, type: Zcl.DataType.UINT8, write: true, max: 0xff},
-                    overloadProtection: {name: "overloadProtection", ID: 0x0060, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
@@ -1478,15 +1495,6 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "3rPlugGen3Specialcluster",
                 attribute: "meteringOnlyMode",
                 description: "When enabled, the device enters metering-only mode and the relay is forced to stay ON.",
-                access: "ALL",
-            }),
-            m.binary<"3rPlugGen3Specialcluster", ThirdPlugGen3>({
-                name: "overload_protection",
-                valueOn: ["ON", 1],
-                valueOff: ["OFF", 0],
-                cluster: "3rPlugGen3Specialcluster",
-                attribute: "overloadProtection",
-                description: "When enabled, the device will automatically turn off the relay if the power consumption exceeds the threshold.",
                 access: "ALL",
             }),
             m.numeric<"3rPlugGen3Specialcluster", ThirdPlugGen3>({
@@ -1554,6 +1562,7 @@ export const definitions: DefinitionWithExtend[] = [
                     countdownToTurnOff: {name: "countdownToTurnOff", ID: 0x0001, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
                     countdownToTurnOn: {name: "countdownToTurnOn", ID: 0x0002, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
                     meteringOnlyMode: {name: "meteringOnlyMode", ID: 0x0050, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                    overloadProtection: {name: "overloadProtection", ID: 0x0060, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
@@ -1584,6 +1593,16 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "3rDualPlugSpecialcluster",
                 attribute: "meteringOnlyMode",
                 description: "When enabled, the device enters metering-only mode and the relay is forced to stay ON.",
+                access: "ALL",
+            }),
+            m.binary<"3rDualPlugSpecialcluster", ThirdPlug>({
+                name: "overload_protection",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                cluster: "3rDualPlugSpecialcluster",
+                attribute: "overloadProtection",
+                description:
+                    "When enabled, the device will automatically turn off the relay if the power consumption exceeds the threshold(16A 2min).",
                 access: "ALL",
             }),
             m.numeric<"3rDualPlugSpecialcluster", ThirdPlug>({
@@ -1920,6 +1939,23 @@ export const definitions: DefinitionWithExtend[] = [
                 attribute: "sensorSensitive",
                 description: "sensor sensitive",
                 access: "ALL",
+            }),
+        ],
+        ota: true,
+    },
+    {
+        zigbeeModel: ["3RFS1108Z"],
+        model: "3RFS1108Z",
+        vendor: "Third Reality",
+        description: "Smart Stove Sensor SZ20",
+        extend: [
+            m.battery(),
+            m.identify(),
+            m.temperature(),
+            m.occupancy(),
+            m.iasZoneAlarm({
+                zoneType: "generic",
+                zoneAttributes: ["alarm_1"],
             }),
         ],
         ota: true,

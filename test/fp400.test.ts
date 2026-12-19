@@ -333,6 +333,21 @@ describe("FP400 definition", () => {
             expect(writes).toHaveBeenCalledTimes(5);
         });
 
+        it("writes the settings back from the state when the sensor announces itself, as it does after a power cut", async () => {
+            const device = withClusters();
+            const definition = await findByDevice(device);
+            const writes = vi.mocked(device.getEndpoint(1).write);
+            writes.mockRejectedValueOnce(new Error("timeout"));
+            const state = {installation_mode: "ceiling", human_count_enabled: "ON", presence_sensitivity: "high", absence_timeout: 60};
+            await definition.onEvent({type: "deviceAnnounce", data: {device, state, options: {}, deviceExposesChanged: vi.fn()}});
+            expect(writes.mock.calls.map(([cluster, payload, options]) => [cluster, payload, options?.manufacturerCode])).toStrictEqual([
+                ["aqaraFp400Config", {installationMode: 2}, 0x115f],
+                ["aqaraFp400Config", {humanCountEnabled: 1}, 0x115f],
+                ["aqaraFp400Sensitivity", {presenceSensitivity: 2}, undefined],
+                ["msOccupancySensing", {3: {value: 60, type: Zcl.DataType.UINT16}}, undefined],
+            ]);
+        });
+
         it.each([
             ["aqaraFp400Radar", {humanCount: 2}, {human_count: 2}],
             ["aqaraFp400Location", {activityState: 1}, {activity_state: "active"}],
@@ -421,6 +436,32 @@ describe("FP400 definition", () => {
             await vi.advanceTimersByTimeAsync(120000);
             expect(subscriptions()).toHaveLength(3);
             await definition.onEvent({type: "stop", data: {ieeeAddr: device.ieeeAddr}});
+        });
+    });
+
+    describe("software zones", () => {
+        const zones = [
+            {x_min: -100, x_max: 0, y_min: 100, y_max: 400},
+            {x_min: 0, x_max: 300, y_min: 0, y_max: 300},
+        ];
+
+        it("exposes a zone's occupancy and count for each zone set", async () => {
+            expect(await exposedProperties(sensor(), {software_zones: zones})).toEqual(
+                expect.arrayContaining(["software_zone_1_occupancy", "software_zone_1_count", "software_zone_2_occupancy", "software_zone_2_count"]),
+            );
+            expect(await exposedProperties(sensor())).not.toContain("software_zone_1_occupancy");
+        });
+
+        it("counts the targets in each zone, from the room only", async () => {
+            const count = async (endpoint: number) =>
+                (await receive(sensor(), endpoint, "aqaraFp400Location", "raw", POSITIONS_APP_63_THREE, {software_zones: zones})).state;
+            expect(await count(1)).toStrictEqual({
+                software_zone_1_occupancy: true,
+                software_zone_1_count: 2,
+                software_zone_2_occupancy: false,
+                software_zone_2_count: 0,
+            });
+            expect(await count(3)).toStrictEqual({});
         });
     });
 

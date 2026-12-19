@@ -92,6 +92,7 @@ interface LockProfile {
 const ifrProfile: LockProfile = {credentialKinds: {pin: 1, fingerprint: 3}, lockAssignsIds: false, unlockPulse: false, credentialLists: false};
 const profiles: Record<string, LockProfile> = {
     "IFR 7001": ifrProfile,
+    "IFR 3000+": ifrProfile,
     "Stark Zigbee": {
         credentialKinds: {pin: 1, fingerprint: 3},
         deleteKind: 3,
@@ -356,6 +357,8 @@ const fzLock: Fz.Converter<
             offset += 4 + value.length;
             if (log && type === 2 && [1, 2, 41].includes(dp)) {
                 result.action = {1: "access_fingerprint", 2: "access_pin", 41: "access_remote"}[dp];
+                // Fingerprint and PIN events carry the credential ID the lock assigned at enrollment.
+                if (dp !== 41 && value.length === 4) result.action_user = value.readUInt32BE();
             } else if (!log && dp === 57) result.state = value[0] ? "UNLOCK" : "LOCK";
             else if (!log && dp === 8 && profile.unlockPulse && value[0]) {
                 result.state = "UNLOCK";
@@ -512,6 +515,7 @@ const ifr7001: DefinitionWithExtend = {
         e.battery(),
         e.enum("sound_volume", ea.STATE_SET, ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]).withDescription("Volume level (0 = mute)"),
         e.action(["access_fingerprint", "access_pin", "access_remote"]),
+        e.lock_action_user(),
         ...(["enroll", "delete"] as const).map((action) => {
             const form = new exposes.Composite(`credential_${action}`, `credential_${action}`, ea.SET)
                 .withDescription(
@@ -555,6 +559,13 @@ const ifr7001: DefinitionWithExtend = {
 
 export const definitions: DefinitionWithExtend[] = [
     ifr7001,
+    {
+        // Same board (ZM-300 with a Tuya TYZS5 module) and protocol as the IFR 7001; keypad only, no fingerprint reader.
+        ...ifr7001,
+        fingerprint: [{modelID: "TY0A01", manufacturerName: "_TYST12_xjxt08px"}],
+        model: "IFR 3000+",
+        description: "Smart door lock",
+    },
     {
         // Same board and protocol as the IFR 7001, with the differences listed in its lock profile.
         ...ifr7001,
