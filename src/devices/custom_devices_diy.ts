@@ -1943,7 +1943,7 @@ export const definitions: DefinitionWithExtend[] = [
         fingerprint: [{modelID: "ZBee154", manufacturerName: "steanlab"}],
         model: "ZBee154",
         vendor: "Custom devices (DiY)",
-        description: "Hanshow 1.54\" / 1.60\" e-paper tag (ZBee154 Zigbee 3.0 firmware)",
+        description: 'Hanshow 1.54" / 1.60" e-paper tag (ZBee154 Zigbee 3.0 firmware)',
         extend: [
             zbeePanelExtend({
                 maxTextBytes: 108,
@@ -1958,7 +1958,7 @@ export const definitions: DefinitionWithExtend[] = [
         fingerprint: [{modelID: "ZBee213", manufacturerName: "steanlab"}],
         model: "ZBee213",
         vendor: "Custom devices (DiY)",
-        description: "Hanshow 2.13\" Stellar e-paper tag (ZBee213 Zigbee 3.0 firmware)",
+        description: 'Hanshow 2.13" Stellar e-paper tag (ZBee213 Zigbee 3.0 firmware)',
         extend: [
             zbeePanelExtend({
                 maxTextBytes: 127,
@@ -1974,7 +1974,7 @@ export const definitions: DefinitionWithExtend[] = [
         fingerprint: [{modelID: "ZBee437", manufacturerName: "steanlab"}],
         model: "ZBee437",
         vendor: "Custom devices (DiY)",
-        description: "Hanshow 4.37\" Nebular 437Q-N e-paper tag (ZBee437 Zigbee 3.0 firmware)",
+        description: 'Hanshow 4.37" Nebular 437Q-N e-paper tag (ZBee437 Zigbee 3.0 firmware)',
         extend: [
             zbeePanelExtend({
                 maxTextBytes: 127,
