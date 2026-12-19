@@ -3551,11 +3551,22 @@ export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: [{modelID: "Ecowitt WS90", manufacturerName: "Shelly"}],
         model: "WS90",
-        version: "0.0.1",
+        version: "0.0.2",
         vendor: "Shelly",
         description: "Weather station",
         extend: [
             m.battery({voltage: true}),
+            m.numeric({
+                name: "battery_voltage",
+                cluster: "genPowerCfg",
+                attribute: "batteryVoltage",
+                fzConvert: (model, msg) => ws90Scaled("battery_voltage", msg.data.batteryVoltage, 0xff),
+                description: "Battery voltage",
+                unit: "V",
+                reporting: false,
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
+            }),
             m.numeric({
                 name: "capacitor_voltage",
                 cluster: "genPowerCfg",
