@@ -9280,6 +9280,27 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
+        fingerprint: tuya.fingerprint("TS011F", ["_TZ3210_zvuvj9uf"]),
+        model: "TS011F_2_gang_usb_wall",
+        vendor: "Jinvoo",
+        description: "Smart 2-gang wall outlet with USB",
+        ota: true,
+        extend: [
+            tuyaBase(),
+            m.deviceEndpoints({endpoints: {bottom: 1, top: 2, usb: 3}}),
+            tuya.modernExtend.tuyaOnOff({
+                powerOnBehavior2: true,
+                backlightModeOffOn: true,
+                indicatorModeNoneRelayPos: true,
+                childLock: true,
+                switchTypeButton: true,
+                endpoints: ["top", "bottom", "usb"],
+            }),
+            m.bindCluster({cluster: "genOnOff", clusterType: "input", endpointNames: ["top", "bottom", "usb"]}),
+            m.identify(),
+        ],
+    },
+    {
         fingerprint: tuya.fingerprint("TS011F", ["_TZ3000_bep7ccew"]),
         model: "TS011F_2_gang_power",
         vendor: "Tuya",
