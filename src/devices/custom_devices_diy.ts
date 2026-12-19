@@ -1377,7 +1377,7 @@ interface ZBeePanelCluster {
     commandResponses: never;
 }
 
-const zbeePanelCluster = m.deviceAddCustomCluster<typeof ZBEE_CLUSTER, ZBeePanelCluster>(ZBEE_CLUSTER, {
+const zbeePanelCluster = m.deviceAddCustomCluster(ZBEE_CLUSTER, {
     name: ZBEE_CLUSTER,
     ID: ZBEE_CLUSTER_ID,
     attributes: {
@@ -1775,7 +1775,7 @@ function zbeePanelExtend(opts: ZBeePanelOptions): ModernExtend {
                 const crc = zbeeCrc32(bytes);
                 let uploadStarted = false;
                 try {
-                    await entity.command<typeof ZBEE_CLUSTER, ZBeePanelCluster>(ZBEE_CLUSTER, "imgBegin", {
+                    await entity.command<typeof ZBEE_CLUSTER, "imgBegin", ZBeePanelCluster>(ZBEE_CLUSTER, "imgBegin", {
                         totalLen: bytes.length,
                         crc32: crc,
                         format,
@@ -1783,13 +1783,15 @@ function zbeePanelExtend(opts: ZBeePanelOptions): ModernExtend {
                     uploadStarted = true;
                     for (let off = 0; off < bytes.length; off += ZBEE_IMG_CHUNK_BYTES) {
                         const chunk = Array.from(bytes.subarray(off, off + ZBEE_IMG_CHUNK_BYTES));
-                        await entity.command<typeof ZBEE_CLUSTER, ZBeePanelCluster>(ZBEE_CLUSTER, "imgData", {offset: off, chunk});
+                        await entity.command<typeof ZBEE_CLUSTER, "imgData", ZBeePanelCluster>(ZBEE_CLUSTER, "imgData", {offset: off, chunk});
                     }
-                    await entity.command<typeof ZBEE_CLUSTER, ZBeePanelCluster>(ZBEE_CLUSTER, "imgEnd", {});
+                    await entity.command<typeof ZBEE_CLUSTER, "imgEnd", ZBeePanelCluster>(ZBEE_CLUSTER, "imgEnd", {});
                     uploadStarted = false;
                 } catch (err) {
                     if (uploadStarted) {
-                        await entity.command<typeof ZBEE_CLUSTER, ZBeePanelCluster>(ZBEE_CLUSTER, "imgAbort", {}).catch(() => undefined);
+                        await entity
+                            .command<typeof ZBEE_CLUSTER, "imgAbort", ZBeePanelCluster>(ZBEE_CLUSTER, "imgAbort", {})
+                            .catch((): undefined => undefined);
                     }
                     throw err;
                 }
@@ -1880,7 +1882,7 @@ function zbeePanelExtend(opts: ZBeePanelOptions): ModernExtend {
                     "panelStatus",
                     "refreshSeq",
                 ])
-                .catch(() => undefined);
+                .catch((): undefined => undefined);
         },
     ];
 
@@ -1900,7 +1902,6 @@ function zbeePanelExtend(opts: ZBeePanelOptions): ModernExtend {
     });
     const identifyExtend = m.identify();
     const onOffExtend = m.commandsOnOff({commands: ["toggle"], bind: true});
-    const otaExtend = m.ota();
 
     return {
         isModernExtend: true,
@@ -1910,7 +1911,6 @@ function zbeePanelExtend(opts: ZBeePanelOptions): ModernExtend {
             ...(batteryExtend.fromZigbee ?? []),
             ...(identifyExtend.fromZigbee ?? []),
             ...(onOffExtend.fromZigbee ?? []),
-            ...(otaExtend.fromZigbee ?? []),
         ],
         toZigbee: [
             ...(zbeePanelCluster.toZigbee ?? []),
@@ -1918,14 +1918,12 @@ function zbeePanelExtend(opts: ZBeePanelOptions): ModernExtend {
             ...(batteryExtend.toZigbee ?? []),
             ...(identifyExtend.toZigbee ?? []),
             ...(onOffExtend.toZigbee ?? []),
-            ...(otaExtend.toZigbee ?? []),
         ],
         exposes: [
             ...(panelExtend.exposes ?? []),
             ...(batteryExtend.exposes ?? []),
             ...(identifyExtend.exposes ?? []),
             ...(onOffExtend.exposes ?? []),
-            ...(otaExtend.exposes ?? []),
         ],
         configure: [
             ...(zbeePanelCluster.configure ?? []),
@@ -1933,7 +1931,6 @@ function zbeePanelExtend(opts: ZBeePanelOptions): ModernExtend {
             ...(batteryExtend.configure ?? []),
             ...(identifyExtend.configure ?? []),
             ...(onOffExtend.configure ?? []),
-            ...(otaExtend.configure ?? []),
         ],
     };
 }
@@ -1944,6 +1941,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZBee154",
         vendor: "Custom devices (DiY)",
         description: 'Hanshow 1.54" / 1.60" e-paper tag (ZBee154 Zigbee 3.0 firmware)',
+        ota: true,
         extend: [
             zbeePanelExtend({
                 maxTextBytes: 108,
@@ -1959,6 +1957,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZBee213",
         vendor: "Custom devices (DiY)",
         description: 'Hanshow 2.13" Stellar e-paper tag (ZBee213 Zigbee 3.0 firmware)',
+        ota: true,
         extend: [
             zbeePanelExtend({
                 maxTextBytes: 127,
@@ -1975,6 +1974,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZBee437",
         vendor: "Custom devices (DiY)",
         description: 'Hanshow 4.37" Nebular 437Q-N e-paper tag (ZBee437 Zigbee 3.0 firmware)',
+        ota: true,
         extend: [
             zbeePanelExtend({
                 maxTextBytes: 127,
