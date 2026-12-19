@@ -1,5 +1,12 @@
 # Changelog
 
+## [26.145.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.144.0...v26.145.0) (2026-12-19)
+
+
+### Features
+
+* **add:** ZM9LT1 ([#13916](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13916)) ([fd62d6d](https://github.com/Koenkk/zigbee-herdsman-converters/commit/fd62d6d770f4319ac5b266b01b2b89844831d0ee))
+
 ## [26.144.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.143.0...v26.144.0) (2026-12-18)
 
 
