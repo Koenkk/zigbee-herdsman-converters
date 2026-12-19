@@ -33198,11 +33198,7 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Zigbee smoke detector",
         fromZigbee: [tuya.fz.datapoints],
         toZigbee: [tuya.tz.datapoints],
-        exposes: [
-            e.smoke(),
-            e.battery_low(),
-            e.enum("self_test_result", ea.STATE, ["checking", "check_success", "check_failure", "others"]),
-        ],
+        exposes: [e.smoke(), e.battery_low(), e.enum("self_test_result", ea.STATE, ["checking", "check_success", "check_failure", "others"])],
         meta: {
             tuyaDatapoints: [
                 [1, "smoke", tuya.valueConverter.trueFalse0],
@@ -33219,5 +33215,5 @@ export const definitions: DefinitionWithExtend[] = [
                 [14, "battery_low", tuya.valueConverter.trueFalse0],
             ],
         },
-    },    
+    },
 ];
