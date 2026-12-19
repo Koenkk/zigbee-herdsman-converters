@@ -1528,6 +1528,35 @@ export const definitions: DefinitionWithExtend[] = [
             const heatingStepSize = device.manufacturerName === "_TZE204_5toc8efa" ? 0.5 : 1;
             const runningStates: ThermostatRunningState[] =
                 device.manufacturerName === "_TZE200_aoclfnxz" ? ["idle", "heat"] : ["idle", "heat", "cool"];
+            if (device.manufacturerName === "_TZE284_ye5jkfsb") {
+                // Floor heating variant (ME81H.16): DP 101 is the floor probe temperature, not the schedule,
+                // and the max temperature limit (DP 18) is not acknowledged by the device.
+                const climate = e
+                    .climate()
+                    .withLocalTemperature(ea.STATE, "Temperature of the controlling sensor: air in IN and OU, floor in AL")
+                    .withSetpoint("current_heating_setpoint", 5, 90, 1, ea.STATE_SET)
+                    .withLocalTemperatureCalibration(-30, 30, 0.1, ea.STATE_SET)
+                    .withSystemMode(["off", "heat"], ea.STATE_SET)
+                    .withRunningState(runningStates, ea.STATE)
+                    .withPreset(["hold", "program"]);
+                climate.features
+                    .find((f) => f.name === "current_heating_setpoint")
+                    ?.withDescription("Target for the controlling sensor: air temperature in IN and OU, floor temperature in AL");
+                return [
+                    e.child_lock(),
+                    e.deadzone_temperature(),
+                    e.min_temperature_limit().withValueMax(10),
+                    // Temperatures grouped together: floor, local, setpoint
+                    e.numeric("floor_temperature", ea.STATE).withUnit("°C").withDescription("Floor probe temperature"),
+                    climate,
+                    e
+                        .temperature_sensor_select(["IN", "AL", "OU"])
+                        // Wide spaces separate the options, the frontend collapses line breaks
+                        .withDescription(
+                            "IN: control by air, local temperature = air\u2003\u2003\u2003AL: control by floor, local temperature = floor\u2003\u2003\u2003OU: control by air, local temperature = air",
+                        ),
+                ];
+            }
             return [
                 e.child_lock(),
                 e.deadzone_temperature(),

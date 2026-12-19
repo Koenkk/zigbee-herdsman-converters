@@ -10,6 +10,7 @@ import {
     getTransition,
     hasAlreadyProcessedMessage,
     mapNumberRange,
+    saveSceneState,
     toNumber,
 } from "../src/lib/utils";
 import {mockDevice} from "./utils";
@@ -105,8 +106,13 @@ describe("utils", () => {
         it("should map value (100..200)->(300..400)", () => {
             expect(mapNumberRange(150, 100, 200, 300, 400)).toEqual(350);
         });
-        it("should map value (0..100)->(0..200) outside range", () => {
-            expect(mapNumberRange(200, 0, 100, 0, 200)).toEqual(400);
+        it("should clamp value (0..100)->(0..200) outside range", () => {
+            expect(mapNumberRange(200, 0, 100, 0, 200)).toEqual(200);
+            expect(mapNumberRange(-10, 0, 100, 0, 200)).toEqual(0);
+        });
+        it("should clamp value for inverted source range (370..153)->(0..1000)", () => {
+            expect(mapNumberRange(400, 370, 153, 0, 1000)).toEqual(0);
+            expect(mapNumberRange(100, 370, 153, 0, 1000)).toEqual(1000);
         });
         it("should map value (0..100)->(100..0)", () => {
             expect(mapNumberRange(20, 0, 100, 100, 0)).toEqual(80);
@@ -372,6 +378,55 @@ describe("utils", () => {
             const dupModel = {meta: {publishDuplicateTransaction: true}} as never;
             expect(hasAlreadyProcessedMessage(msg, dupModel)).toBe(false);
             expect(hasAlreadyProcessedMessage(msg, dupModel)).toBe(false);
+        });
+    });
+
+    describe("saveSceneState", () => {
+        it("saves only attributes supported by the endpoint clusters", () => {
+            const dimmerDevice = mockDevice({
+                modelID: "dimmer",
+                endpoints: [{inputClusters: ["genBasic", "genOnOff", "genLevelCtrl"], meta: {}}],
+            });
+            const colorDevice = mockDevice({
+                modelID: "color_bulb",
+                endpoints: [{inputClusters: ["genBasic", "genOnOff", "genLevelCtrl", "lightingColorCtrl"], meta: {}}],
+            });
+            vi.spyOn(dimmerDevice.endpoints[0], "save").mockImplementation(() => {});
+            vi.spyOn(colorDevice.endpoints[0], "save").mockImplementation(() => {});
+            const scenePayload = {
+                state: "ON",
+                brightness: 102,
+                color_temp: 181,
+                color_mode: "color_temp",
+                color: {x: 0.3, y: 0.3},
+            };
+
+            saveSceneState(dimmerDevice.endpoints[0], 99, 99, scenePayload, "Mixed");
+            saveSceneState(colorDevice.endpoints[0], 99, 99, scenePayload, "Mixed");
+
+            expect(dimmerDevice.endpoints[0].meta.scenes["99_99"]).toStrictEqual({
+                name: "Mixed",
+                state: {state: "ON", brightness: 102},
+            });
+            expect(colorDevice.endpoints[0].meta.scenes["99_99"]).toStrictEqual({
+                name: "Mixed",
+                state: scenePayload,
+            });
+        });
+
+        it("saves only on/off state for switch endpoints without level or color clusters", () => {
+            const switchDevice = mockDevice({
+                modelID: "switch",
+                endpoints: [{inputClusters: ["genBasic", "genOnOff"], meta: {}}],
+            });
+            vi.spyOn(switchDevice.endpoints[0], "save").mockImplementation(() => {});
+
+            saveSceneState(switchDevice.endpoints[0], 1, 2, {state: "ON", brightness: 200, color_temp: 300}, "SwitchOnly");
+
+            expect(switchDevice.endpoints[0].meta.scenes["1_2"]).toStrictEqual({
+                name: "SwitchOnly",
+                state: {state: "ON"},
+            });
         });
     });
 });

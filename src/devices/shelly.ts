@@ -293,9 +293,11 @@ const shellySwitchInputEndpoints = (device: Zh.Device | DummyDevice, endpoints: 
 };
 
 const shellySwitchInputExposes = (device: Zh.Device | DummyDevice, endpoints: Record<string, number>): Expose[] =>
-    Object.keys(shellySwitchInputEndpoints(device, endpoints)).map((endpoint) =>
-        e.enum("switch_type", ea.ALL, ["toggle", "momentary"]).withDescription("Switch input type").withCategory("config").withEndpoint(endpoint),
-    );
+    Object.entries(shellySwitchInputEndpoints(device, endpoints))
+        .filter(([, endpoint]) => utils.isDummyDevice(device) || device.getEndpoint(endpoint)?.supportsInputCluster("genOnOffSwitchCfg"))
+        .map(([endpoint]) =>
+            e.enum("switch_type", ea.ALL, ["toggle", "momentary"]).withDescription("Switch input type").withCategory("config").withEndpoint(endpoint),
+        );
 
 const shellyDeviceEndpoints = (endpoints: Record<string, number>): ModernExtend => ({
     meta: {multiEndpoint: true},
@@ -600,13 +602,13 @@ function calculateHeatStress(
     Rh: number | undefined,
     lux: number | undefined,
     windMs: number | undefined,
-    precipitation: number | undefined,
+    rainStatus: boolean | undefined,
 ): number | null {
     if (T === undefined) return null;
     const solar = (lux || 0) / 100;
     const base = T + solar / 100 + (Rh || 0) / 10;
     const cooled = base - (windMs || 0) / 2;
-    const adjusted = cooled - ((precipitation || 0) > 0 ? 3 : 0);
+    const adjusted = cooled - (rainStatus === true ? 3 : 0);
     const scaled = (adjusted - 18) / (42 - 18);
     const sigmoid = 1 / (1 + Math.E ** (-4 * (scaled - 0.5)));
     return Math.max(Math.round(sigmoid * 100), 0);
@@ -667,7 +669,7 @@ function calculatePressureTrend(meta: WS90Meta, pressure: number | undefined): n
     const now = Date.now();
     const history = meta.pressureHistory;
 
-    if (!history) {
+    if (!history || history.value < 300) {
         meta.pressureHistory = {value: pressure, time: now};
         return 0;
     }
@@ -787,7 +789,7 @@ function updateWS90CalculatedValues(device: Zh.Device, payload: {[key: string]: 
     const humidity = state.humidity as number | undefined;
     const windSpeed = state.wind_speed as number | undefined;
     const lux = state.illuminance as number | undefined;
-    const precip = state.precipitation as number | undefined;
+    const rainStatus = state.rain_status as boolean | undefined;
     const pressure = state.pressure as number | undefined;
 
     if (temp !== undefined && humidity !== undefined) {
@@ -797,7 +799,7 @@ function updateWS90CalculatedValues(device: Zh.Device, payload: {[key: string]: 
         const humidex = calculateHumidex(temp, humidity);
         if (humidex !== null) result.humidex = humidex;
 
-        const heatStress = calculateHeatStress(temp, humidity, lux, windSpeed, precip);
+        const heatStress = calculateHeatStress(temp, humidity, lux, windSpeed, rainStatus);
         if (heatStress !== null) result.heat_stress = heatStress;
     }
 
@@ -1886,7 +1888,7 @@ const shellyModernExtend = {
                 type: ["attributeReport", "readResponse"],
                 convert: (model, msg, publish, options, meta) => {
                     if (msg.data.measuredValue !== undefined) {
-                        const pressure = msg.data.measuredValue / 10;
+                        const pressure = msg.data.measuredValue;
                         const calculated = updateWS90CalculatedValues(msg.device, {pressure});
                         return calculated; // Only calculated values; m.pressure() handles base pressure
                     }
@@ -1942,7 +1944,8 @@ const shellyModernExtend = {
                     // Calculate rain_rate (it's a calculated value, not a base sensor value)
                     const ws90Meta = getWS90Meta(msg.device);
                     const rainRate = calculateRainRate(ws90Meta, payload.precipitation as number | undefined);
-                    const rain_rate = rainRate !== null ? rainRate : 0;
+                    const prevRainRate = typeof ws90Meta.state?.rain_rate === "number" ? (ws90Meta.state.rain_rate as number) : 0;
+                    const rain_rate = rainRate !== null ? rainRate : prevRainRate;
 
                     // Update state with precipitation and rain_rate
                     const stateUpdate = {...payload, rain_rate};
@@ -3375,6 +3378,20 @@ export const definitions: DefinitionWithExtend[] = [
                     {ID: 242, profileID: 41440, deviceID: 97, inputClusters: [], outputClusters: [33]},
                 ],
             },
+            {
+                type: "Router",
+                manufacturerName: "Shelly",
+                modelID: "2PM",
+                endpoints: [
+                    {ID: 1, profileID: 260, deviceID: 266, inputClusters: [0, 3, 4, 5, 6, 2820, 1794], outputClusters: [25]},
+                    {ID: 2, profileID: 260, deviceID: 266, inputClusters: [4, 5, 6, 2820, 1794], outputClusters: []},
+                    {ID: 3, inputClusters: [7], outputClusters: [3, 4, 5, 6]},
+                    {ID: 4, profileID: 260, deviceID: 266, inputClusters: [4, 5, 6, 2820, 1794], outputClusters: []},
+                    {ID: 5, inputClusters: [], outputClusters: [3, 4, 6, 8, 258]},
+                    {ID: 239, profileID: 49153, deviceID: 8193, inputClusters: [64513, 64514], outputClusters: []},
+                    {ID: 242, profileID: 41440, deviceID: 97, inputClusters: [], outputClusters: [33]},
+                ],
+            },
         ],
         model: "S4SW-002P16EU-SWITCH",
         vendor: "Shelly",
@@ -3417,7 +3434,7 @@ export const definitions: DefinitionWithExtend[] = [
         configure: async (device, coordinatorEndpoint) => {
             for (const epID of [3, 4]) {
                 const ep = device.getEndpoint(epID);
-                if (ep) {
+                if (ep?.supportsInputCluster("genOnOffSwitchCfg")) {
                     await ep.bind("genOnOff", coordinatorEndpoint);
                     await ep.bind("genScenes", coordinatorEndpoint);
                     await ep.read("genOnOffSwitchCfg", ["switchType"]);
@@ -4050,5 +4067,12 @@ export const definitions: DefinitionWithExtend[] = [
                 await endpoint.read("ssIasZone", ["currentZoneSensitivityLevel"]);
             }
         },
+    },
+    {
+        fingerprint: [{modelID: "BLU Inkbird - IAM-T1", manufacturerName: "Shelly"}],
+        model: "BLU Inkbird - IAM-T1",
+        vendor: "Shelly",
+        description: "BLU Inkbird IAM-T1",
+        extend: [m.battery(), m.temperature(), m.humidity(), m.pressure(), m.co2(), m.identify({isSleepy: true})],
     },
 ];

@@ -2093,6 +2093,30 @@ export const manufacturerCode = 0x115f; // TODO: from Zcl
 const manufacturerOptions = {
     lumi: {manufacturerCode: manufacturerCode, disableDefaultResponse: true},
 };
+
+/**
+ * Configures reporting of UINT8 attributes of the Lumi cluster (on change, at least hourly). Older firmware needs it
+ * to keep reporting them, newer firmware rejects it (the device reports them on its own): a status error from the
+ * device is not fatal so that `configure` still succeeds.
+ */
+export async function configureManuSpecificReporting(endpoint: Zh.Endpoint, attributes: number[]): Promise<void> {
+    try {
+        await endpoint.configureReporting<"manuSpecificLumi", ManuSpecificLumi>(
+            "manuSpecificLumi",
+            attributes.map((id) => ({
+                attribute: {ID: id, type: Zcl.DataType.UINT8},
+                minimumReportInterval: 0,
+                maximumReportInterval: 3600,
+                reportableChange: 1,
+            })),
+            {manufacturerCode},
+        );
+    } catch (error) {
+        if (!(error instanceof Zcl.StatusError)) throw error;
+        logger.debug(`'${endpoint.deviceIeeeAddress}' rejected the Lumi cluster reporting configuration (${error.message})`, NS);
+    }
+}
+
 const p1DetectionDistanceLookup = {"10mm": 1, "20mm": 2, "30mm": 3} as const;
 const isValidBatteryVoltageRange = (r: unknown): r is BatteryLinearVoltage =>
     isObject(r) && typeof r.min === "number" && typeof r.max === "number" && r.min < r.max;
@@ -2590,8 +2614,34 @@ function fp400Settings(): ModernExtend[] {
                 ...common,
             }),
         ),
+        {isModernExtend: true, onEvent: [fp400RestoreSettings]},
     ];
 }
+
+/**
+ * The sensor can lose settings in a power cut (firmware 63 turns off the people count and three AI options, 20260724
+ * forgets its mounting): write them back from the state when it announces itself, mounting first.
+ */
+const fp400RestoreSettings: OnEvent.Handler = async (event) => {
+    if (event.type !== "deviceAnnounce") return;
+    const {device, state} = event.data;
+    const writes: [string, KeyValueAny, {manufacturerCode?: number}][] = [];
+    for (const spec of fp400SettingSpecs) {
+        const value = state[spec.name];
+        const raw = spec.values ? spec.values[value as string] : spec.range ? value : {ON: 1, OFF: 0}[value as string];
+        if (raw !== undefined) writes.push([spec.cluster, {[spec.attribute]: raw}, spec.cluster === "aqaraFp400Config" ? {manufacturerCode} : {}]);
+    }
+    if (state.absence_timeout !== undefined) {
+        writes.push(["msOccupancySensing", {3: {value: state.absence_timeout, type: Zcl.DataType.UINT16}}, {}]);
+    }
+    for (const [cluster, payload, options] of writes) {
+        try {
+            await device.getEndpoint(1).write<string>(cluster, payload, options);
+        } catch (error) {
+            logger.warning(`FP400 '${device.ieeeAddr}': failed to restore ${Object.keys(payload)} (${error})`, NS);
+        }
+    }
+};
 
 /**
  * Room-level additions: the sensor's tilt reading and limits, people count and activity, the absence-timeout bounds,
@@ -2803,21 +2853,12 @@ function fp400Room(): ModernExtend[] {
                 } satisfies Fz.Converter<"aqaraFp400Radar", AqaraFp400Radar, ["raw"]>,
             ],
         },
-        // The sensor sends positions only while subscribed to them, for at most 3 minutes per subscription.
         modernExtend.poll({
             key: "fp400_tracking",
             optionKey: "tracking",
             defaultIntervalSeconds: 60,
             poll: async (device, options) => {
-                if (options.tracking !== true) return;
-                await device
-                    .getEndpoint(1)
-                    .command<"aqaraFp400Location", "subscribeLocationData", AqaraFp400Location>(
-                        "aqaraFp400Location",
-                        "subscribeLocationData",
-                        {timeout: 180},
-                        {manufacturerCode},
-                    );
+                if (options.tracking === true) await fp400SubscribeLocation(device);
             },
         }),
         {
@@ -2837,6 +2878,90 @@ function fp400Room(): ModernExtend[] {
                 },
             ],
         },
+    ];
+}
+
+/** The sensor sends positions only while subscribed to them, for at most 3 minutes per subscription. */
+async function fp400SubscribeLocation(device: Zh.Device) {
+    await device
+        .getEndpoint(1)
+        .command<"aqaraFp400Location", "subscribeLocationData", AqaraFp400Location>(
+            "aqaraFp400Location",
+            "subscribeLocationData",
+            {timeout: 180},
+            {manufacturerCode},
+        );
+}
+
+/** Zones computed from the target positions, set with the software_zones option; they do not need the tracking option. */
+function fp400SoftwareZones(): ModernExtend[] {
+    const zonesOf = (options: KeyValue) => (options?.software_zones as Record<string, number>[] | undefined) ?? [];
+    return [
+        {
+            isModernExtend: true,
+            options: [
+                e
+                    .list(
+                        "software_zones",
+                        ea.SET,
+                        e
+                            .composite("zone", "zone", ea.SET)
+                            .withFeature(e.numeric("x_min", ea.SET).withUnit("cm"))
+                            .withFeature(e.numeric("x_max", ea.SET).withUnit("cm"))
+                            .withFeature(e.numeric("y_min", ea.SET).withUnit("cm"))
+                            .withFeature(e.numeric("y_max", ea.SET).withUnit("cm")),
+                    )
+                    .withDescription(
+                        "Zones computed from the target positions, in cm in the sensor's frame (x sideways, negative to its left; y ahead), exposed as software_zone_<n>_occupancy and software_zone_<n>_count",
+                    ),
+            ],
+            exposes: [
+                (device, options) =>
+                    Array.from({length: isDummyDevice(device) ? 1 : zonesOf(options).length}, (_, i) => [
+                        e.binary(`software_zone_${i + 1}_occupancy`, ea.STATE, true, false).withDescription(`Someone is in software zone ${i + 1}`),
+                        e.numeric(`software_zone_${i + 1}_count`, ea.STATE).withDescription(`Targets in software zone ${i + 1}`),
+                    ]).flat(),
+            ],
+            fromZigbee: [
+                {
+                    cluster: "aqaraFp400Location",
+                    type: ["raw"],
+                    convert: (model, msg, publish, options, meta) => {
+                        const zones = zonesOf(options);
+                        const targets = msg.endpoint.ID === 1 && zones.length ? fp400DecodeTargets(msg.data) : undefined;
+                        if (!targets) return;
+                        const state: KeyValue = {};
+                        zones.forEach((zone, i) => {
+                            const count = targets.filter(
+                                (t) => t.x >= zone.x_min && t.x < zone.x_max && t.y >= zone.y_min && t.y < zone.y_max,
+                            ).length;
+                            state[`software_zone_${i + 1}_occupancy`] = count > 0;
+                            state[`software_zone_${i + 1}_count`] = count;
+                        });
+                        // About 7 reports a second arrive: publish only when a zone changed.
+                        if (Object.entries(state).some(([key, value]) => meta.state[key] !== value)) return state;
+                    },
+                } satisfies Fz.Converter<"aqaraFp400Location", AqaraFp400Location, ["raw"]>,
+            ],
+            onEvent: [
+                (event) => {
+                    if (
+                        event.type === "deviceOptionsChanged" &&
+                        JSON.stringify(event.data.from.software_zones) !== JSON.stringify(event.data.to.software_zones)
+                    ) {
+                        event.data.deviceExposesChanged();
+                    }
+                },
+            ],
+        },
+        modernExtend.poll({
+            key: "fp400_software_zones",
+            optionKey: "software_zones",
+            defaultIntervalSeconds: 60,
+            poll: async (device, options) => {
+                if (zonesOf(options).length) await fp400SubscribeLocation(device);
+            },
+        }),
     ];
 }
 
@@ -3165,6 +3290,7 @@ export const lumiModernExtend = {
     fp400Room,
     fp400Areas,
     fp400NativeZones,
+    fp400SoftwareZones,
     lumiLight: (
         args?: Omit<modernExtend.LightArgs, "colorTemp"> & {
             colorTemp?: true;
@@ -4539,10 +4665,15 @@ export const lumiModernExtend = {
 
         return {exposes, fromZigbee, isModernExtend: true};
     },
-    lumiKnobRotation: (args?: {withButtonState?: boolean; pressedEndpoint?: number}): ModernExtend => {
+    lumiKnobRotation: (args?: {withButtonState?: boolean; pressedEndpoint?: number; withPressTurnWhileOff?: boolean}): ModernExtend => {
         const withButtonState = args?.withButtonState ?? true;
         const exposes: Expose[] = [
-            e.action(["start_rotating", "rotation", "stop_rotating"]),
+            e.action([
+                "start_rotating",
+                "rotation",
+                "stop_rotating",
+                ...(args?.withPressTurnWhileOff ? ["press_turn_left", "press_turn_right"] : []),
+            ]),
             e.numeric("action_rotation_angle", ea.STATE).withUnit("*").withDescription("Rotation angle").withCategory("diagnostic"),
             e.numeric("action_rotation_angle_speed", ea.STATE).withUnit("*").withDescription("Rotation angle speed").withCategory("diagnostic"),
             e.numeric("action_rotation_percent", ea.STATE).withUnit("%").withDescription("Rotation percent").withCategory("diagnostic"),
@@ -4587,7 +4718,87 @@ export const lumiModernExtend = {
             } satisfies Fz.Converter<"manuSpecificLumi", ManuSpecificLumi, ["attributeReport", "readResponse"]>,
         ];
 
-        return {exposes, fromZigbee, isModernExtend: true};
+        if (!args?.withPressTurnWhileOff) return {exposes, fromZigbee, isModernExtend: true};
+        // Pressing and turning the knob while off (e.g. KD-R01D) doesn't switch the light on, the device only reports
+        // the press (presentValue 1) followed by a changed stored level.
+        type PressedWhileOff = {time: number; level: number; last?: number; timer?: ReturnType<typeof setTimeout>};
+        const pressTurnFromZigbee = [
+            {
+                cluster: "genOnOff",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options, meta) => {
+                    if (msg.data.onOff === undefined) return;
+                    // A press that switched the light on is no gesture
+                    if (msg.data.onOff === 1) globalStore.clearValue(msg.device, "pressedWhileOff");
+                    else if (meta.state.state !== "OFF") globalStore.putValue(msg.device, "offSince", Date.now());
+                },
+            } satisfies Fz.Converter<"genOnOff", undefined, ["attributeReport", "readResponse"]>,
+            {
+                cluster: "genMultistateInput",
+                type: ["attributeReport"],
+                convert: (model, msg, publish, options, meta) => {
+                    // The press that switches the light off is reported before the off report
+                    const offSince = globalStore.getValue(msg.device, "offSince", 0);
+                    const level = meta.state.brightness;
+                    if (msg.data.presentValue !== 1 || meta.state.state !== "OFF" || Date.now() - offSince < 500) return;
+                    if (typeof level !== "number") return;
+                    const pressed: PressedWhileOff = {time: Date.now(), level};
+                    globalStore.putValue(msg.device, "pressedWhileOff", pressed);
+                    // At the end of the range a turn changes the level little or not at all. If the light is still
+                    // off after the press, the turn went past the end: left at the bottom, right at the top.
+                    if (level > 25 && level < 240) return;
+                    setTimeout(async () => {
+                        if (globalStore.getValue(msg.device, "pressedWhileOff") !== pressed) return;
+                        // Turned away from the end, but too little to be a gesture
+                        const last = pressed.last ?? level;
+                        if (level <= 25 ? last > level : last < level) return;
+                        try {
+                            const result = await msg.endpoint.read("genOnOff", ["onOff"]);
+                            if (result.onOff !== 0 || globalStore.getValue(msg.device, "pressedWhileOff") !== pressed) return;
+                        } catch (error) {
+                            logger.debug(`Failed to read on/off of '${msg.device.ieeeAddr}' after a press (${error})`, NS);
+                            return;
+                        }
+                        globalStore.clearValue(msg.device, "pressedWhileOff");
+                        publish({action: level <= 25 ? "press_turn_left" : "press_turn_right"});
+                    }, 2000);
+                },
+            } satisfies Fz.Converter<"genMultistateInput", undefined, ["attributeReport"]>,
+            {
+                cluster: "genLevelCtrl",
+                type: ["attributeReport"],
+                convert: (model, msg, publish, options, meta) => {
+                    const pressed: PressedWhileOff | undefined = globalStore.getValue(msg.device, "pressedWhileOff");
+                    const level = msg.data.currentLevel;
+                    if (meta.state.state !== "OFF" || !pressed || Date.now() - pressed.time > 15000 || level === undefined) return;
+                    pressed.last = level;
+                    clearTimeout(pressed.timer);
+                    // A press to switch on with a slight twist also changes the level a bit, require about 10 %
+                    if (Math.abs(level - pressed.level) >= 25) {
+                        globalStore.clearValue(msg.device, "pressedWhileOff");
+                        return {action: level < pressed.level ? "press_turn_left" : "press_turn_right"};
+                    }
+                    // The device doesn't switch on after a press with a twist. If the twist stays this small, it was a
+                    // press to switch on: do that once the level settles. Towards the end of the range the check
+                    // after the press decides.
+                    if (pressed.level <= 25 ? level <= pressed.level : pressed.level >= 240 && level >= pressed.level) return;
+                    pressed.timer = setTimeout(async () => {
+                        if (globalStore.getValue(msg.device, "pressedWhileOff") !== pressed) return;
+                        try {
+                            const result = await msg.endpoint.read("genOnOff", ["onOff"]);
+                            if (result.onOff !== 0 || globalStore.getValue(msg.device, "pressedWhileOff") !== pressed) return;
+                            globalStore.clearValue(msg.device, "pressedWhileOff");
+                            const transtime = Math.round(Number((meta.state.level_config as KeyValue | undefined)?.on_transition_time ?? 0) * 10);
+                            const payload = {level: pressed.level, transtime, optionsMask: 0, optionsOverride: 0};
+                            await msg.endpoint.command("genLevelCtrl", "moveToLevelWithOnOff", payload);
+                        } catch (error) {
+                            logger.warning(`Failed to switch on '${msg.device.ieeeAddr}' after a press with a twist (${error})`, NS);
+                        }
+                    }, 1000);
+                },
+            } satisfies Fz.Converter<"genLevelCtrl", undefined, ["attributeReport"]>,
+        ];
+        return {exposes, fromZigbee: [...fromZigbee, ...pressTurnFromZigbee], isModernExtend: true};
     },
     lumiCommandMode: (args?: {setEventMode: boolean}): ModernExtend => {
         args = {setEventMode: true, ...args};
@@ -4996,6 +5207,117 @@ export const lumiModernExtend = {
             },
         };
         return {fromZigbee: [converter], isModernExtend: true};
+    },
+    /**
+     * For dimmers that ignore the ZCL OnLevel attribute and always switch on to their last level (KD-R01D):
+     * `on_level` is emulated by moving the level while off (ExecuteIfOff) after every switch-off.
+     */
+    lumiDimmerOnLevel: (): ModernExtend => {
+        const storeOnLevel = async (endpoint: Zh.Endpoint, level: number) => {
+            // Only while off, otherwise this would change the brightness of the lit light
+            if (endpoint.getClusterAttributeValue("genOnOff", "onOff") !== 0) return;
+            await endpoint.write("genLevelCtrl", {options: 1});
+            await endpoint.command("genLevelCtrl", "moveToLevel", {level, transtime: 0}, {disableDefaultResponse: true});
+        };
+        const fromZigbee: Fz.Converter<"genOnOff", undefined, ["attributeReport", "readResponse"]> = {
+            cluster: "genOnOff",
+            type: ["attributeReport", "readResponse"],
+            convert: (model, msg, publish, options, meta) => {
+                const level = meta.state.on_level as number | undefined;
+                if (msg.data.onOff !== 0 || !level) return;
+                // Wait for the switch-off fade, a level change during it would be visible
+                const offTransition = ((meta.state.level_config as KeyValue | undefined)?.off_transition_time as number) ?? 0;
+                setTimeout(
+                    () => {
+                        storeOnLevel(msg.endpoint, level).catch((error) =>
+                            logger.warning(`Failed to store on level of '${msg.device.ieeeAddr}' (${error})`, NS),
+                        );
+                    },
+                    (offTransition + 1) * 1000,
+                );
+            },
+        };
+        // The device uses on_transition_time as a fixed duration for any level. With `fade_in_full_range` it is
+        // rescaled to the stored level after every level change, so every switch-on ramps at the same speed.
+        const fadeSeconds = (level: number, fullRange: number) => Math.max(0.2, Math.round((level / 254) * fullRange * 10) / 10);
+        const fadeFromZigbee: Fz.Converter<"genLevelCtrl", undefined, ["attributeReport", "readResponse"]> = {
+            cluster: "genLevelCtrl",
+            type: ["attributeReport", "readResponse"],
+            convert: (model, msg, publish, options, meta) => {
+                const fullRange = options.fade_in_full_range as number | undefined;
+                const level = msg.data.currentLevel;
+                if (!fullRange || level === undefined) return;
+                // The knob reports many levels while turning: write once it settles
+                clearTimeout(globalStore.getValue(msg.device, "fadeTimer"));
+                const timer = setTimeout(() => {
+                    const onTransitionTime = Math.round(fadeSeconds(level, fullRange) * 10);
+                    if (globalStore.getValue(msg.device, "fadeWritten") === onTransitionTime) return;
+                    msg.endpoint
+                        .write("genLevelCtrl", {onTransitionTime})
+                        .then(() => globalStore.putValue(msg.device, "fadeWritten", onTransitionTime))
+                        .catch((error) => logger.warning(`Failed to write on_transition_time of '${msg.device.ieeeAddr}' (${error})`, NS));
+                }, 1500);
+                globalStore.putValue(msg.device, "fadeTimer", timer);
+            },
+        };
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: ["on_level"],
+                convertSet: async (entity, key, value, meta) => {
+                    assertEndpoint(entity);
+                    assertNumber(value, key);
+                    if (value > 0) await storeOnLevel(entity, value);
+                    return {state: {on_level: value}};
+                },
+            },
+            {
+                // A switch-on with a brightness uses the command's transition, not on_transition_time: give it the
+                // same constant-speed fade, unless it carries its own transition
+                ...tz.light_onoff_brightness,
+                convertSet: async (entity, key, value, meta) => {
+                    const fullRange = meta.options.fade_in_full_range as number | undefined;
+                    const brightness =
+                        meta.message.brightness != null
+                            ? Number(meta.message.brightness)
+                            : meta.message.brightness_percent != null
+                              ? Number(meta.message.brightness_percent) * 2.54
+                              : undefined;
+                    if (fullRange && brightness && meta.state.state === "OFF" && meta.message.state !== "OFF" && meta.message.transition == null) {
+                        meta.message.transition = fadeSeconds(Math.min(254, brightness), fullRange);
+                    }
+                    // biome-ignore lint/style/noNonNullAssertion: always defined
+                    return await tz.light_onoff_brightness.convertSet!(entity, key, value, meta);
+                },
+            },
+        ];
+        const expose = e
+            .numeric("on_level", ea.STATE_SET)
+            .withValueMin(0)
+            .withValueMax(254)
+            .withCategory("config")
+            .withDescription("Level the light switches on to (also via the knob), 0 keeps the previous level");
+        const option = e
+            .numeric("fade_in_full_range", ea.SET)
+            .withValueMin(0)
+            .withValueMax(60)
+            .withValueStep(0.1)
+            .withUnit("s")
+            .withDescription(
+                "Fade in at a constant speed: seconds for a switch-on from 0 to 100 %. Without it, on_transition_time " +
+                    "is the duration for any level. Empty or 0 disables it.",
+            );
+        return {
+            exposes: [expose],
+            options: [option],
+            fromZigbee: [fromZigbee, fadeFromZigbee],
+            toZigbee,
+            onEvent: [
+                (event) => {
+                    if (event.type === "stop") clearTimeout(globalStore.getValue(event.data.ieeeAddr, "fadeTimer"));
+                },
+            ],
+            isModernExtend: true,
+        };
     },
     /** Aqara W100 (TH-S04D) thermostat: climate exposes and options depending on the protocol, restore and wake-up requests. */
     w100Thermostat: (): ModernExtend => {
@@ -8337,6 +8659,15 @@ async function w100WriteExternal(entity: Zh.Endpoint | Zh.Group, key: W100Extern
 }
 
 /**
+ * The W100 requests the external values every 30 minutes: frame from the W100 (0x84), action 0x06, payload
+ * `<virtual sensor IEEE> 00 <01 temperature | 02 humidity> 00 55`. Returns the requested key, undefined for other frames.
+ */
+function w100ExternalRequest(frame: Buffer): W100ExternalKey | undefined {
+    if (frame[3] !== 0x84 || frame[6] !== 0x06 || !frame.subarray(9, 17).equals(w100FictiveSensor)) return undefined;
+    return ({1: "external_temperature", 2: "external_humidity"} as const)[frame[18] as 1 | 2];
+}
+
+/**
  * Requests that need the W100 awake (sleepy end device), sent on a temperature/humidity report: the pending external
  * values, and a read of 0x00F7 (battery) when it was not received for 4 hours, some W100 never send it.
  */
@@ -9789,6 +10120,10 @@ export const fromZigbee = {
                     // Without acknowledgement and sending back the resulting values, the W100 blocks (E01/E02).
                     if (attr[3] === 0x84) await w100WriteFrame(msg.endpoint, 0x24, attr[4], 0x05, [0x00, 0x00, 0x00, ...w100HubMac, 0x00]);
                     if (request || data) await w100SendPMTSD(msg.endpoint, pmtsd, meta.device);
+                    // Requested external value: send the last one, otherwise the W100 only receives it when it changes.
+                    const external = w100ExternalRequest(attr);
+                    const value = external && meta.state[external];
+                    if (meta.state.sensor === "external" && typeof value === "number") await w100WriteExternal(msg.endpoint, external, value);
                 } catch (error) {
                     logger.error(`Aqara W100: Failed to respond to PMTSD frame: ${(error as Error).message}`, NS);
                 }
@@ -9808,7 +10143,11 @@ export const fromZigbee = {
             if (result) {
                 const temperature = Object.values(result)[0];
                 const defaults = w100EnsureDefaults(meta);
-                return {temperature, local_temperature: temperature, ...defaults};
+                return {
+                    temperature,
+                    local_temperature: calibrateAndPrecisionRoundOptions(temperature, options ?? {}, "local_temperature"),
+                    ...defaults,
+                };
             }
         },
     } satisfies Fz.Converter<"msTemperatureMeasurement", undefined, ["attributeReport", "readResponse"]>,

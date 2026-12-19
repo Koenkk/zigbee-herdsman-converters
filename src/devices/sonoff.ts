@@ -1469,10 +1469,13 @@ const parseSonoffTrvzbtRemoteTemperatureLinkage = (value: unknown): KeyValueAny 
         const remoteTemperatureLinkage: SonoffTrvzbtRemoteTemperatureLinkage = status === 0x01 || status === 0x03 ? "ON" : "OFF";
         const remoteSetpointTemperature = Buffer.from(data.slice(1, 3)).readInt16LE(0) / sonoffTrvzbtRemoteSetpointTemperatureScale;
 
-        return {
+        const result: KeyValueAny = {
             remote_temperature_linkage: remoteTemperatureLinkage,
-            remote_setpoint_temperature: remoteSetpointTemperature,
         };
+        if (isSonoffTrvzbtRemoteSetpointTemperature(remoteSetpointTemperature)) {
+            result.remote_setpoint_temperature = remoteSetpointTemperature;
+        }
+        return result;
     }
 };
 
@@ -1569,6 +1572,7 @@ const featureGates = {
     snzb09p_support_chime: firmwareSupportFeaturesVersion("1.1.9", "higher", {modelID: "SNZB-09P"}),
     snzb09p_support_alarm_status: firmwareSupportFeaturesVersion("1.1.9", "higher", {modelID: "SNZB-09P"}),
     trvzb_support_screen_orientation: firmwareSupportFeaturesVersion("1.4.0", "higher", {modelID: "TRVZB"}),
+    s60zbtp_support_child_lock: firmwareSupportFeaturesVersion("2.1.4", "higher"),
     // Single-channel SWV-ZF* supports unified units from 1.1.0; dual-channel SWV-ZF2 supports them from 1.0.9.
     swvzne_supports_unified_imperial_gallon: (device?: Zh.Device): boolean => {
         if (!device) return false;
@@ -1783,6 +1787,7 @@ type ExternalInchingAgs = {
 
 export interface SonoffEwelink {
     attributes: {
+        childLock: number;
         networkLed: number;
         backLight: number;
         faultCode: number;
@@ -2574,6 +2579,7 @@ const sonoffExtend = {
             name: "customClusterEwelink",
             ID: 0xfc11,
             attributes: {
+                childLock: {name: "childLock", ID: 0x0000, type: Zcl.DataType.BOOLEAN, write: true},
                 networkLed: {name: "networkLed", ID: 0x0001, type: Zcl.DataType.BOOLEAN, write: true},
                 backLight: {name: "backLight", ID: 0x0002, type: Zcl.DataType.BOOLEAN, write: true},
                 faultCode: {name: "faultCode", ID: 0x0010, type: Zcl.DataType.INT32, write: true, min: -2147483648},
@@ -3012,7 +3018,13 @@ const sonoffExtend = {
                         .withValueStep(0.5),
                 )
                 .withFeature(
-                    e.binary("inching_mode", ea.SET, "ON", "OFF").withDescription("Set inching off or inching on mode.").withValueToggle("ON"),
+                    e
+                        .binary("inching_mode", ea.SET, "ON", "OFF")
+                        .withDescription(
+                            "Set inching off or inching on mode. OFF: turn off automatically after each turn on. " +
+                                "ON: turn on automatically after each turn off. Defaults to ON when omitted.",
+                        )
+                        .withValueToggle("ON"),
                 ),
             endpointNames,
         );
@@ -3031,7 +3043,15 @@ const sonoffExtend = {
                         inchingMode = `inching_mode_${meta.endpoint_name}`;
                     }
 
-                    const tmpTime = Number(Math.round(Number((value[inchingTime as keyof typeof value] * 2).toFixed(1))).toFixed(1));
+                    utils.assertObject<Record<string, unknown>>(value, key);
+                    const control = value[inchingControl];
+                    // Only the exact expose values are accepted: previously any value other than "DISABLE"
+                    // (e.g. "ON" or "OFF") silently enabled inching.
+                    utils.validateValue(control, ["ENABLE", "DISABLE"]);
+                    const mode = value[inchingMode] ?? "ON";
+                    utils.validateValue(mode, ["ON", "OFF"]);
+
+                    const tmpTime = Number(Math.round(Number(((value[inchingTime] as number) * 2).toFixed(1))).toFixed(1));
 
                     const payloadValue: number[] = [];
                     payloadValue[0] = 0x01; // Cmd
@@ -3040,10 +3060,10 @@ const sonoffExtend = {
                     payloadValue[3] = 0x80; // SeqNum
 
                     payloadValue[4] = 0x00; // Mode
-                    if (value[inchingControl as keyof typeof value] !== "DISABLE") {
+                    if (control === "ENABLE") {
                         payloadValue[4] |= 0x80;
                     }
-                    if (value[inchingMode as keyof typeof value] !== "OFF") {
+                    if (mode === "ON") {
                         payloadValue[4] |= 0x01;
                     }
 
@@ -3070,7 +3090,7 @@ const sonoffExtend = {
                         {data: payloadValue},
                         {manufacturerCode: Zcl.ManufacturerCode.SHENZHEN_COOLKIT_TECHNOLOGY_CO_LTD},
                     );
-                    return {state: {[key]: value}};
+                    return {state: {[key]: {...value, [inchingControl]: control, [inchingMode]: mode}}};
                 },
             },
         ];
@@ -4737,18 +4757,18 @@ const sonoffExtend = {
                 .withCategory("config"),
             e
                 .numeric("remote_temperature", ea.STATE_SET)
-                .withValueMin(-20)
+                .withValueMin(-50)
                 .withValueMax(60)
                 .withUnit("°C")
                 .withValueStep(0.1)
                 .withDescription(
-                    "Remote temperature value displayed on the E-ink screen. Note: wake up the device by pressing the button on the back before changing this value.",
+                    "Remote temperature value displayed on the E-ink screen. Note: Wake up the device by pressing the button on the back before changing this value. The configurable range is -50°C to 60°C. Please ensure the selected value is within the remote sensor's recommended operating temperature range.",
                 )
                 .withCategory("config"),
             e
                 .numeric("remote_humidity", ea.STATE_SET)
-                .withValueMin(5)
-                .withValueMax(95)
+                .withValueMin(1)
+                .withValueMax(99)
                 .withUnit("%")
                 .withDescription(
                     "Remote humidity value displayed on the E-ink screen. Note: wake up the device by pressing the button on the back before changing this value.",
@@ -9626,9 +9646,10 @@ const sonoffExtend = {
     }),
 };
 
-// Filter out 0 value for timer_mode_target_temp, as 0 indicates "no timer target temperature set"
-// and would be outside the valid range of 4-35°C, causing Home Assistant validation errors.
-// See: https://github.com/Koenkk/zigbee-herdsman-converters/issues/12847
+// Convert 0 (or non-finite) temporaryModeTemp to null for timer_mode_target_temp, as 0 indicates
+// "no timer target temperature set" and would be outside the valid range of 4-35°C, causing Home Assistant
+// validation errors. Returning null (instead of undefined) also clears any stale 0 in Z2M's cached state.
+// See: https://github.com/Koenkk/zigbee-herdsman-converters/issues/12847 and #14068
 const trvzbTimerModeTempFzConvert: Fz.Converter<"customSonoffTrvzb", SonoffTrvzb, ["attributeReport", "readResponse"]>["convert"] = (
     model,
     msg,
@@ -9637,8 +9658,12 @@ const trvzbTimerModeTempFzConvert: Fz.Converter<"customSonoffTrvzb", SonoffTrvzb
     meta,
 ) => {
     const value = msg.data["temporaryModeTemp"];
-    if (value !== undefined && value !== 0) {
-        return {timer_mode_target_temp: value / 100};
+    if (value !== undefined) {
+        const numericValue = Number(value);
+        if (!Number.isFinite(numericValue) || numericValue === 0) {
+            return {timer_mode_target_temp: null};
+        }
+        return {timer_mode_target_temp: numericValue / 100};
     }
     return undefined;
 };
@@ -11114,7 +11139,7 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         version: "0.0.1",
         extend: [
-            m.battery(),
+            m.battery({voltage: true, voltageReporting: true}),
             m.customLocalTemperatureCalibrationRange({
                 min: sonoffTrvzbtLocalTemperatureCalibrationRange.min,
                 max: sonoffTrvzbtLocalTemperatureCalibrationRange.max,
@@ -12117,6 +12142,18 @@ export const definitions: DefinitionWithExtend[] = [
                 configureReporting: true,
             }),
             sonoffExtend.addCustomClusterEwelink(),
+            withConditionalExpose(
+                m.binary<"customClusterEwelink", SonoffEwelink>({
+                    name: "child_lock",
+                    cluster: "customClusterEwelink",
+                    attribute: "childLock",
+                    entityCategory: "config",
+                    description: "Enables/disables physical input on the device",
+                    valueOn: ["LOCK", 0x01],
+                    valueOff: ["UNLOCK", 0x00],
+                }),
+                featureGates.s60zbtp_support_child_lock,
+            ),
             m.binary<"customClusterEwelink", SonoffEwelink>({
                 name: "network_indicator",
                 cluster: "customClusterEwelink",
@@ -12248,6 +12285,18 @@ export const definitions: DefinitionWithExtend[] = [
                 configureReporting: true,
             }),
             sonoffExtend.addCustomClusterEwelink(),
+            withConditionalExpose(
+                m.binary<"customClusterEwelink", SonoffEwelink>({
+                    name: "child_lock",
+                    cluster: "customClusterEwelink",
+                    attribute: "childLock",
+                    entityCategory: "config",
+                    description: "Enables/disables physical input on the device",
+                    valueOn: ["LOCK", 0x01],
+                    valueOff: ["UNLOCK", 0x00],
+                }),
+                featureGates.s60zbtp_support_child_lock,
+            ),
             m.binary<"customClusterEwelink", SonoffEwelink>({
                 name: "network_indicator",
                 cluster: "customClusterEwelink",
@@ -13301,7 +13350,6 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Shared measured water flow across both outlets",
                 unit: "m³/h",
                 access: "STATE",
-                reporting: {min: 10, max: 3600, change: 1},
                 fzConvert: (_model, msg) => {
                     if (msg.endpoint.ID !== 1 || !Object.hasOwn(msg.data, "measuredValue")) return;
                     // Null reports interleave with measured values; do not turn unknown flow into zero.
@@ -13446,6 +13494,16 @@ export const definitions: DefinitionWithExtend[] = [
 
             const endpoint = device.getEndpoint(1);
             if (endpoint) {
+                if (endpoint.supportsInputCluster("msFlowMeasurement")) {
+                    try {
+                        await reporting.bind(endpoint, coordinatorEndpoint, ["msFlowMeasurement"]);
+                        await endpoint.configureReporting("msFlowMeasurement", [
+                            {attribute: "measuredValue", minimumReportInterval: 10, maximumReportInterval: 3600, reportableChange: 1},
+                        ]);
+                    } catch (error) {
+                        logger.warning(`SWV-ZF2 msFlowMeasurement bind/reporting failed: ${error}`, NS);
+                    }
+                }
                 await endpoint.read("customClusterEwelink", [0x500c]).catch((error) => {
                     logger.warning(`SWV-ZF2 read customClusterEwelink(valveAbnormalState) failed: ${error}`, NS);
                 });
@@ -14805,7 +14863,7 @@ export const definitions: DefinitionWithExtend[] = [
                     },
                 },
             }),
-            m.battery(),
+            m.battery({voltage: true, voltageReporting: true}),
             m.temperature({reporting: {min: 5, max: 1800, change: 20}}),
             m.humidity({reporting: {min: 5, max: 1800, change: 100}}),
             sonoffExtend.temperatureHumidityCalculatedValues(),
