@@ -12,6 +12,7 @@ import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
 import * as globalStore from "../lib/store";
 import * as tuya from "../lib/tuya";
+import {createTuyaLedColorSupport} from "../lib/tuya/ledColor";
 import type {DefinitionWithExtend, Expose, Fz, KeyValue, KeyValueAny, Tuya, Tz, Zh} from "../lib/types";
 import * as utils from "../lib/utils";
 import {addActionGroup, hasAlreadyProcessedMessage, isDummyDevice, postfixWithEndpointName} from "../lib/utils";
@@ -19,6 +20,7 @@ import * as zosung from "../lib/zosung";
 
 const NS = "zhc:tuya";
 const {tuyaLight, tuyaBase, tuyaMagicPacket, dpBinary, dpNumeric, dpEnumLookup, tuyaWeatherForecast} = tuya.modernExtend;
+const singleGangLedColorSupport = createTuyaLedColorSupport({datapoint: 107, gangCount: 1});
 
 const e = exposes.presets;
 const ea = exposes.access;
@@ -1016,6 +1018,12 @@ const tzLocal = {
             const bottom = entries.find(([attr]) => positionKey(attr) === "position_bottom");
             if (entries.length === 2 && top && bottom) {
                 // Zigbee2MQTT can put the selected endpoint's position last; send top first regardless.
+                if (meta.device?.modelID === "YKV24SAED" && meta.device.manufacturerName === "Yooksmart") {
+                    const send = (entry: (typeof entries)[number]) =>
+                        tuya.tz.datapoints.convertSet(entity, key, value, {...meta, message: Object.fromEntries([entry])});
+                    const [, result] = await Promise.all([send(top), send(bottom)]);
+                    return result;
+                }
                 return await tuya.tz.datapoints.convertSet(entity, key, value, {...meta, message: Object.fromEntries([top, bottom])});
             }
             return tuya.tz.datapoints.convertSet(entity, key, value, meta);
@@ -1130,6 +1138,11 @@ const tzLocal = {
         options: [exposes.options.color_sync()],
         convertSet: async (entity, _key, _value, meta) => {
             const newState: KeyValue = {};
+            // `state` is handled by `tz.on_off`, but zigbee2mqtt can call this converter before it while the light is still
+            // off. The light ignores `moveToLevel` and `moveToColorTemp` while off and the following `on` restores its
+            // previous brightness and color temperature, so turn it on with `moveToLevelWithOnOff`.
+            // https://github.com/Koenkk/zigbee-herdsman-converters/issues/14101
+            const turnOn = utils.isString(meta.message.state) && meta.message.state.toLowerCase() === "on";
 
             // The color mode encodes whether the light is using its white LEDs or its color LEDs
             let colorMode = meta.state.color_mode ?? colorModeLookup[ColorMode.ColorTemp];
@@ -1151,17 +1164,20 @@ const tzLocal = {
 
             // A transition time of 0 would be treated as about 1 second, probably some kind of fallback/default
             // transition time, so for "no transition" we use 1 (tenth of a second).
-            const transtime = typeof meta.message.transition === "number" ? meta.message.transition * 10 : 0.1;
+            const transtime = typeof meta.message.transition === "number" ? Math.round(meta.message.transition * 10) : 1;
+
+            // 255 is out of range and switches the light off
+            const messageBrightness = "brightness" in meta.message ? Math.min(254, utils.toNumber(meta.message.brightness, "brightness")) : undefined;
 
             if (colorMode === colorModeLookup[ColorMode.ColorTemp]) {
-                if ("brightness" in meta.message) {
+                if (messageBrightness !== undefined) {
                     await entity.command(
                         "genLevelCtrl",
-                        "moveToLevel",
-                        {level: Number(meta.message.brightness), transtime, optionsMask: 0, optionsOverride: 0},
+                        turnOn && messageBrightness > 0 ? "moveToLevelWithOnOff" : "moveToLevel",
+                        {level: messageBrightness, transtime, optionsMask: 0, optionsOverride: 0},
                         utils.getOptions(meta.mapped, entity),
                     );
-                    newState.brightness = meta.message.brightness;
+                    newState.brightness = messageBrightness;
                 }
 
                 if ("color_temp" in meta.message) {
@@ -1195,9 +1211,9 @@ const tzLocal = {
                     };
 
                     // Apply changes
-                    if ("brightness" in meta.message) {
-                        newSettings.brightness = meta.message.brightness;
-                        newState.brightness = meta.message.brightness;
+                    if (messageBrightness !== undefined) {
+                        newSettings.brightness = messageBrightness;
+                        newState.brightness = messageBrightness;
                     }
                     if ("color" in meta.message) {
                         // The Z2M UI sends `{ hex:'#xxxxxx' }`.
@@ -1784,6 +1800,13 @@ const dualRailPosition = (rail: "top" | "bottom"): Tuya.ValueConverterSingle => 
     },
 });
 
+// Position report and set datapoints read 254 until both end limits are set on the motor; skip those values.
+const coverPositionInvertedLimitsSet: Tuya.ValueConverterSingle = {
+    to: tuya.valueConverter.coverPositionInverted.to,
+    from: (value: number, meta, options, publish) =>
+        value > 100 ? undefined : tuya.valueConverter.coverPositionInverted.from(value, meta, options, publish),
+};
+
 const fzLocal = {
     // FUT035Z+ (_TZB210_ue01a0s2) reports RF color temperature changes
     // as raw lightingColorCtrl frames without updating colorTemperature.
@@ -1928,7 +1951,19 @@ const fzLocal = {
     TS0201_humidity: {
         ...fz.humidity,
         convert: (model, msg, publish, options, meta) => {
-            if (
+            if (meta.device.manufacturerName === "_TZ3210_ncw88jfq" && msg.endpoint.clusters.genBasic?.attributes?.[0xffe4] === 1) {
+                // Firmware variant with Tuya genBasic attribute 0xFFE4 = 1 (reported by the device itself):
+                // reports in 0.01 % steps (last digit 0) and overflows from 65.6 % (last digit 6, add 6554).
+                // Fast changes are additionally reported in 0.1 % steps with disableDefaultResponse = false.
+                // Read response format is unknown, ignore them. https://github.com/zigpy/zha-device-handlers/issues/3097
+                if (msg.type !== "attributeReport") return;
+                const value = msg.data.measuredValue;
+                if (msg.meta.frameControl?.disableDefaultResponse === false || (value % 10 !== 0 && value % 10 !== 6)) {
+                    msg.data.measuredValue = value * 10;
+                } else if (value % 10 === 6) {
+                    msg.data.measuredValue = value + 6554;
+                }
+            } else if (
                 ["_TZ3210_ncw88jfq", "_TZ3000_ywagc4rj", "_TZ3000_isw9u95y", "_TZ3000_yupc0pb7", "_TZ3000_wol32olt"].includes(
                     meta.device.manufacturerName,
                 )
@@ -2767,14 +2802,195 @@ function hhst001Schedule(day: number): Tuya.ValueConverterSingle {
 }
 
 const am43OpeningMode = tuya.valueConverterBasic.lookup({tilt: tuya.enum(0), lift: tuya.enum(1)});
-const am43Position = (converter: Tuya.ValueConverterSingle): Tuya.ValueConverterSingle => ({
+const am43Position = (converter: Tuya.ValueConverterSingle, extra: KeyValue = {}): Tuya.ValueConverterSingle => ({
     from: (v, meta, options, publish, msg) => {
         const value = converter.from(v, meta, options, publish, msg);
-        return {[meta.device.meta.openingMode === "tilt" ? "tilt" : "position"]: value, state: value === 0 ? "CLOSE" : "OPEN"};
+        return {[meta.device.meta.openingMode === "tilt" ? "tilt" : "position"]: value, state: value === 0 ? "CLOSE" : "OPEN", ...extra};
     },
 });
 
+// The AM43 reports the start and end of every movement, also when using the physical button:
+// dp1 (control) 0 = starts opening, 1 = stopped, 2 = starts closing; dp7 (work_state, only some
+// manufacturers) 0 = opening, 1 = closing. The real position (dp3) is only reported when the motor stops.
+const am43Moving = (lookup: KeyValue): Tuya.ValueConverterSingle => ({
+    from: (v: number) => (lookup[v] !== undefined ? {moving: lookup[v]} : {}),
+});
+
+// _TZE284_fzo2pocs has always used the inverted mapping, _TZE200_fzo2pocs reports the position as is
+const zm25tqPosition: Tuya.ValueConverterSingle = {
+    to: (v, meta) =>
+        meta.device.manufacturerName === "_TZE284_fzo2pocs"
+            ? tuya.valueConverter.coverPositionInverted.to(v, meta)
+            : tuya.valueConverter.coverPosition.to(v, meta),
+    from: (v, meta, options, publish) =>
+        meta.device.manufacturerName === "_TZE284_fzo2pocs"
+            ? tuya.valueConverter.coverPositionInverted.from(v, meta, options, publish)
+            : tuya.valueConverter.coverPosition.from(v, meta, options, publish),
+};
+
 export const definitions: DefinitionWithExtend[] = [
+    {
+        fingerprint: [{modelID: "TS0601", manufacturerName: "_TZE204_wo2axd51"}],
+        model: "SV60_TVR",
+        vendor: "Tesla",
+        description: "Thermostatic radiator valve",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [
+            // Already tested and working.
+            e.numeric("current_temperature", ea.STATE).withUnit("°C").withDescription("Current measured temperature"),
+            e
+                .numeric("target_temperature", ea.STATE_SET)
+                .withUnit("°C")
+                .withValueMin(5)
+                .withValueMax(35)
+                .withValueStep(0.5)
+                .withDescription("Target temperature"),
+            e.numeric("battery", ea.STATE).withUnit("%").withValueMin(0).withValueMax(100).withDescription("Battery percentage"),
+            e.binary("child_lock", ea.STATE_SET, true, false).withDescription("Child lock"),
+            e.binary("window_check", ea.STATE_SET, true, false).withDescription("Window detection enable"),
+            e
+                .enum("mode", ea.STATE_SET, ["Standby", "Anti_forst", "eco", "Comfort", "auto", "on"])
+                .withDescription("Operating mode (auto/on not yet tested)"),
+
+            // Additional datapoints observed in dataQuery; mostly read-only.
+            e.numeric("valve_work_state_raw", ea.STATE).withDescription("DP3 valve work state: raw enum (0 or 1)"),
+            e.numeric("window_state_raw", ea.STATE).withDescription("DP15 window state: raw enum (0 or 1)"),
+            e
+                .numeric("upper_temp", ea.STATE_SET)
+                .withUnit("°C")
+                .withValueMin(20)
+                .withValueMax(35)
+                .withValueStep(0.5)
+                .withDescription("Maximum allowed setpoint"),
+            e
+                .numeric("lower_temp", ea.STATE_SET)
+                .withUnit("°C")
+                .withValueMin(5)
+                .withValueMax(15)
+                .withValueStep(0.5)
+                .withDescription("Minimum allowed setpoint"),
+            e
+                .numeric("temp_correction", ea.STATE_SET)
+                .withUnit("°C")
+                .withValueMin(-10)
+                .withValueMax(10)
+                .withValueStep(0.1)
+                .withDescription("Temperature calibration offset"),
+            e.text("mfg_model", ea.STATE).withDescription("Manufacturer model identifier"),
+            e.numeric("motor_thrust_raw", ea.STATE).withDescription("DP110 motor thrust: raw enum"),
+            e.enum("brightness", ea.STATE_SET, ["high", "mid", "low"]).withDescription("Display brightness (DP111)"),
+            e.enum("screen_orientation", ea.STATE_SET, ["up", "down", "left", "right"]).withDescription("Display orientation (DP113)"),
+            e.numeric("valve_open_degree", ea.STATE).withUnit("%").withDescription("Valve opening percentage"),
+            e.numeric("switch_wrap", ea.STATE).withDescription("DP115 switch wrap setting, scaled by 10"),
+            e.text("motor_data", ea.STATE).withDescription("Raw motor diagnostic string"),
+            e
+                .numeric("vacation_duration", ea.STATE_SET)
+                .withUnit("days")
+                .withValueMin(0)
+                .withValueMax(364)
+                .withValueStep(1)
+                .withDescription("Vacation duration"),
+            e
+                .numeric("boost_duration", ea.STATE_SET)
+                .withUnit("min")
+                .withValueMin(0)
+                .withValueMax(120)
+                .withValueStep(1)
+                .withDescription("Boost duration"),
+            e
+                .numeric("comfort_set_temp", ea.STATE_SET)
+                .withUnit("°C")
+                .withValueMin(5)
+                .withValueMax(35)
+                .withValueStep(0.5)
+                .withDescription("Comfort preset temperature"),
+            e
+                .numeric("eco_set_temp", ea.STATE_SET)
+                .withUnit("°C")
+                .withValueMin(5)
+                .withValueMax(35)
+                .withValueStep(0.5)
+                .withDescription("Eco preset temperature"),
+            e
+                .numeric("antifreeze_set_temp", ea.STATE_SET)
+                .withUnit("°C")
+                .withValueMin(0.5)
+                .withValueMax(35)
+                .withValueStep(0.5)
+                .withDescription("Antifreeze preset temperature"),
+            e.binary("antifreeze_enabled", ea.STATE_SET, true, false).withDescription("Antifreeze protection enabled"),
+            e.numeric("temporary_start_time", ea.STATE).withDescription("DP124 temporary start time (raw)"),
+            e.numeric("system_mode_raw", ea.STATE).withDescription("DP127 system mode: raw enum"),
+            e.numeric("support_features", ea.STATE).withDescription("DP125 supported feature bitmask"),
+            e.numeric("app_features", ea.STATE).withDescription("DP126 application feature bitmask"),
+            e.numeric("app_command_timestamp", ea.STATE).withDescription("DP112 app command timestamp (raw)"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                // Tested controls.
+                [4, "target_temperature", tuya.valueConverter.divideBy10],
+                [5, "current_temperature", tuya.valueConverter.divideBy10],
+                [6, "battery", tuya.valueConverter.raw],
+                [7, "child_lock", tuya.valueConverter.raw],
+                [14, "window_check", tuya.valueConverter.raw],
+                [
+                    2,
+                    "mode",
+                    tuya.valueConverterBasic.lookup({
+                        Standby: tuya.enum(0),
+                        // biome-ignore lint/style/useNamingConvention: preserve the external converter’s published mode value
+                        Anti_forst: tuya.enum(1),
+                        eco: tuya.enum(2),
+                        Comfort: tuya.enum(3),
+                        auto: tuya.enum(4),
+                        on: tuya.enum(5),
+                    }),
+                ],
+
+                // Additional reported datapoints (only selected exposes are writable).
+                [3, "valve_work_state_raw", tuya.valueConverter.raw],
+                [15, "window_state_raw", tuya.valueConverter.raw],
+                [9, "upper_temp", tuya.valueConverter.divideBy10],
+                [10, "lower_temp", tuya.valueConverter.divideBy10],
+                [47, "temp_correction", tuya.valueConverter.divideBy10],
+                [109, "mfg_model", tuya.valueConverter.raw],
+                [110, "motor_thrust_raw", tuya.valueConverter.raw],
+                [
+                    111,
+                    "brightness",
+                    tuya.valueConverterBasic.lookup({
+                        high: tuya.enum(0),
+                        mid: tuya.enum(1),
+                        low: tuya.enum(2),
+                    }),
+                ],
+                [
+                    113,
+                    "screen_orientation",
+                    tuya.valueConverterBasic.lookup({
+                        up: tuya.enum(0),
+                        down: tuya.enum(1),
+                        left: tuya.enum(2),
+                        right: tuya.enum(3),
+                    }),
+                ],
+                [114, "valve_open_degree", tuya.valueConverter.divideBy10],
+                [115, "switch_wrap", tuya.valueConverter.divideBy10],
+                [116, "motor_data", tuya.valueConverter.raw],
+                [117, "vacation_duration", tuya.valueConverter.raw],
+                [118, "boost_duration", tuya.valueConverter.raw],
+                [119, "comfort_set_temp", tuya.valueConverter.divideBy10],
+                [120, "eco_set_temp", tuya.valueConverter.divideBy10],
+                [121, "antifreeze_set_temp", tuya.valueConverter.divideBy10],
+                [122, "antifreeze_enabled", tuya.valueConverter.raw],
+                [124, "temporary_start_time", tuya.valueConverter.raw],
+                [127, "system_mode_raw", tuya.valueConverter.raw],
+                [125, "support_features", tuya.valueConverter.raw],
+                [126, "app_features", tuya.valueConverter.raw],
+                [112, "app_command_timestamp", tuya.valueConverter.raw],
+            ],
+        },
+    },
     {
         fingerprint: tuya.fingerprint("TS0601", ["_TZE284_5qfrnbqs"]),
         model: "CTL-Mini-DTP-TYZ/AC",
@@ -5075,6 +5291,7 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZE204_yojqa8xn",
             "_TZE284_chbyv06x",
             "_TZE28C1000000_chbyv06x",
+            "_TZE28C1000000_z4octmnr",
         ]),
         model: "TS0601_gas_sensor_2",
         vendor: "Tuya",
@@ -5099,6 +5316,7 @@ export const definitions: DefinitionWithExtend[] = [
                 "_TZE284_chbyv06x",
                 "_TZE28C1000000_chbyv06x",
             ]),
+            tuya.whitelabel("Nova Digital", "SNZ-GAS", "Gas sensor", ["_TZE28C1000000_z4octmnr"]),
         ],
         meta: {
             tuyaDatapoints: [
@@ -5140,7 +5358,13 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_mby4kbtq", "_TZE204_mby4kbtq", "_TZE204_uo8qcagc", "_TZE284_uo8qcagc"]),
+        fingerprint: tuya.fingerprint("TS0601", [
+            "_TZE200_mby4kbtq",
+            "_TZE204_mby4kbtq",
+            "_TZE204_uo8qcagc",
+            "_TZE284_uo8qcagc",
+            "_TZE28C1000000_uo8qcagc",
+        ]),
         model: "TS0601_gas_sensor_4", // _TZE200_mby4kbtq looks like TS0601_gas_sensor_2
         vendor: "Tuya",
         description: "Gas sensor",
@@ -5546,6 +5770,7 @@ export const definitions: DefinitionWithExtend[] = [
                 "_TZ3000_w0ypwa1f",
                 "_TZ3000_wpueorev",
                 "_TZ3000_cmcjbqup",
+                "_TZ3000_oknvq1nn",
             ]),
             ...tuya.fingerprint("TS0011", ["_TYZB01_rifa0wlb"]),
         ],
@@ -5778,12 +6003,24 @@ export const definitions: DefinitionWithExtend[] = [
     {
         // https://github.com/Koenkk/zigbee2mqtt/issues/18301
         fingerprint: tuya.fingerprint("TS0505B", ["_TZB210_3zfp8mki"]),
-        model: "WZ5_dim_2",
+        model: "WZS5",
         vendor: "Skydance",
-        description: "Zigbee & RF 5 in 1 LED controller (DIM mode)",
-        extend: [tuya.modernExtend.tuyaLight({colorTemp: {range: [153, 500]}, color: {modes: ["hs"]}})],
-        // Has separate colour and white channels, genLevelCtrl only controls the white one
-        toZigbee: [tz.on_off, tzLocal.led_control],
+        description: "Zigbee 3.0 RGB+CCT LED controller",
+        whiteLabel: [{vendor: "Skydance", model: "WZ5_dim_2", description: "Zigbee & RF 5 in 1 LED controller (DIM mode)"}],
+        extend: [
+            tuya.modernExtend.tuyaLightEffects(
+                tuya.modernExtend.tuyaLight({
+                    colorTemp: {range: [153, 500]},
+                    color: {modes: ["hs"]},
+                    // Not supported by the firmware
+                    doNotDisturb: false,
+                    colorPowerOnBehavior: false,
+                }),
+                // Has separate colour and white channels, genLevelCtrl only controls the white one
+                {effects: tuya.lightEffects.color, lightConverter: tzLocal.led_control},
+            ),
+        ],
+        toZigbee: [tz.on_off],
         configure: (device, coordinatorEndpoint) => {
             device.getEndpoint(1).saveClusterAttributeKeyValue("lightingColorCtrl", {colorCapabilities: 29});
         },
@@ -6082,6 +6319,34 @@ export const definitions: DefinitionWithExtend[] = [
         whiteLabel: [tuya.whitelabel("Tuya", "ZMS-102", "Motion sensor", ["_TZ3000_msl6wxk9"])],
     },
     {
+        fingerprint: tuya.fingerprint("TS0202", ["_TZ3000_qdnrzbd3"]),
+        model: "227A",
+        vendor: "Lightpro",
+        description: "Motion sensor",
+        extend: [
+            m.iasZoneAlarm({zoneType: "occupancy", zoneAttributes: ["alarm_1", "tamper", "battery_low"]}),
+            m.battery({voltage: true}),
+            m.enumLookup({
+                name: "sensitivity",
+                cluster: "ssIasZone",
+                attribute: "currentZoneSensitivityLevel",
+                lookup: {low: 2, medium: 1, high: 0},
+                description: "PIR sensor sensitivity",
+                reporting: false,
+                entityCategory: "config",
+            }),
+            m.enumLookup({
+                name: "keep_time",
+                cluster: "ssIasZone",
+                attribute: {ID: 0xf001, type: DataType.UINT8},
+                lookup: {"30": 0, "60": 1, "120": 2},
+                description: "PIR keep time in seconds",
+                reporting: false,
+                entityCategory: "config",
+            }),
+        ],
+    },
+    {
         fingerprint: tuya.fingerprint("TS0202", ["_TZ3000_o4mkahkc"]),
         model: "IH012-RT02",
         vendor: "Tuya",
@@ -6146,6 +6411,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Tuya",
         description: "Water leak detector",
         fromZigbee: [fz.ias_water_leak_alarm_1, fz.battery],
+        version: "0.0.1",
         whiteLabel: [
             {vendor: "CR Smart Home", model: "TS0207"},
             {
@@ -6498,6 +6764,61 @@ export const definitions: DefinitionWithExtend[] = [
                 [34, "max_temperature_limit", tuya.valueConverter.raw],
                 [36, "running_state", tuya.valueConverterBasic.lookup({idle: 1, heat: 0})],
                 [40, "child_lock", tuya.valueConverter.lockUnlock],
+                [104, "heating_mode", tuya.valueConverterBasic.lookup({ON: true, OFF: false})],
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE2841000000_smcqit2l"]),
+        model: "BHT-209WM-GCZB",
+        vendor: "Beca",
+        description: "Battery Zigbee thermostat with dry contact for boiler control",
+        extend: [tuya.modernExtend.tuyaBase({dp: true, forceTimeUpdates: true, timeStart: "1970"})],
+        exposes: [
+            e.child_lock(),
+            e
+                .climate()
+                .withSystemMode(["off", "heat"], ea.STATE_SET)
+                .withLocalTemperature(ea.STATE)
+                .withSetpoint("current_heating_setpoint", 5, 45, 0.5, ea.STATE_SET)
+                .withLocalTemperatureCalibration(-9, 9, 1, ea.STATE_SET)
+                .withRunningState(["idle", "heat"], ea.STATE),
+            e
+                .min_temperature()
+                .withValueMin(5)
+                .withValueMax(15)
+                .withValueStep(1)
+                .withDescription("Lowest heating setpoint allowed on the thermostat"),
+            e
+                .max_temperature()
+                .withValueMin(35)
+                .withValueMax(45)
+                .withValueStep(1)
+                .withDescription("Highest heating setpoint allowed on the thermostat"),
+            e.deadzone_temperature().withValueMin(1).withValueMax(5).withValueStep(1),
+            e
+                .min_temperature_limit()
+                .withValueMin(0)
+                .withValueMax(10)
+                .withValueStep(1)
+                .withDescription("Low temperature protection: turns the boiler on if the room drops below this temperature"),
+            e
+                .binary("heating_mode", ea.STATE_SET, "ON", "OFF")
+                .withDescription("ON = heating, OFF = cooling. Must stay ON for boiler control")
+                .withCategory("config"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "system_mode", tuya.valueConverterBasic.lookup({off: false, heat: true})],
+                [16, "current_heating_setpoint", tuya.valueConverter.divideBy10],
+                [18, "min_temperature", tuya.valueConverter.raw],
+                [24, "local_temperature", tuya.valueConverter.divideBy10],
+                [27, "local_temperature_calibration", tuya.valueConverter.raw],
+                [34, "max_temperature", tuya.valueConverter.raw],
+                [36, "running_state", tuya.valueConverterBasic.lookup({idle: 1, heat: 0})],
+                [40, "child_lock", tuya.valueConverter.lockUnlock],
+                [102, "min_temperature_limit", tuya.valueConverter.raw],
+                [103, "deadzone_temperature", tuya.valueConverter.raw],
                 [104, "heating_mode", tuya.valueConverterBasic.lookup({ON: true, OFF: false})],
             ],
         },
@@ -7614,6 +7935,7 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZE284_lbhh5o6z",
             "_TZE28C1000000_lbhh5o6z",
             "_TZE204_58of2pfn",
+            "_TZE284_o82bxgpq",
         ]),
         model: "TS0601_switch_4_gang_1",
         vendor: "Tuya",
@@ -8445,8 +8767,11 @@ export const definitions: DefinitionWithExtend[] = [
             e.power(),
             e.power_on_behavior().withAccess(ea.STATE_SET),
             tuya.exposes.backlightModeOffOn().withAccess(ea.STATE_SET),
+            ...singleGangLedColorSupport.exposes,
         ],
         extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        fromZigbee: [singleGangLedColorSupport.fromZigbee],
+        toZigbee: [singleGangLedColorSupport.toZigbee],
         meta: {
             tuyaDatapoints: [
                 [1, "state", tuya.valueConverter.onOff],
@@ -8670,6 +8995,7 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZ3000_jwcixnrz",
             "_TZ3000_u2bbagu4",
             "_TZ3000_8utxxtzr",
+            "_TZ3000_sbnmv2rr",
         ]),
         model: "TS0215A_remote",
         vendor: "Tuya",
@@ -8722,6 +9048,22 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
+        fingerprint: tuya.fingerprint("TS0502B", ["_TZ3210_3fokyaq6"]),
+        model: "WZS2",
+        vendor: "Skydance",
+        description: "Zigbee 3.0 CCT LED controller",
+        extend: [
+            tuya.modernExtend.tuyaLightEffects(
+                tuya.modernExtend.tuyaLight({colorTemp: {range: [153, 500]}, configureReporting: true, colorPowerOnBehavior: true}),
+                {effects: tuya.lightEffects.white},
+            ),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            device.getEndpoint(1).saveClusterAttributeKeyValue("lightingColorCtrl", {colorCapabilities: 16});
+            await tuya.configureMagicPacket(device, coordinatorEndpoint);
+        },
+    },
+    {
         fingerprint: tuya.fingerprint("TS0503B", ["_TZB210_lmqquxus"]),
         zigbeeModel: ["TS0502B"],
         model: "TS0502B",
@@ -8754,6 +9096,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("LUUMR", "10010339", "Smart LED G9 2,5W CCT Clear", ["_TZ3210_tqwyiitv"]),
             tuya.whitelabel("ECODO", "ECD-SS12", "Sunset smart downlight 12 W, 1800-5700K", ["_TZ3210_rnj5wxxg"]),
             tuya.whitelabel("ECODO", "DR-MW-2436", "24-36W tunable white smart LED driver", ["_TZ3210_3632cjza"]),
+            tuya.whitelabel("E-GBM-004", "GBM-004", "CCT COB LED driver (ZB-LED0712)", ["_TZ3210_pz9zmxjj"]),
         ],
         extend: [
             tuya.modernExtend.tuyaLight({
@@ -8832,6 +9175,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("Tuya", "ZY-ZTH02", "Temperature and humidity sensor - with or without display", [
                 "_TZ3000_v1w2k9dd",
                 "_TZ3000_rdhukkmi",
+                "_TZ3000_dowj6gyi",
                 "Zbeacon",
             ]),
             tuya.whitelabel("SEDEA", "eTH730", "Temperature and humidity sensor", ["_TZ3000_lqmvrwa2"]),
@@ -8839,7 +9183,8 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("Danfoss", "014G2480", "Temperature and humidity sensor", ["_TZ3000_mxzo5rhf"]),
             tuya.whitelabel("Tuya", "HS09", "Hanging temperature humidity sensor", ["_TZ3000_1twfmkcc"]),
             tuya.whitelabel("Nedis", "ZBSC10WT", "Temperature and humidity sensor", ["_TZ3000_fie1dpkm"]),
-            tuya.whitelabel("Tuya", "TH09Z", "Temperature and humidity sensor", ["_TZ3000_isw9u95y", "_TZ3000_yupc0pb7"]),
+            tuya.whitelabel("Tuya", "TH08Z", "Temperature and humidity sensor", ["_TZ3000_isw9u95y"]),
+            tuya.whitelabel("Tuya", "TH09Z", "Temperature and humidity sensor", ["_TZ3000_yupc0pb7"]),
             tuya.whitelabel("Tuya", "ZTH05_1", "Temperature and humidity sensor", ["_TZ3000_bgsigers"]),
             tuya.whitelabel("Tuya", "TS0201_2", "Temperature and humidity sensor", ["_TZ3000_yujem9ee"]),
             tuya.whitelabel("Shenzhen Forever Young Technology", "UZ-05T", "Temperature and humidity sensor", ["Wing"]),
@@ -8876,10 +9221,7 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        fingerprint: [
-            ...tuya.fingerprint("TS0201", ["_TZ3000_dowj6gyi", "_TZ3000_8ybe88nf", "_TZ3000_akqdg6g7"]),
-            {manufacturerName: "_TZ3000_zl1kmjqx"},
-        ],
+        fingerprint: [...tuya.fingerprint("TS0201", ["_TZ3000_8ybe88nf", "_TZ3000_akqdg6g7"]), {manufacturerName: "_TZ3000_zl1kmjqx"}],
         model: "IH-K009",
         vendor: "Tuya",
         description: "Temperature & humidity sensor",
@@ -9688,6 +10030,15 @@ export const definitions: DefinitionWithExtend[] = [
                     (["_TZ3000_mkhkxx1p", "_TZ3000_kqvb5akv"].includes(device.manufacturerName) && [74].includes(device.applicationVersion)) ||
                     ["_TZ3000_tgddllx4"].includes(device.manufacturerName),
             }),
+            tuya.clusters.addTuyaCommonPrivateCluster(),
+            {
+                isModernExtend: true,
+                fromZigbee: [tuya.fz.inchingSwitch],
+                toZigbee: [tuya.tz.inchingSwitch],
+                exposes: [
+                    (device) => (!isDummyDevice(device) && device.manufacturerName === "_TZ3000_qaabwu5c" ? [tuya.exposes.inchingSwitch(1)] : []),
+                ],
+            },
         ],
     },
     {
@@ -9772,12 +10123,12 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [
             tuya.modernExtend.tuyaBase(),
             tuya.modernExtend.tuyaOnOff({
-                powerOnBehavior2: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3"].includes(m),
-                switchType: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_udl7uyd2"].includes(m),
+                powerOnBehavior2: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_ysiog9xi"].includes(m),
+                switchType: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_udl7uyd2", "_TZ3000_ysiog9xi"].includes(m),
                 backlightModeOffOn: (m) => ["_TZ3000_bzzgvet0", "_TZ3000_p26flek3", "_TZ3000_udl7uyd2"].includes(m),
                 indicatorMode: (m) => ["_TZ3000_p26flek3", "_TZ3000_udl7uyd2"].includes(m),
-                onOffCountdown: (m) => m === "_TZ3000_udl7uyd2",
-                inchingSwitch: (m) => m === "_TZ3000_udl7uyd2",
+                onOffCountdown: (m) => ["_TZ3000_udl7uyd2", "_TZ3000_ysiog9xi"].includes(m),
+                inchingSwitch: (m) => ["_TZ3000_udl7uyd2", "_TZ3000_ysiog9xi"].includes(m),
             }),
             tuya.clusters.addTuyaCommonPrivateCluster(),
         ],
@@ -9789,7 +10140,7 @@ export const definitions: DefinitionWithExtend[] = [
             },
             {vendor: "Lonsonho", model: "X701"},
             {vendor: "Bandi", model: "BDS03G1"},
-            tuya.whitelabel("Nous", "B1Z", "1 gang switch", ["_TZ3000_ctftgjwb"]),
+            tuya.whitelabel("Nous", "B1Z", "1 gang switch", ["_TZ3000_ctftgjwb", "_TZ3000_v5498kdm"]),
             tuya.whitelabel("Tuya", "XMSJ", "Zigbee USB power switch", ["_TZ3000_8n7lqbm0"]),
             tuya.whitelabel("Tuya", "ZG-001", "Smart home relay module", ["_TZ3000_g8n1n7lg"]),
             tuya.whitelabel("Nova Digital", "SA-1", "Safira smart light switch - 1 gang", ["_TZ3000_udl7uyd2"]),
@@ -10765,6 +11116,7 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZE204_g5xqosu7",
             "_TZE200_9vpe3fl1",
             "_TZE28C1000000_alh14edn",
+            "_TZE28C1000000_hpyu4boh",
         ]),
         model: "TS0601_cover_8",
         vendor: "Tuya",
@@ -10776,7 +11128,7 @@ export const definitions: DefinitionWithExtend[] = [
                 te.coverPosition(),
                 e.enum("reverse_direction", ea.STATE_SET, ["forward", "back"]).withDescription("Reverse the motor direction"),
             ];
-            if (device?.manufacturerName !== "_TZE28C1000000_alh14edn") {
+            if (!["_TZE28C1000000_alh14edn", "_TZE28C1000000_hpyu4boh"].includes(device?.manufacturerName)) {
                 exps.push(
                     e.binary("motor_fault", ea.STATE, true, false).withDescription("Motor Fault"),
                     e
@@ -10862,8 +11214,8 @@ export const definitions: DefinitionWithExtend[] = [
         meta: {
             tuyaDatapoints: [
                 [1, "state", tuya.valueConverter.coverAction],
-                [2, "position", tuya.valueConverter.coverPositionInverted],
-                [3, "position", tuya.valueConverter.coverPositionInverted],
+                [2, "position", zm25tqPosition],
+                [3, "position", zm25tqPosition],
                 [5, "reverse_direction", tuya.valueConverterBasic.lookup({forward: tuya.enum(0), back: tuya.enum(1)})],
                 [7, "work_state", tuya.valueConverterBasic.lookup({opening: tuya.enum(0), closing: tuya.enum(1)})],
                 [12, "motor_fault", tuya.valueConverter.trueFalse1],
@@ -11867,6 +12219,7 @@ export const definitions: DefinitionWithExtend[] = [
             !isDummyDevice(device) && device.meta?.openingMode === "tilt" ? e.cover_tilt().setAccess("tilt", ea.STATE_SET) : te.coverPosition(),
             te.motorDirection(),
             e.numeric("motor_speed", ea.STATE_SET).withValueMin(0).withValueMax(255).withDescription("Motor speed").withUnit("rpm"),
+            e.enum("moving", ea.STATE, ["UP", "STOP", "DOWN"]).withDescription("Motor movement, also when using the physical button"),
             e.enum("opening_mode", ea.STATE_SET, ["tilt", "lift"]).withDescription("Opening mode"),
             e.enum("set_upper_limit", ea.SET, ["SET"]).withDescription("Set the upper limit, to reset limits use factory_reset"),
             e.enum("set_bottom_limit", ea.SET, ["SET"]).withDescription("Set the bottom limit, to reset limits use factory_reset"),
@@ -11879,14 +12232,15 @@ export const definitions: DefinitionWithExtend[] = [
         },
         meta: {
             tuyaDatapoints: [
-                [1, null, null], // last control command, not the actual state, which is derived from the position instead
+                // last control command, not the actual state, which is derived from the position instead
+                [1, null, am43Moving({0: "UP", 1: "STOP", 2: "DOWN"})],
                 [1, "state", tuya.valueConverter.coverAction],
                 [2, null, am43Position(tuya.valueConverter.coverPosition)],
-                [3, null, am43Position(tuya.valueConverter.raw)],
+                [3, null, am43Position(tuya.valueConverter.raw, {moving: "STOP"})], // reported when the motor stops
                 [2, "position", tuya.valueConverter.coverPosition],
                 [2, "tilt", tuya.valueConverter.coverPosition],
                 [5, "motor_direction", tuya.valueConverter.tubularMotorDirection],
-                [7, null, null], // work_state, not useful, ignore
+                [7, null, am43Moving({0: "UP", 1: "DOWN"})], // work_state
                 [
                     101,
                     null,
@@ -12165,6 +12519,7 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZE200_rv6iuyxb" /* model: 'TRV06-AT', vendor: 'THALEOS' */,
             "_TZE200_suxywabt" /* model: 'TRV06-AT', vendor: 'THALEOS' */,
             "_TZE200_d3z1ukqw" /* model: 'Eco-4160', vendor: 'Echos' */,
+            "TZE2841000000_o3x45p96",
         ]),
         model: "TS0601_thermostat_3",
         vendor: "Tuya",
@@ -12179,7 +12534,7 @@ export const definitions: DefinitionWithExtend[] = [
                 "_TZE200_4utwozi2",
             ]),
             tuya.whitelabel("AVATTO", "ME168_1", "Thermostatic radiator valve", ["_TZE200_rxntag7i"]),
-            tuya.whitelabel("AVATTO", "TRV06_1", "Thermostatic radiator valve", ["_TZE284_o3x45p96"]),
+            tuya.whitelabel("AVATTO", "TRV06_1", "Thermostatic radiator valve", ["_TZE284_o3x45p96", "TZE2841000000_o3x45p96"]),
             tuya.whitelabel("EARU", "TRV06", "Smart thermostat module", ["_TZE200_yqgbrdyo", "_TZE200_rxq4iti9"]),
             tuya.whitelabel("AVATTO", "AVATTO_TRV06", "Thermostatic radiator valve", ["_TZE284_c6wv4xyo", "_TZE204_o3x45p96"]),
             tuya.whitelabel("THALEOS", "TRV06-AT", "Thermostatic radiator valve", [
@@ -12384,7 +12739,8 @@ export const definitions: DefinitionWithExtend[] = [
                 .withSetpoint("current_heating_setpoint", 5, 45, 0.5, ea.STATE_SET)
                 .withLocalTemperature(ea.STATE)
                 .withPreset(["schedule", "holiday", "manual", "comfort", "eco"])
-                .withSystemMode(["off", "heat"], ea.STATE)
+                .withSystemMode(["heat"], ea.STATE)
+                .withRunningState(["idle", "heat"], ea.STATE)
                 .withLocalTemperatureCalibration(-12, 12, 1, ea.STATE_SET),
             ...tuya.exposes.scheduleAllDays(ea.STATE_SET, "HH:MM/C HH:MM/C HH:MM/C HH:MM/C HH:MM/C HH:MM/C"),
             e.holiday_temperature().withValueMin(5).withValueMax(45),
@@ -12441,11 +12797,13 @@ export const definitions: DefinitionWithExtend[] = [
                 [47, "local_temperature_calibration", tuya.valueConverter.raw],
                 [
                     49,
-                    "system_mode",
-                    tuya.valueConverterBasic.lookup({
-                        off: tuya.enum(0),
-                        heat: tuya.enum(1),
-                    }),
+                    null,
+                    {
+                        from: (v: number) => ({
+                            running_state: v === 0 ? "heat" : "idle",
+                            system_mode: "heat",
+                        }),
+                    },
                 ],
             ],
         },
@@ -13555,7 +13913,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("Nous", "A7Z", "Smart Zigbee Socket", ["_TZ3210_rwmitwj4", "_TZ3008_reatplte", "_TZ3008_1a8m8wd6"]),
             tuya.whitelabel("Zbeacon", "TS011F_plug_1_1", "Smart plug (with power monitoring)", ["Zbeacon"]),
             tuya.whitelabel("AOYAN", "TS011F_AOYAN", "Smart plug with power monitoring", ["AOYAN  "]),
-            tuya.whitelabel("NEO", "NAS-WR01B", "Smart plug (with electrical measurements)", ["_TZ3000_gjnozsaz"]),
+            tuya.whitelabel("NEO", "NAS-WR01B", "Smart plug (with electrical measurements)", ["_TZ3000_gjnozsaz", "_TZ3000_w0qqde0g"]),
             tuya.whitelabel("GreenSun", "HSC-ZW-EU", "Outdoor Smart Plug (with power monitoring)", ["_TZ3000_cicwjqth"]),
             tuya.whitelabel("Nous", "A10Z", "Smart Zigbee Socket", ["_TZ3210_jlf1nepw"]),
             tuya.whitelabel("MatSee Plus", "PJ-MINI-ZSW01", "Smart Socket Switch Module (with power monitoring)", [
@@ -13674,6 +14032,7 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZ3000_rtcrrvia",
             "_TZ3000_ysiog9xi",
             "_TZ3000_o1jzcxou",
+            "_TZ3000_bd5rxyna", // https://github.com/Koenkk/zigbee2mqtt/issues/33861
             "_TZ3210_nhqka112", // https://github.com/Koenkk/zigbee2mqtt/issues/30889
             "_TZ3000_uyrhiafs",
         ]),
@@ -13681,7 +14040,7 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Smart plug (without power monitoring)",
         vendor: "Tuya",
         whiteLabel: [
-            tuya.whitelabel("BSEED", "_TZ3000_o1jzcxou", "Wall-mounted electrical EU/FR/UK socket", ["_TZ3000_o1jzcxou"]),
+            tuya.whitelabel("BSEED", "_TZ3000_o1jzcxou", "Wall-mounted electrical EU/FR/UK socket", ["_TZ3000_o1jzcxou", "_TZ3000_bd5rxyna"]),
             tuya.whitelabel("BSEED", "S-PC86ZEUSK1B", "Wall-mounted electrical EU socket", ["_TZ3000_uyrhiafs"]),
         ],
         extend: [
@@ -14789,7 +15148,7 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        fingerprint: tuya.fingerprint("TS0011", ["_TZ3000_qmi1cfuq", "_TZ3000_txpirhfq", "_TZ3000_ji4araar", "_TZ3000_tw4ztbp4"]),
+        fingerprint: tuya.fingerprint("TS0011", ["_TZ3000_qmi1cfuq", "_TZ3000_txpirhfq", "_TZ3000_ji4araar", "_TZ3000_tw4ztbp4", "_TZ3000_iwtpbrvn"]),
         model: "TS0011_switch_module",
         vendor: "Tuya",
         description: "1 gang switch module - (without neutral)",
@@ -14799,6 +15158,7 @@ export const definitions: DefinitionWithExtend[] = [
             {vendor: "SMATRUL", model: "TMZ02L-16A-W"},
             {vendor: "Aubess", model: "TMZ02L-16A-B"},
             tuya.whitelabel("HOMMYN", "RLZBNN01", "1-gang switch module (without Neutral)", ["_TZ3000_tw4ztbp4"]),
+            tuya.whitelabel("Moes", "ZM9LT1", "1-gang switch module", ["_TZ3000_iwtpbrvn"]),
         ],
         configure: async (device, coordinatorEndpoint) => {
             await tuya.configureMagicPacket(device, coordinatorEndpoint);
@@ -15113,6 +15473,30 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.bind(device.getEndpoint(2), coordinatorEndpoint, ["genOnOff"]);
             await reporting.bind(device.getEndpoint(3), coordinatorEndpoint, ["genOnOff"]);
             await reporting.bind(device.getEndpoint(4), coordinatorEndpoint, ["genOnOff"]);
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0004", ["_TZ3000_uz6ibhib"]),
+        model: "TS0004_switch_module_3",
+        vendor: "Tuya",
+        description: "4 gang switch module with countdown and inching",
+        meta: {disableDefaultResponse: true},
+        extend: [
+            tuya.modernExtend.tuyaBase(),
+            m.deviceEndpoints({endpoints: {l1: 1, l2: 2, l3: 3, l4: 4}}),
+            tuya.modernExtend.tuyaOnOff({
+                powerOnBehavior2: true,
+                onOffCountdown: true,
+                endpoints: ["l1", "l2", "l3", "l4"],
+            }),
+            tuya.modernExtend.tuyaInchingSwitchFullTable(4),
+            tuya.clusters.addTuyaCommonPrivateCluster(),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            await tuya.configureMagicPacket(device, coordinatorEndpoint);
+            for (const ep of [1, 2, 3, 4]) {
+                await reporting.bind(device.getEndpoint(ep), coordinatorEndpoint, ["genOnOff"]);
+            }
         },
     },
     {
@@ -16297,11 +16681,10 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("ONENUO", "TS0210_5oy7cysk", "Vibration sensor", ["'_TZ32101000000_5oy7cysk'"]),
             tuya.whitelabel("EKAZA", "EKVZ-T1016", "Vibration sensor", ["_TZ3210_kjafhwd2"]),
         ],
-        fromZigbee: [fz.battery, fz.ias_vibration_alarm_1_with_timeout],
+        extend: [m.battery({voltage: true, voltageReporting: true})],
+        fromZigbee: [fz.ias_vibration_alarm_1_with_timeout],
         toZigbee: [tzLocal.TS0210_sensitivity],
         exposes: [
-            e.battery(),
-            e.battery_voltage(),
             e.vibration(),
             e
                 .numeric("sensitivity", ea.STATE_SET)
@@ -16507,7 +16890,7 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
-        fingerprint: tuya.fingerprint("TS0603", ["_TZE608_c75zqghm", "_TZE608_fmemczv1", "_TZE608_xkr8gep3", "_TZE608_lapuuoke"]),
+        fingerprint: tuya.fingerprint("TS0603", ["_TZE608_c75zqghm", "_TZE608_fmemczv1", "_TZE608_xkr8gep3", "_TZE608_lapuuoke", "_TZE608_pnthwqsg"]),
         model: "TS0603",
         vendor: "Tuya",
         meta: {
@@ -17549,6 +17932,8 @@ export const definitions: DefinitionWithExtend[] = [
             "_TZ3290_8xzb2ghn",
             "_TZ3290_s6ezpa3j",
             "_TZ3290_acv1iuslxi3shaaj",
+            "_TZ3290_mayan6ep",
+            "_TZ3290_au0ygnao",
         ]),
         description: "Universal smart IR remote control",
         extend: [zosung.zosungExtend.addZosungIRTransmitCluster(), zosung.zosungExtend.addZosungIRControlCluster()],
@@ -17570,6 +17955,8 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("Zemismart", "ZXMIR-02", "Universal smart IR remote control", ["_TZ3290_8xzb2ghn"]),
             tuya.whitelabel("Ekaza", "EKAT-T304Z", "Universal smart IR remote control", ["_TZ3290_s6ezpa3j"]),
             tuya.whitelabel("Aubess", "ZXZIR-02", "Universal smart IR remote control", ["_TZ3290_acv1iuslxi3shaaj"]),
+            tuya.whitelabel("Muzion", "IRMD-ZB", "Zigbee IR module", ["_TZ3290_mayan6ep"]),
+            tuya.whitelabel("Muzion", "IRBL-ZB", "Zigbee ceiling IR blaster", ["_TZ3290_au0ygnao"]),
         ],
     },
     {
@@ -18776,17 +19163,27 @@ export const definitions: DefinitionWithExtend[] = [
         whiteLabel: [tuya.whitelabel("iHseno", "_TZ3000_qq9ahj6z", "1-gang touch switch", ["_TZ3000_qq9ahj6z"])],
     },
     {
-        fingerprint: tuya.fingerprint("TS0003", ["_TZ3000_pv4puuxi", "_TZ3000_avky2mvc", "_TZ3000_785olaiq", "_TZ3000_qxcnwv26", "_TZ3000_3hjasqun"]),
+        fingerprint: tuya.fingerprint("TS0003", [
+            "_TZ3000_pv4puuxi",
+            "_TZ3000_avky2mvc",
+            "_TZ3000_785olaiq",
+            "_TZ3000_qxcnwv26",
+            "_TZ3000_3hjasqun",
+            "_TZ3000_qkixdnon",
+        ]),
         model: "TS0003_switch_3_gang",
         vendor: "Tuya",
         description: "3-Gang switch with backlight",
         extend: [
             tuya.modernExtend.tuyaBase(),
             tuya.modernExtend.tuyaOnOff({
-                powerOnBehavior2: true,
+                powerOnBehavior2: (m) => m !== "_TZ3000_qkixdnon",
+                powerOnBehavior: (m) => m === "_TZ3000_qkixdnon",
                 backlightModeOffOn: true,
+                inchingSwitch: (m) => m === "_TZ3000_qkixdnon",
                 endpoints: ["left", "center", "right"],
             }),
+            tuya.clusters.addTuyaCommonPrivateCluster(),
         ],
         endpoint: (device) => {
             return {left: 1, center: 2, right: 3};
@@ -18803,6 +19200,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("RoomsAI", "37022474_2", "3 Gang switch with backlight", ["_TZ3000_avky2mvc"]),
             tuya.whitelabel("Nova Digital", "WS-US-ZB", "3 Gang switch with backlight", ["_TZ3000_785olaiq"]),
             tuya.whitelabel("Nova Digital", "FZB-3", "3 Gang physical switch with backlight", ["_TZ3000_qxcnwv26"]),
+            tuya.whitelabel("BSEED", "_TZ3000_qkixdnon", "3 gang switch with neutral", ["_TZ3000_qkixdnon"]),
         ],
     },
     {
@@ -22380,9 +22778,10 @@ export const definitions: DefinitionWithExtend[] = [
                 switchType: true,
                 onOffCountdown: true,
                 indicatorMode: true,
-                inchingSwitch: (m) => m === "_TZ3000_tyg4yiat",
+                inchingSwitch: (m) => ["_TZ3000_tyg4yiat", "_TZ3000_5ajpkyq6"].includes(m),
                 endpoints: ["l1", "l2", "l3", "l4"],
             }),
+            tuya.clusters.addTuyaCommonPrivateCluster(),
         ],
         endpoint: (device) => {
             return {l1: 1, l2: 2, l3: 3, l4: 4};
@@ -22595,6 +22994,7 @@ export const definitions: DefinitionWithExtend[] = [
                 );
             } else if (device.manufacturerName === "_TZE284_s5vuaadg") {
                 exps.push(
+                    e.power_on_behavior().withAccess(ea.STATE_SET),
                     e.enum("over_current_setting", ea.STATE_SET, ["Ignore", "Alarm", "Trip"]).withDescription("Over current setting"),
                     e
                         .numeric("over_current_threshold", ea.STATE_SET)
@@ -22723,6 +23123,7 @@ export const definitions: DefinitionWithExtend[] = [
                 [118, "temperature_threshold", tuya.valueConverter.divideBy10],
                 [119, "over_power_threshold", tuya.valueConverter.raw],
                 [131, "temperature", tuya.valueConverter.divideBy10],
+                [142, "power_on_behavior", tuya.valueConverter.powerOnBehaviorEnum],
                 // The ones below might only work for _TZE284_432zhuwe
                 // https://github.com/Koenkk/zigbee-herdsman-converters/pull/9747
                 [143, "overcurrent_recloser", tuya.valueConverter.onOff],
@@ -27791,6 +28192,34 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_n4ekmbve"]),
+        model: "LM35E-10/17",
+        vendor: "Tuya",
+        description: "Tubular blind motor",
+        extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnConfigure: true})],
+        options: [exposes.options.invert_cover()],
+        exposes: [
+            te.coverPosition(),
+            te.motorState(),
+            te.motorDirection(),
+            e
+                .enum("cover_limit", ea.STATE_SET, ["set_up", "set_down"])
+                .withDescription("Set current position as the limit position, both limits must be set before position control works")
+                .withCategory("config"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "state", tuya.valueConverter.coverAction],
+                [3, "motor_state", tuya.valueConverter.motorState],
+                // DP9 = set, DP8 = report
+                [9, "position", coverPositionInvertedLimitsSet],
+                [8, "position", coverPositionInvertedLimitsSet],
+                [11, "motor_direction", tuya.valueConverter.tubularMotorDirection],
+                [16, "cover_limit", tuya.valueConverterBasic.lookup({set_up: tuya.enum(0), set_down: tuya.enum(1)})],
+            ],
+        },
+    },
+    {
         // _TZE200_mlglxwp3 is incomplete, datapoints here:
         // https://github.com/Koenkk/zigbee-herdsman-converters/pull/12014
         fingerprint: tuya.fingerprint("TS0601", ["_TZE200_mlglxwp3", "_TZE204_tgl8i2np", "_TZE284_a0hirjnh"]),
@@ -31626,7 +32055,7 @@ export const definitions: DefinitionWithExtend[] = [
 
                 [131, "salinity", tuya.valueConverter.divideBy10],
                 [132, "sg", tuya.valueConverter.divideBy1000],
-                [133, "mode", tuya.valueConverterBasic.lookup({freshwater: tuya.enum(0), seawater: tuya.enum(1)})],
+                [133, "mode", tuya.valueConverterBasic.lookup({freshwater: false, seawater: true})],
             ],
         },
     },

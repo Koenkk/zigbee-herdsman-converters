@@ -1,4 +1,5 @@
 import {Zcl} from "zigbee-herdsman";
+import type {Clusters} from "zigbee-herdsman/dist/controller/model/endpoint";
 import type {ClusterOrRawAttributeKeys, ClusterOrRawAttributes, TCustomCluster} from "zigbee-herdsman/dist/controller/tstype";
 import type {Light, Numeric} from "./exposes";
 import {logger} from "./logger";
@@ -20,6 +21,7 @@ import type {
 } from "./types";
 
 const NS = "zhc:utils";
+const DISCOVER_EXT_UNSUPPORTED_META_KEY = "zclDiscoverExtUnsupported";
 
 export function flatten<Type>(arr: Type[][]): Type[] {
     return [].concat(...arr);
@@ -86,7 +88,7 @@ export function numberWithinRange(number: number, min: number, max: number) {
 
 /**
  * Maps number from one range to another. In other words it performs a linear interpolation.
- * Note that this function can interpolate values outside source range (linear extrapolation).
+ * Values outside the source range are clamped to the source range bounds.
  * @param value - value to map
  * @param fromLow - source range lower value
  * @param fromHigh - source range upper value
@@ -96,7 +98,8 @@ export function numberWithinRange(number: number, min: number, max: number) {
  * @returns value mapped to new range
  */
 export function mapNumberRange(value: number, fromLow: number, fromHigh: number, toLow: number, toHigh: number, precision = 0): number {
-    const mappedValue = toLow + ((value - fromLow) * (toHigh - toLow)) / (fromHigh - fromLow);
+    const clampedValue = Math.min(Math.max(value, Math.min(fromLow, fromHigh)), Math.max(fromLow, fromHigh));
+    const mappedValue = toLow + ((clampedValue - fromLow) * (toHigh - toLow)) / (fromHigh - fromLow);
     return precisionRound(mappedValue, precision);
 }
 
@@ -159,6 +162,7 @@ export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model
 export const calibrateAndPrecisionRoundOptionsDefaultPrecision: KeyValue = {
     ac_frequency: 2,
     temperature: 2,
+    local_temperature: 2,
     humidity: 2,
     pressure: 1,
     pm25: 0,
@@ -457,10 +461,21 @@ export function getLabelFromName(name: string) {
 }
 
 export function saveSceneState(entity: Zh.Endpoint, sceneID: number, groupID: number, state: KeyValue, name: string) {
-    const attributes = ["state", "brightness", "color", "color_temp", "color_mode"];
+    const supportsCluster = (cluster: string) => {
+        try {
+            return typeof entity.supportsInputCluster === "function" ? entity.supportsInputCluster(cluster) : true;
+        } catch {
+            return true;
+        }
+    };
+    const attributes: string[] = [];
+    if (supportsCluster("genOnOff")) attributes.push("state");
+    if (supportsCluster("genLevelCtrl")) attributes.push("brightness");
+    if (supportsCluster("lightingColorCtrl")) attributes.push("color", "color_temp", "color_mode");
+
     if (entity.meta.scenes === undefined) entity.meta.scenes = {};
     const metaKey = `${sceneID}_${groupID}`;
-    entity.meta.scenes[metaKey] = {name, state: filterObject(state, attributes)};
+    entity.meta.scenes[metaKey] = {name, state: filterObject(state ?? {}, attributes)};
     entity.save();
 }
 
@@ -577,6 +592,13 @@ export async function getClusterAttributeValue<
     try {
         const value = endpoint.getClusterAttributeValue(cluster, attribute);
         if (value == null) {
+            const cl = Zcl.Utils.getCluster(cluster);
+            const attr = Zcl.Utils.getClusterAttribute(cl, attribute, undefined);
+            const cacheKey = attr?.name ?? String(attribute);
+            const attrs = endpoint.clusters[cl.name]?.attributeList;
+            if (attrs && Object.keys(attrs).length > 0 && !(cacheKey in attrs)) {
+                return fallback;
+            }
             const result = await endpoint.read<Cl, Custom>(cluster, [attribute] as ClusterOrRawAttributeKeys<Cl, Custom>, {
                 sendPolicy: "immediate",
                 disableRecovery: true,
@@ -587,6 +609,41 @@ export async function getClusterAttributeValue<
     } catch {
         return fallback;
     }
+}
+
+export async function discoverAttributes<Cl extends string>(
+    endpoint: Zh.Endpoint,
+    cluster: Cl,
+    extended?: boolean,
+    device?: Zh.Device,
+): Promise<Clusters[string]["attributeList"] | undefined> {
+    const attrs = endpoint.clusters[Zcl.Utils.getCluster(cluster).name]?.attributeList;
+    if (extended && device?.meta[DISCOVER_EXT_UNSUPPORTED_META_KEY]) {
+        extended = false;
+    }
+    if (attrs && Object.keys(attrs).length > 0 && (!extended || Object.values(attrs)[0].access)) {
+        return attrs;
+    }
+    let result: Clusters[string]["attributeList"] | number;
+    try {
+        result = await endpoint.discoverAttributes(cluster, extended, {
+            sendPolicy: "immediate",
+            disableRecovery: true,
+            disableDefaultResponse: true,
+        });
+    } catch (error) {
+        if (extended && (error as Zcl.StatusError).code === Zcl.Status.UNSUP_COMMAND) {
+            // extended command is unsupported
+            if (device) {
+                device.meta[DISCOVER_EXT_UNSUPPORTED_META_KEY] = true;
+            }
+            result = await discoverAttributes(endpoint, cluster, false);
+        } else {
+            const message = (error as Error).message;
+            logger.debug(`discovery error in cluster ${cluster}: ${message}`, NS);
+        }
+    }
+    return result instanceof Object ? result : undefined;
 }
 
 export function normalizeCelsiusVersionOfFahrenheit(value: number) {

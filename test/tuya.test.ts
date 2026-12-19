@@ -270,7 +270,7 @@ describe("lib/tuya", () => {
             await converter.convert(
                 definition,
                 {
-                    data: {},
+                    data: {payloadSize: 163},
                     endpoint,
                     device,
                     meta: {rawData: Buffer.alloc(0)},
@@ -288,9 +288,47 @@ describe("lib/tuya", () => {
             expect(endpoint.command).toHaveBeenCalledWith(
                 "manuSpecificTuya",
                 "mcuGatewayConnectionStatus",
-                {payloadSize: 1, payload: 1},
+                {payloadSize: 163, payload: 1},
                 expect.objectContaining({disableResponse: true, disableDefaultResponse: true}),
             );
+        });
+    });
+
+    describe("Tuya firmware ID", () => {
+        afterEach(() => vi.restoreAllMocks());
+
+        it("saves the firmware ID only when it changes", async () => {
+            const device = mockDevice({modelID: "TS0601", manufacturerName: "_TZE284_iwn0gpzz", endpoints: [{ID: 1}]});
+            device.updateGenBasic({appVersion: 74});
+            const save = vi.spyOn(device, "save").mockImplementation(() => {});
+            const endpoint = device.getEndpoint(1);
+            const receive = async (version: number) => {
+                await tuya.fz.mcu_version.convert(
+                    {} as Definition,
+                    {
+                        data: {seq: 1, version},
+                        endpoint,
+                        device,
+                        meta: {rawData: Buffer.alloc(0)},
+                        groupID: 0,
+                        type: "commandMcuVersionResponse",
+                        cluster: "manuSpecificTuya",
+                        linkquality: 0,
+                    } as never,
+                    () => {},
+                    {},
+                    {device, state: {}, deviceExposesChanged: () => {}},
+                );
+            };
+
+            for (let i = 0; i < 5; i++) await receive(227);
+            expect(device.genBasic.swBuildId).toBe("Zigbee module: 1.0.10, MCU module: 3.2.3");
+            expect(device.meta.hasCustomFirmwareId).toBe(true);
+            expect(save).toHaveBeenCalledTimes(1);
+
+            await receive(228);
+            expect(device.genBasic.swBuildId).toBe("Zigbee module: 1.0.10, MCU module: 3.2.4");
+            expect(save).toHaveBeenCalledTimes(2);
         });
     });
 
@@ -404,7 +442,7 @@ describe("lib/tuya", () => {
 
             await vi.advanceTimersByTimeAsync(1000);
 
-            expect(endpoint.write).toHaveBeenCalledWith("closuresWindowCovering", {currentPositionLiftPercentage: 12}, expect.anything());
+            expect(endpoint.write).toHaveBeenCalledWith("closuresWindowCovering", {8: {value: 12, type: Zcl.DataType.UINT8}}, expect.anything());
             vi.useRealTimers();
         });
 
@@ -413,7 +451,7 @@ describe("lib/tuya", () => {
 
             await sendPosition(12);
 
-            expect(endpoint.write).toHaveBeenCalledWith("closuresWindowCovering", {currentPositionLiftPercentage: 100}, expect.anything());
+            expect(endpoint.write).toHaveBeenCalledWith("closuresWindowCovering", {8: {value: 100, type: Zcl.DataType.UINT8}}, expect.anything());
             expect(endpoint.command).toHaveBeenCalledWith(
                 "closuresWindowCovering",
                 "goToLiftPercentage",
@@ -430,6 +468,32 @@ describe("lib/tuya", () => {
 
             expect(endpoint.command).not.toHaveBeenCalled();
             expect(endpoint.write).not.toHaveBeenCalled();
+        });
+
+        it("still moves the Lonsonho controller when the position attribute is not writable", async () => {
+            const {convert, endpoint, sendPosition} = await setupTs130f("_TZ3210_ol1uhvza");
+            endpoint.write.mockRejectedValue(new Zcl.StatusError(Zcl.Status.READ_ONLY));
+
+            await sendPosition(25);
+
+            expect(endpoint.write).toHaveBeenCalledTimes(1);
+            expect(endpoint.command).toHaveBeenCalledWith(
+                "closuresWindowCovering",
+                "goToLiftPercentage",
+                {percentageliftvalue: 25},
+                expect.anything(),
+            );
+
+            // No correction is scheduled after STOP and later moves skip priming.
+            vi.useFakeTimers();
+            convert({tuyaMovingState: 2});
+            convert({tuyaMovingState: 1});
+            await vi.advanceTimersByTimeAsync(1000);
+            vi.useRealTimers();
+            await sendPosition(40);
+
+            expect(endpoint.write).toHaveBeenCalledTimes(1);
+            expect(endpoint.command).toHaveBeenCalledTimes(2);
         });
     });
 
@@ -985,6 +1049,138 @@ describe("lib/tuya", () => {
         });
     });
 
+    describe("Tuya inching", () => {
+        beforeEach(() => globalStore.clear());
+
+        const records = [1, 0, 60, 3, 0, 1, 4, 1, 0, 7, 255, 255];
+        const value = {
+            inching_control_1: "ENABLE",
+            inching_time_1: 60,
+            inching_control_2: "ENABLE",
+            inching_time_2: 1,
+            inching_control_3: "DISABLE",
+            inching_time_3: 256,
+            inching_control_4: "ENABLE",
+            inching_time_4: 65535,
+        };
+
+        it("encodes and decodes channel 4 as records 6/7", () => {
+            expect(Buffer.from(tuya.valueConverter.inchingSwitch.to(value), "base64")).toStrictEqual(Buffer.from(records));
+            expect(tuya.valueConverter.inchingSwitch.from(Buffer.from(records).toString("base64"))).toStrictEqual(value);
+        });
+
+        async function switchModule(state: KeyValue = {inching_control_set: value}) {
+            const device = mockDevice({
+                modelID: "TS0004",
+                manufacturerName: "_TZ3000_uz6ibhib",
+                endpoints: [{ID: 1, inputClusterIDs: [6, 0xe000, 0xe001]}, {ID: 2}, {ID: 3}, {ID: 4}],
+            });
+            const definition = await findByDevice(device);
+            const meta: Tz.Meta = {
+                device,
+                mapped: definition,
+                state,
+                message: {},
+                options: {},
+                publish: vi.fn(),
+                deviceExposesChanged: vi.fn(),
+                endpoint_name: undefined,
+            };
+            const converter = definition.toZigbee.find((c) => c.key?.includes("inching_control_set"));
+            if (!converter?.convertSet) throw new Error("Expected an inching converter");
+            return {device, definition, meta, set: converter.convertSet};
+        }
+
+        it("resolves _TZ3000_uz6ibhib to its own definition with countdown and inching per channel", async () => {
+            const {device, definition} = await switchModule();
+            const exposes = typeof definition.exposes === "function" ? definition.exposes(device, {}) : definition.exposes;
+            const properties = exposes.map((expose) => expose.property);
+
+            expect(definition.model).toStrictEqual("TS0004_switch_module_3");
+            expect(properties).toEqual(
+                expect.arrayContaining(["countdown_l1", "countdown_l4", "power_on_behavior_l1", "power_on_behavior_l4", "inching_control_set"]),
+            );
+            expect(properties).not.toContain("backlight_mode");
+        });
+
+        it("writes all four records on endpoint 1 when changing only channel 4", async () => {
+            const {device, meta, set} = await switchModule();
+            const update = {inching_control_4: "DISABLE"};
+            await expect(set(device.getEndpoint(4), "inching_control_set", update, meta)).resolves.toEqual({
+                state: {inching_control_set: {...value, ...update}},
+            });
+            expect(device.getEndpoint(1).command).toHaveBeenCalledExactlyOnceWith(
+                "manuSpecificTuya4",
+                "setInchingSwitch",
+                {payload: Buffer.from(Buffer.from([...records.slice(0, 9), 6, 255, 255]).toString("base64"), "ascii")},
+                {disableDefaultResponse: true},
+            );
+            expect(device.getEndpoint(4).command).not.toHaveBeenCalled();
+        });
+
+        it("rejects a partial first write without guessing other channels", async () => {
+            const {device, meta, set} = await switchModule({});
+            const endpoint = device.getEndpoint(1);
+            await expect(set(endpoint, "inching_control_set", {inching_control_4: "DISABLE", inching_time_4: 2}, meta)).rejects.toThrow(
+                "provide all channels",
+            );
+            expect(endpoint.command).not.toHaveBeenCalled();
+        });
+
+        it.each([0, 0.1, 65536])("rejects an invalid inching duration (%s) before sending", async (duration) => {
+            const {device, meta, set} = await switchModule();
+            const endpoint = device.getEndpoint(1);
+            await expect(set(endpoint, "inching_control_set", {...value, inching_time_4: duration}, meta)).rejects.toThrow("1 and 65535");
+            expect(endpoint.command).not.toHaveBeenCalled();
+        });
+
+        it("queues concurrent partial updates and preserves the last successful table", async () => {
+            const {device, meta, set} = await switchModule();
+            const endpoint = device.getEndpoint(1);
+            const firstSend = Promise.withResolvers<Record<string, unknown>>();
+            vi.mocked(endpoint.command).mockReturnValueOnce(firstSend.promise);
+            const first = set(endpoint, "inching_control_set", {inching_time_4: 2}, meta);
+            const second = set(endpoint, "inching_control_set", {inching_control_1: "DISABLE"}, meta);
+            await vi.waitFor(() => expect(endpoint.command).toHaveBeenCalledTimes(1));
+            firstSend.resolve({});
+            await expect(second).resolves.toEqual({
+                state: {inching_control_set: {...value, inching_time_4: 2, inching_control_1: "DISABLE"}},
+            });
+            await first;
+
+            vi.mocked(endpoint.command).mockRejectedValueOnce(new Error("Send failed"));
+            await expect(set(endpoint, "inching_control_set", {inching_time_4: 3}, meta)).rejects.toThrow("Send failed");
+            await expect(set(endpoint, "inching_control_set", {inching_control_2: "DISABLE"}, meta)).resolves.toEqual({
+                state: {
+                    inching_control_set: {
+                        ...value,
+                        inching_time_4: 2,
+                        inching_control_1: "DISABLE",
+                        inching_control_2: "DISABLE",
+                    },
+                },
+            });
+        });
+
+        it("ignores empty inching responses while keeping valid reports", async () => {
+            const {device, definition} = await switchModule();
+            const from = tuya.fz.inchingSwitch.convert;
+            const msg = {endpoint: device.getEndpoint(1), device, data: {inching: ""}, type: "readResponse"} as Parameters<typeof from>[1];
+            const meta: Fz.Meta = {device, state: {inching_control_set: value}, deviceExposesChanged: vi.fn()};
+            expect(from(definition, msg, vi.fn(), {}, meta)).toBeUndefined();
+            msg.data.inching = Buffer.from(records).toString("base64");
+            expect(from(definition, msg, vi.fn(), {}, meta)).toEqual({inching_control_set: value});
+        });
+
+        it("disables default responses for ordinary relay commands on the target firmware", async () => {
+            const {device, definition, meta} = await switchModule();
+            const converter = definition.toZigbee.find((c) => c.key?.includes("state"));
+            const endpoint = device.getEndpoint(4);
+            await converter?.convertSet?.(endpoint, "state", "OFF", {...meta, message: {state: "OFF"}});
+            expect(endpoint.command).toHaveBeenCalledExactlyOnceWith("genOnOff", "off", {}, {disableDefaultResponse: true});
+        });
+    });
+
     describe("number data point encoding", () => {
         it("rounds values to whole numbers before encoding", () => {
             // 1.12 * 100 = 112.00000000000001
@@ -1017,6 +1213,171 @@ describe("lib/tuya", () => {
             );
         });
     });
+
+    describe("lightScene", () => {
+        const unit = (h: number, mode: tuya.TuyaLightSceneMode, speed: number): tuya.TuyaLightSceneUnit => ({
+            speed,
+            duration: speed,
+            mode,
+            h,
+            s: 1000,
+            v: 1000,
+            b: 0,
+            t: 0,
+        });
+
+        it("encodes a gradient scene", () => {
+            // Verified on a Skydance WZS5: red <-> blue, fading
+            const scene = {id: 6, units: [unit(0, tuya.TuyaLightSceneMode.Gradient, 30), unit(240, tuya.TuyaLightSceneMode.Gradient, 30)]};
+            expect(tuya.lightScene.encode(scene).toString("hex")).toStrictEqual("06031e1e00f0e8e800001e1ef0f0e8e80000");
+        });
+
+        it("encodes a jump scene", () => {
+            // Verified on a Skydance WZS5: red <-> blue, jumping
+            const scene = {id: 6, units: [unit(0, tuya.TuyaLightSceneMode.Jump, 70), unit(240, tuya.TuyaLightSceneMode.Jump, 70)]};
+            expect(tuya.lightScene.encode(scene).toString("hex")).toStrictEqual("0600c64600f0e8e80000c646f0f0e8e80000");
+        });
+
+        it("converts between the cloud and zigbee format", () => {
+            const cloud = "06464601000003e803e800000000464602012c03e801f400000000";
+            const scene = tuya.lightScene.fromCloudHex(cloud);
+            expect(scene.units[1]).toStrictEqual({speed: 70, duration: 70, mode: 2, h: 300, s: 1000, v: 500, b: 0, t: 0});
+            expect(tuya.lightScene.toCloudHex(tuya.lightScene.decode(tuya.lightScene.encode(scene)))).toStrictEqual(cloud);
+        });
+
+        it("round trips all effects", () => {
+            for (const units of Object.values(tuya.lightEffects.color)) {
+                const scene = {id: 1, units};
+                expect(tuya.lightScene.decode(tuya.lightScene.encode(scene))).toStrictEqual(scene);
+            }
+        });
+
+        it("rejects invalid scenes", () => {
+            expect(() => tuya.lightScene.fromCloudHex("0646")).toThrow("Scene must be Tuya cloud hex");
+            expect(() => tuya.lightScene.encode({id: 0, units: []})).toThrow("A scene needs 1-8 units");
+            expect(tuya.lightScene.decode(Buffer.from([1, 2, 3]))).toBeUndefined();
+        });
+    });
+
+    describe("Skydance WZS", () => {
+        const setup = async (modelID: string, manufacturerName: string) => {
+            const device = mockDevice({modelID, manufacturerName, endpoints: [{ID: 1}]});
+            const definition = await findByDevice(device);
+            const endpoint = device.getEndpoint(1);
+            const exposed = (definition.exposes as Definition["exposes"] & unknown[]).map((expose) => ("name" in expose ? expose.name : undefined));
+            const convertSet = async (key: string, value: unknown, state: KeyValueAny = {}) => {
+                const converter = definition.toZigbee.find((c) => c.key.includes(key));
+                return await converter.convertSet(endpoint, key, value, {
+                    device,
+                    mapped: definition,
+                    message: {[key]: value},
+                    options: {},
+                    state,
+                    endpoint_name: undefined,
+                    publish: () => {},
+                });
+            };
+            return {definition, endpoint, exposed, convertSet};
+        };
+        const wzs5 = () => setup("TS0505B", "_TZB210_3zfp8mki");
+        const wzs2 = () => setup("TS0502B", "_TZ3210_3fokyaq6");
+
+        it("exposes effects after the light for WZS5 and WZS2", async () => {
+            for (const {definition, exposed} of [await wzs5(), await wzs2()]) {
+                expect(exposed.filter((name) => name === "effect")).toHaveLength(1);
+                expect(exposed.indexOf("effect")).toBeGreaterThan(definition.exposes.findIndex((expose) => expose.type === "light"));
+                expect(exposed).toContain("scene_data");
+            }
+        });
+
+        it("plays an effect", async () => {
+            const {endpoint, convertSet} = await wzs5();
+            const result = await convertSet("effect", "police");
+            expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaSceneData", {data: expect.any(Buffer)});
+            expect(endpoint.command).toHaveBeenNthCalledWith(2, "lightingColorCtrl", "tuyaRgbMode", {enable: tuya.TuyaLightMode.Scene});
+            expect(result.state.effect).toStrictEqual("police");
+        });
+
+        it("plays custom scene data and refuses static scenes", async () => {
+            const {endpoint, convertSet} = await wzs5();
+            await convertSet("scene_data", "06 1e1e02 0000 03e8 03e8 0000 0000 1e1e02 00f0 03e8 03e8 0000 0000");
+            expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaSceneData", {
+                data: Buffer.from("06031e1e00f0e8e800001e1ef0f0e8e80000", "hex"),
+            });
+            await expect(convertSet("scene_data", "00 0e0d00 0000 0000 0000 00c8 0000")).rejects.toThrow("Static scenes are not supported");
+        });
+
+        it("stops the effect", async () => {
+            const {endpoint, convertSet} = await wzs5();
+            await convertSet("effect", "stop", {color_mode: "color_temp"});
+            expect(endpoint.command).toHaveBeenCalledWith("lightingColorCtrl", "tuyaRgbMode", {enable: tuya.TuyaLightMode.White});
+        });
+
+        it("restores the color when the effect stops", async () => {
+            const {endpoint, convertSet} = await wzs5();
+            await convertSet("effect", "stop", {effect: "rainbow", color_mode: "hs", color: {hue: 120, saturation: 100}, brightness: 200});
+            expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaRgbMode", {enable: tuya.TuyaLightMode.Color});
+            expect(endpoint.command).toHaveBeenCalledTimes(3);
+            expect(vi.mocked(endpoint.command).mock.calls[1][1]).toStrictEqual("moveToHueAndSaturation");
+            expect(vi.mocked(endpoint.command).mock.calls[2][1]).toStrictEqual("tuyaMoveToHueAndSaturationBrightness2");
+            expect(vi.mocked(endpoint.command).mock.calls[2][2]).toStrictEqual({brightness: 787, hue: 120, saturation: 1000});
+        });
+
+        it("limits the brightness to 254", async () => {
+            const {endpoint, convertSet} = await wzs5();
+            await convertSet("brightness", 255, {color_mode: "hs", color: {hue: 120, saturation: 100}});
+            expect(endpoint.command).toHaveBeenCalledWith(
+                "lightingColorCtrl",
+                "tuyaMoveToHueAndSaturationBrightness2",
+                {brightness: 1000, hue: 120, saturation: 1000},
+                expect.anything(),
+            );
+            vi.mocked(endpoint.command).mockClear();
+            await convertSet("brightness", 255, {color_mode: "color_temp"});
+            expect(endpoint.command).toHaveBeenCalledWith("genLevelCtrl", "moveToLevel", expect.objectContaining({level: 254}), expect.anything());
+        });
+
+        it("leaves the effect when a color is set", async () => {
+            const {endpoint, convertSet} = await wzs5();
+            const result = await convertSet("color", {hue: 120, saturation: 100}, {effect: "rainbow"});
+            expect(endpoint.command).toHaveBeenNthCalledWith(1, "lightingColorCtrl", "tuyaRgbMode", {enable: tuya.TuyaLightMode.Color});
+            expect(result.state.effect).toStrictEqual("stop");
+        });
+
+        it("does not expose power on behavior and do not disturb for WZS5", async () => {
+            const {definition, exposed} = await wzs5();
+            expect(definition.model).toStrictEqual("WZS5");
+            expect(exposed).not.toContain("color_power_on_behavior");
+            expect(exposed).not.toContain("do_not_disturb");
+        });
+
+        it("exposes power on behavior and do not disturb for WZS2", async () => {
+            const {definition, exposed} = await wzs2();
+            expect(definition.model).toStrictEqual("WZS2");
+            expect(exposed).toContain("color_power_on_behavior");
+            expect(exposed).toContain("do_not_disturb");
+        });
+
+        it("stores the current color temperature as customized power on state", async () => {
+            const {endpoint, convertSet} = await wzs2();
+            await convertSet("color_power_on_behavior", "customized", {brightness: 127, color_mode: "color_temp", color_temp: 153});
+            expect(endpoint.command).toHaveBeenCalledWith("lightingColorCtrl", "tuyaOnStartUp", {
+                mode: 512,
+                data: [0, 0, 0, 0, 0, 0, 0x01, 0xf4, 0x03, 0xe8],
+            });
+        });
+
+        it("stores the current color as customized power on state", async () => {
+            const {endpoint} = await wzs2();
+            const converter = tuya.modernExtend.tuyaLight({color: true}).toZigbee.find((c) => c.key.includes("color_power_on_behavior"));
+            const state = {brightness: 254, color_mode: "hs", color: {hue: 200, saturation: 50}};
+            await converter.convertSet(endpoint, "color_power_on_behavior", "customized", {state} as unknown as Tz.Meta);
+            expect(endpoint.command).toHaveBeenCalledWith("lightingColorCtrl", "tuyaOnStartUp", {
+                mode: 512,
+                data: [0x00, 0xc8, 0x01, 0xf4, 0x03, 0xe8, 0, 0, 0, 0],
+            });
+        });
+    });
 });
 
 describe("legacy.fz.moes_thermostat", () => {
@@ -1036,6 +1397,42 @@ describe("legacy.fz.moes_thermostat", () => {
     it("ignores a data point with an unknown datatype instead of publishing undefined", () => {
         // Captured from a BHT-002: an undefined setpoint is dropped by JSON serialisation and erases the cached state
         expect(convert({dp: 16, datatype: 85, data: Buffer.from([17, 217, 6, 0])})).toBeUndefined();
+    });
+
+    it("converts DP 101 to floor_temperature for _TZE284_ye5jkfsb", () => {
+        const result = legacy.fz.moes_thermostat.convert(
+            {model: "BHT-002"} as Definition,
+            {type: "commandDataReport", data: {dpValues: [{dp: 101, datatype: 2, data: Buffer.from([0, 0, 0, 23])}]}} as unknown as Fz.Message,
+            () => {},
+            {},
+            {device: {manufacturerName: "_TZE284_ye5jkfsb", ieeeAddr: "0x84ba20fffee2b3da"}} as unknown as Fz.Meta,
+        );
+        expect(result).toStrictEqual({floor_temperature: 23});
+    });
+});
+
+describe("Moes BHT-002 _TZE284_ye5jkfsb", () => {
+    it("exposes floor_temperature and no program or max_temperature_limit", async () => {
+        const device = mockDevice({modelID: "TS0601", manufacturerName: "_TZE284_ye5jkfsb", endpoints: [{ID: 1}]});
+        const definition = await findByDevice(device);
+        const exposes = typeof definition.exposes === "function" ? definition.exposes(device, {}) : definition.exposes;
+        const names = exposes.map((expose) => expose.name ?? expose.type);
+        expect(names).toContain("floor_temperature");
+        expect(names).not.toContain("program");
+        expect(names).not.toContain("max_temperature_limit");
+        const climate = exposes.find((expose) => expose.type === "climate") as {features: {name: string; description?: string}[]};
+        const description = (name: string) => climate.features.find((feature) => feature.name === name)?.description;
+        expect(description("local_temperature")).toContain("floor in AL");
+        expect(description("current_heating_setpoint")).toContain("floor temperature in AL");
+    });
+
+    it("refuses to write a program schedule to DP 101", async () => {
+        await expect(
+            legacy.tz.moes_thermostat_program_schedule.convertSet({} as never, "program", {weekdays_p1_hour: 6}, {
+                device: {manufacturerName: "_TZE284_ye5jkfsb"},
+                state: {program: {}},
+            } as never),
+        ).rejects.toThrow("Program schedule is not supported by this device");
     });
 });
 
@@ -1197,5 +1594,90 @@ describe("thermostatScheduleDayMultiDP configurable temperatures", () => {
         expect(converter.to(text)).toStrictEqual(bytes);
         expect(converter.from(bytes as unknown as string)).toStrictEqual(text);
         expect(() => converter.to("06:00/31 10:30/68 13:30/100 17:30/104")).toThrow("Invalid hour, minute or temperature");
+    });
+});
+
+describe("valueConverterBasic.divideBy", () => {
+    it("rounds floating-point multiplication results to avoid IEEE 754 precision artifacts", () => {
+        const divideBy100 = tuya.valueConverterBasic.divideBy(100);
+        expect(divideBy100.to(0.28)).toBe(28);
+        expect(divideBy100.to(0.29)).toBe(29);
+        expect(divideBy100.from(28)).toBe(0.28);
+
+        const divideBy100Limited = tuya.valueConverterBasic.divideByWithLimits(100, 0, 1);
+        expect(divideBy100Limited.to(0.28)).toBe(28);
+        expect(divideBy100Limited.to(0.29)).toBe(29);
+    });
+});
+
+describe("valueConverterBasic.scale", () => {
+    it("clamps out-of-range inputs to the configured bounds", () => {
+        const scale = tuya.valueConverter.scale0_254to0_1000;
+        expect(scale.to(0)).toBe(0);
+        expect(scale.to(127)).toBe(500);
+        expect(scale.to(254)).toBe(1000);
+        expect(scale.to(255)).toBe(1000);
+        expect(scale.to(-10)).toBe(0);
+
+        expect(scale.from(0)).toBe(0);
+        expect(scale.from(500)).toBe(127);
+        expect(scale.from(1000)).toBe(254);
+        expect(scale.from(1004)).toBe(254);
+        expect(scale.from(-5)).toBe(0);
+    });
+
+    it("clamps inverted ranges properly", () => {
+        const inverted = tuya.valueConverterBasic.scale(370, 153, 0, 1000);
+        expect(inverted.to(370)).toBe(0);
+        expect(inverted.to(153)).toBe(1000);
+        expect(inverted.to(400)).toBe(0);
+        expect(inverted.to(100)).toBe(1000);
+
+        expect(inverted.from(0)).toBe(370);
+        expect(inverted.from(1000)).toBe(153);
+        expect(inverted.from(-10)).toBe(370);
+        expect(inverted.from(1200)).toBe(153);
+    });
+});
+
+describe("TS0201 _TZ3210_ncw88jfq humidity", () => {
+    const convert = async (
+        measuredValue: number,
+        tuya0xffe4: number | undefined,
+        disableDefaultResponse = true,
+        manufacturerName = "_TZ3210_ncw88jfq",
+        type = "attributeReport",
+    ) => {
+        const attributes = tuya0xffe4 === undefined ? {} : {genBasic: {attributes: {[0xffe4]: tuya0xffe4}}};
+        const device = mockDevice({modelID: "TS0201", manufacturerName, endpoints: [{ID: 1, inputClusters: ["msRelativeHumidity"], attributes}]});
+        const definition = await findByDevice(device);
+        const converter = definition.fromZigbee.find((c) => c.cluster === "msRelativeHumidity");
+        const msg = {
+            data: {measuredValue},
+            endpoint: device.getEndpoint(1),
+            device,
+            meta: {frameControl: {disableDefaultResponse}},
+            type,
+            cluster: "msRelativeHumidity",
+        };
+        // biome-ignore lint/suspicious/noExplicitAny: test message
+        return converter?.convert(definition, msg as any, () => {}, {}, {state: {}, device, deviceExposesChanged: () => {}});
+    };
+
+    it("converts humidity", async () => {
+        // 0.1 % firmware (0xFFE4 = 0 or not known)
+        expect(await convert(577, undefined)).toStrictEqual({humidity: 57.7});
+        expect(await convert(577, 0)).toStrictEqual({humidity: 57.7});
+        expect(await convert(577, undefined, true, "_TZ3210_ncw88jfq", "readResponse")).toStrictEqual({humidity: 57.7});
+        // 0.01 % firmware (0xFFE4 = 1)
+        expect(await convert(5770, 1)).toStrictEqual({humidity: 57.7});
+        expect(await convert(6, 1)).toStrictEqual({humidity: 65.6});
+        expect(await convert(3446, 1)).toStrictEqual({humidity: 100});
+        expect(await convert(620, 1, false)).toStrictEqual({humidity: 62});
+        expect(await convert(616, 1, false)).toStrictEqual({humidity: 61.6});
+        expect(await convert(623, 1)).toStrictEqual({humidity: 62.3});
+        expect(await convert(5770, 1, true, "_TZ3210_ncw88jfq", "readResponse")).toBeUndefined();
+        // Other TS0201 manufacturerName: 0xFFE4 has no effect
+        expect(await convert(606, 1, true, "_TZ3000_isw9u95y")).toStrictEqual({humidity: 60.6});
     });
 });

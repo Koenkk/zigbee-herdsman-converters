@@ -1478,10 +1478,10 @@ export const definitions: DefinitionWithExtend[] = [
     },
 
     {
-        zigbeeModel: ["AirWick_nRF52840"],
-        model: "AirWick_nRF52840",
+        zigbeeModel: ["AirWick_nRF52840", "AERVOLA_nRF52840"],
+        model: "AERVOLA_nRF52840",
         vendor: "Custom devices (DiY)",
-        description: "AirWick smart aerosol dispenser",
+        description: "Smart Zigbee aerosol dispenser",
         extend: [
             m.deviceAddCustomCluster(AIRWICK_CLUSTER, {
                 name: AIRWICK_CLUSTER,

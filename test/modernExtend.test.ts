@@ -5,7 +5,7 @@ import {findByDevice} from "../src/index";
 import {repInterval} from "../src/lib/constants";
 import type {Numeric} from "../src/lib/exposes";
 import {fromZigbee as lumiFz} from "../src/lib/lumi";
-import {binary, electricityMeter, light, numeric, setupAttributes} from "../src/lib/modernExtend";
+import {binary, co2, electricityMeter, light, numeric, setupAttributes} from "../src/lib/modernExtend";
 import * as philips from "../src/lib/philips";
 import {assertDefinition, mockDevice, reportingItem} from "./utils";
 
@@ -50,6 +50,14 @@ describe("ModernExtend", () => {
         await extend.toZigbee[0].convertSet(endpoint, "occupied_heating_setpoint", 19.9, {device} as never);
 
         expect(endpoint.write).toHaveBeenCalledWith("hvacThermostat", {occupiedHeatingSetpoint: 1990}, undefined);
+    });
+
+    test("co2 reports whole ppm for a single precision measuredValue", () => {
+        const converter = co2().fromZigbee[0];
+        for (const ppm of [301, 415, 1000, 2500]) {
+            const payload = converter.convert({} as never, {data: {measuredValue: Math.fround(ppm / 1000000)}} as never, () => {}, {}, {} as never);
+            expect(payload).toStrictEqual({co2: ppm});
+        }
     });
 
     test("binary preserves explicit per-endpoint optional values", () => {
@@ -137,7 +145,7 @@ describe("ModernExtend", () => {
                 "flash",
                 "power_on_behavior",
             ],
-            exposes: ["effect", "light(state,brightness,color_temp,color_temp_startup)", "power_on_behavior"],
+            exposes: ["effect", "light(state,brightness,color_temp,color_temp_startup,level_config)", "power_on_behavior"],
             bind: {},
             read: {
                 1: [
@@ -184,7 +192,7 @@ describe("ModernExtend", () => {
                 "alert",
                 "flash",
             ],
-            exposes: ["effect", "light(state,brightness,color_temp,color_xy,color_hs)"],
+            exposes: ["effect", "light(state,brightness,color_temp,color_xy,color_hs,level_config)"],
             bind: {},
             read: {
                 1: [
@@ -233,7 +241,7 @@ describe("ModernExtend", () => {
                 "flash",
                 "power_on_behavior",
             ],
-            exposes: ["effect", "light(state,brightness,color_temp,color_temp_startup,color_xy)", "power_on_behavior"],
+            exposes: ["effect", "light(state,brightness,color_temp,color_temp_startup,color_xy,level_config)", "power_on_behavior"],
             bind: {},
             read: {
                 1: [
@@ -361,7 +369,7 @@ describe("ModernExtend", () => {
                 "gradient_scene",
                 "gradient_style",
                 "identify",
-                "light(state,brightness,color_temp,color_temp_startup,color_xy,color_hs)",
+                "light(state,brightness,color_temp,color_temp_startup,color_xy,color_hs,level_config)",
 
                 "power_on_behavior",
             ],
@@ -641,5 +649,29 @@ describe("ModernExtend", () => {
         vi.mocked(endpoint.write).mockClear();
         await definition.onEvent?.({type: "deviceAnnounce", data: {device, deviceExposesChanged: () => {}, state: {}, options: {}}});
         expectIntervalsSet();
+    });
+
+    test("SR-ZG9001K8-DIM configures multi-endpoint bindings without throwing", async () => {
+        const device = mockDevice({
+            modelID: "ZG2833K8_EU05",
+            endpoints: [
+                {ID: 1, inputClusters: ["genPowerCfg"], outputClusters: ["genOnOff", "genLevelCtrl"]},
+                {ID: 2, outputClusters: ["genOnOff", "genLevelCtrl"]},
+                {ID: 3, outputClusters: ["genOnOff", "genLevelCtrl"]},
+                {ID: 4, outputClusters: ["genOnOff", "genLevelCtrl"]},
+            ],
+        });
+        const coordinator = mockDevice({modelID: "", endpoints: [{}]});
+        const definition = await findByDevice(device);
+
+        expect(definition.endpoint?.(device)).toStrictEqual({"1": 1, "2": 2, "3": 3, "4": 4});
+
+        await definition.configure?.(device, coordinator.endpoints[0], definition);
+
+        for (const id of [1, 2, 3, 4]) {
+            const ep = device.getEndpoint(id);
+            expect(ep.bind).toHaveBeenCalledWith("genOnOff", coordinator.endpoints[0]);
+            expect(ep.bind).toHaveBeenCalledWith("genLevelCtrl", coordinator.endpoints[0]);
+        }
     });
 });

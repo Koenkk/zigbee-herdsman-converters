@@ -46,6 +46,7 @@ const vibrantLight = (args: m.LightArgs): ModernExtend => {
 };
 
 const e = exposes.presets;
+const ea = exposes.access;
 
 // SR260 keys, indexed by the key code in its "c4.zr.bb/bh/be <code>" text frames
 const sr260Keys = [
@@ -101,6 +102,46 @@ const sr260Keys = [
     "pound",
 ];
 const sr260Gestures: KeyValueAny = {"c4.zr.bb": "press", "c4.zr.bh": "hold", "c4.zr.be": "release"};
+const sr260Settings: KeyValueAny = {"c4.zr.blb": "screen_brightness", "c4.zr.st": "awake_time"};
+
+// The screen takes one text line per frame on profile 0xC25C: "0s<seq> <cmd>" to set, "0i<seq> <cmd>" for screen
+// commands, "0g<seq> <cmd>" to read. The lines are ZCL-shaped: "0" is the frame control, the next byte the
+// transaction sequence number and the one after the command ID.
+let sr260Seq = 0;
+const sr260Send = async (device: Zh.Device, kind: "s" | "i" | "g", command: string) => {
+    sr260Seq = (sr260Seq + 1) & 0xffff;
+    const buf = Buffer.from(`0${kind}${sr260Seq.toString(16).padStart(4, "0")} ${command}\r\n`, "latin1");
+    const zclCommand = {
+        ID: buf[2],
+        name: "c4Text",
+        parse: () => ({}),
+        write: (b: {writeBuffer: (d: Buffer, l: number) => void}, p: {data: Buffer}) => b.writeBuffer(p.data, p.data.length),
+    } as unknown as Parameters<Zh.Endpoint["zclCommand"]>[1];
+    await device.getEndpoint(1).zclCommand(
+        "genPowerCfg",
+        zclCommand,
+        {data: buf.subarray(3)},
+        {
+            profileId: 0xc25c,
+            srcEndpoint: 1,
+            transactionSequenceNumber: buf[1],
+            reservedBits: 1,
+            disableDefaultResponse: true,
+            disableResponse: true,
+        },
+    );
+};
+const hex = (value: number) => Math.trunc(value).toString(16).padStart(2, "0");
+const quote = (value: unknown) => `"${String(value ?? "").replace(/["\r\n]/g, "")}"`;
+const sr260Rows = (state: KeyValueAny) => `c4.ln.ri ${quote(state.room_name ?? "Home")} ${quote(state.active_source)}`;
+// On wake the remote expects the clock and its rows, otherwise it shows "rejoining network". The rows are kept on the
+// device, because a rejoin is only seen through the identity read, which has no state.
+const sr260Wake = (device: Zh.Device) => {
+    const now = new Date();
+    sr260Send(device, "s", `c4.zr.tm ${hex(now.getHours())} ${hex(now.getMinutes())} ${hex(now.getSeconds())} 01`)
+        .then(() => sr260Send(device, "s", device.meta.c4Rows ?? sr260Rows({})))
+        .catch(() => {});
+};
 
 // The SR260 keeps rejoining until its controller identity (attributes 8-10 on cluster 0x0001,
 // profile 0xC25D, endpoint 2) is answered. It also expects it back on its periodic check-in.
@@ -118,11 +159,15 @@ const sr260 = (): ModernExtend => {
             type: ["raw"],
             convert: (model, msg, publish, opts, meta) => {
                 if (msg.endpoint.ID !== 0xc5 || !Buffer.isBuffer(msg.data)) return;
-                const [, verb, command, arg] = msg.data.toString("latin1").trim().split(/\s+/);
+                const [seq, verb, command, arg] = msg.data.toString("latin1").trim().split(/\s+/);
+                if (seq.startsWith("0r") && verb === "000" && sr260Settings[command]) return {[sr260Settings[command]]: Number.parseInt(arg, 16)};
                 if (verb !== "sa") return;
                 const n = Number.parseInt(arg, 16);
                 if (sr260Gestures[command] && sr260Keys[n]) return {action: `${sr260Keys[n]}_${sr260Gestures[command]}`};
-                if (command === "c4.zr.mot") return {action: "wake"};
+                if (command === "c4.zr.mot") {
+                    sr260Wake(meta.device);
+                    return {action: "wake"};
+                }
                 if (command === "c4.zr.bl" && n <= 100) return {battery: n};
             },
         } satisfies Fz.Converter<"genPowerCfg", undefined, ["raw"]>,
@@ -136,9 +181,54 @@ const sr260 = (): ModernExtend => {
             },
         } satisfies Fz.Converter<"genPowerCfg", undefined, ["attributeReport"]>,
     ];
+    const toZigbee: Tz.Converter[] = [
+        {
+            key: ["room_name", "active_source"],
+            convertSet: async (entity, key, value, meta) => {
+                const rows = sr260Rows({...meta.state, [key]: value});
+                meta.device.meta.c4Rows = rows;
+                meta.device.save();
+                await sr260Send(meta.device, "s", rows);
+                return {state: {[key]: value}};
+            },
+        },
+        {
+            key: ["message"],
+            convertSet: async (entity, key, value, meta) => {
+                await sr260Send(meta.device, "i", `c4.ln.dm 05 ${quote(value)}`);
+            },
+        },
+        {
+            key: ["beep"],
+            convertSet: async (entity, key, value, meta) => {
+                await sr260Send(meta.device, "i", `c4.zr.fr 01 ${hex(utils.toNumber(value, key))}`);
+            },
+        },
+        {
+            key: ["screen_brightness", "awake_time"],
+            convertSet: async (entity, key, value, meta) => {
+                const name = key === "screen_brightness" ? "c4.zr.blb" : "c4.zr.st";
+                await sr260Send(meta.device, "s", `${name} ${hex(utils.toNumber(value, key))}`);
+                return {state: {[key]: value}};
+            },
+            convertGet: async (entity, key, meta) => {
+                await sr260Send(meta.device, "g", key === "screen_brightness" ? "c4.zr.blb" : "c4.zr.st");
+            },
+        },
+    ];
     return {
         fromZigbee,
-        exposes: [e.battery(), e.action([...sr260Keys.flatMap((k) => Object.values(sr260Gestures).map((g) => `${k}_${g}`)), "wake"])],
+        toZigbee,
+        exposes: [
+            e.battery(),
+            e.action([...sr260Keys.flatMap((k) => Object.values(sr260Gestures).map((g) => `${k}_${g}`)), "wake"]),
+            e.text("room_name", ea.STATE_SET).withDescription("First row of the screen"),
+            e.text("active_source", ea.STATE_SET).withDescription("Second row of the screen"),
+            e.text("message", ea.SET).withDescription("Show a pop-up message"),
+            e.numeric("beep", ea.SET).withValueMin(1).withValueMax(254).withUnit("s").withDescription("Beep for this long, to find the remote"),
+            e.numeric("screen_brightness", ea.ALL).withValueMin(0).withValueMax(100).withUnit("%").withDescription("Screen backlight level"),
+            e.numeric("awake_time", ea.ALL).withValueMin(1).withValueMax(255).withUnit("s").withDescription("How long the screen stays on"),
+        ],
         configure: [
             (device, coordinatorEndpoint) => {
                 device.meta.c4Coordinator = coordinatorEndpoint.deviceIeeeAddress;
@@ -159,6 +249,8 @@ const sr260 = (): ModernExtend => {
                         records[attrId] = id[attrId] ?? {value: undefined, type: Zcl.DataType.NO_DATA};
                     }
                     endpoint.readResponse("genPowerCfg", frame.header.transactionSequenceNumber, records, options).catch(() => {});
+                    // It reads the identity after a rejoin, and the wake it rejoined on may never arrive
+                    if (records[9]) sr260Wake(device);
                     return true;
                 };
             },

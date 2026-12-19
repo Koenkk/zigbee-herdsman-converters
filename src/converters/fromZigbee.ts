@@ -556,7 +556,7 @@ export const co2: Fz.Converter<"msCO2", undefined, ["attributeReport", "readResp
     cluster: "msCO2",
     type: ["attributeReport", "readResponse"],
     convert: (model, msg, publish, options, meta) => {
-        return {co2: Math.floor(msg.data.measuredValue * 1000000)};
+        return {co2: Math.round(msg.data.measuredValue * 1000000)};
     },
 };
 export const occupancy: Fz.Converter<"msOccupancySensing", undefined, ["attributeReport", "readResponse"]> = {
@@ -679,10 +679,10 @@ export const level_config: Fz.Converter<"genLevelCtrl", undefined, ["attributeRe
         // options - 8-bit map
         //   bit 0: ExecuteIfOff - when 0, Move commands are ignored if the device is off;
         //          when 1, CurrentLevel can be changed while the device is off.
-        //   bit 1: CoupleColorTempToLevel - when 1, changes to level also change color temperature.
-        //          (What this means is not defined, but it's most likely to be "dim to warm".)
+        //   bit 1: CoupleColorTempToLevel - when 1, changes to level also change color temperature ("dim to warm").
         if (msg.data.options !== undefined) {
             result[level_config].execute_if_off = !!(Number(msg.data.options) & 1);
+            result[level_config].dim_to_warm = !!(Number(msg.data.options) & 2);
         }
 
         if (Object.keys(result[level_config]).length > 0) {
