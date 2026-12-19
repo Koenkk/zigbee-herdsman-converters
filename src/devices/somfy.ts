@@ -272,10 +272,17 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.battery(), m.windowCovering({controls: ["lift"]})],
     },
     {
-        zigbeeModel: ["Sonesse Ultra 30 WF Li-Ion Rolle", "Sonesse2 ULTRA 30 WF Li-ion Roll"],
+        zigbeeModel: ["Sonesse Ultra 30 WF Li-Ion Rolle"],
         model: "SOMFY-1241752",
         vendor: "Somfy",
         description: "Blinds",
+        extend: [m.windowCovering({controls: ["lift"]}), m.battery()],
+    },
+    {
+        zigbeeModel: ["Sonesse2 ULTRA 30 WF Li-ion Roll"],
+        model: "5175515",
+        vendor: "Somfy",
+        description: "Sonesse 2 Ultra 30 WireFree Li-ion roller shade",
         extend: [m.windowCovering({controls: ["lift"]}), m.battery()],
     },
     {
