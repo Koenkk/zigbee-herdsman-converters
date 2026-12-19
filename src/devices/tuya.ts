@@ -18951,16 +18951,42 @@ export const definitions: DefinitionWithExtend[] = [
                 electricalMeasurements: true,
                 electricalMeasurementsFzConverter: tuya.fz.TS011F_electrical_measurement,
                 powerOutageMemory: true,
-                indicatorMode: true,
                 onOffCountdown: true,
                 childLock: true,
             }),
             m.identify(),
         ],
-        fromZigbee: [fz.temperature, fzLocal.TS011F_threshold],
-        toZigbee: [tzLocal.TS011F_threshold],
+        fromZigbee: [
+            fz.temperature,
+            fzLocal.TS011F_threshold,
+            tuya.fz.indicator_mode,
+            {
+                ...tuya.fz.backlight_mode_off_on,
+                convert: (model, msg, publish, options, meta) => {
+                    if (meta.device.manufacturerName === "_TZ3000_cayepv1a") {
+                        return tuya.fz.backlight_mode_off_on.convert(model, msg, publish, options, meta);
+                    }
+                },
+            } satisfies Fz.Converter<"genOnOff", tuya.TuyaGenOnOff, ["attributeReport", "readResponse"]>,
+        ],
+        toZigbee: [
+            tzLocal.TS011F_threshold,
+            // The shared indicator converter also claims backlight_mode, but this variant reports it separately on 0x5000.
+            {...tuya.tz.backlight_indicator_mode_1, key: ["indicator_mode"]},
+            {
+                key: ["backlight_mode"],
+                convertGet: async (entity, key, meta) => {
+                    if (meta.device?.manufacturerName === "_TZ3000_cayepv1a") {
+                        await tuya.tz.backlight_indicator_mode_2.convertGet(entity, key, meta);
+                    }
+                },
+            },
+        ],
         exposes: (device, options) => {
-            const exposes: Expose[] = [];
+            const exposes: Expose[] = [te.indicatorMode()];
+            if (device.manufacturerName === "_TZ3000_cayepv1a") {
+                exposes.push(e.binary("backlight_mode", ea.STATE_GET, "ON", "OFF").withDescription("Backlight mode").withCategory("diagnostic"));
+            }
             if (!["_TZ3000_303avxxt", "_TZ3000_ibefeicf", "_TZ3000_zjchz7pd"].includes(device.manufacturerName)) {
                 exposes.push(
                     e.temperature(),
