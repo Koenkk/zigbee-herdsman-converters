@@ -19093,6 +19093,14 @@ export const definitions: DefinitionWithExtend[] = [
         model: "QS-Zigbee-SEC02-U",
         vendor: "Tuya",
         description: "Zigbee 3.0 smart light switch module 2 gang",
+        fromZigbee: [tuya.fz.indicator_mode],
+        toZigbee: [{key: ["indicator_mode"], convertGet: tuya.tz.backlight_indicator_mode_1.convertGet}],
+        exposes: [
+            e
+                .enum("indicator_mode", ea.STATE_GET, ["off", "off/on", "on/off", "on"])
+                .withDescription("LED indicator mode")
+                .withCategory("diagnostic"),
+        ],
         extend: [
             tuya.modernExtend.tuyaBase(),
             tuya.modernExtend.tuyaOnOff({
