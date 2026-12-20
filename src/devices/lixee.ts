@@ -1734,11 +1734,11 @@ const legacyData = [
 const exposedData = [allPhaseData, singlePhaseData, threePhasesData, legacyData].flat();
 
 /**
- * Data types used by firmwares older than the cluster definitions.
+ * Data types used by firmwares that differ from the cluster definitions, for the versions in [minVersion, maxVersion].
  * The ZLinky silently drops (no response, timeout) a configureReporting whose data type
  * doesn't match its own attribute definition, so it must match the firmware exactly.
  */
-const legacyReportingDataTypes = [
+const firmwareReportingDataTypes = [
     // SINSTI, SMAXIN and CCAIN are INT16 up to v16, UINT16 since v17
     {maxVersion: 16, cluster: clustersDef._0xFF66, att: "injectedVA", ID: 0x0207, type: Zcl.DataType.INT16},
     {maxVersion: 16, cluster: clustersDef._0xFF66, att: "injectedVAMaxN", ID: 0x0208, type: Zcl.DataType.INT16},
@@ -1746,6 +1746,10 @@ const legacyReportingDataTypes = [
     // ERQ1 and three-phase SINSTS are 16-bit up to v15, 32-bit since v16
     {maxVersion: 15, cluster: clustersDef._0x0B04, att: "totalReactivePower", ID: 0x0305, type: Zcl.DataType.INT16},
     {maxVersion: 15, cluster: clustersDef._0x0B04, att: "totalApparentPower", ID: 0x0306, type: Zcl.DataType.UINT16},
+    // ERQ2, ERQ3 and ERQ4 are INT16 up to v18, INT32 since v19
+    {minVersion: 19, cluster: clustersDef._0x0B04, att: "reactivePower", ID: 0x050e, type: Zcl.DataType.INT32},
+    {minVersion: 19, cluster: clustersDef._0x0B04, att: "reactivePowerPhB", ID: 0x090e, type: Zcl.DataType.INT32},
+    {minVersion: 19, cluster: clustersDef._0x0B04, att: "reactivePowerPhC", ID: 0x0a0e, type: Zcl.DataType.INT32},
 ];
 
 /**
@@ -1762,9 +1766,15 @@ function getFirmwareVersion(device: Zh.Device): number | undefined {
  * from the cluster definitions, the attribute name otherwise (unknown firmware is assumed up to date).
  */
 function getReportingAttribute(firmwareVersion: number | undefined, cluster: string, att: string) {
-    if (firmwareVersion === undefined) return att;
-    const legacy = legacyReportingDataTypes.find((l) => firmwareVersion <= l.maxVersion && l.cluster === cluster && l.att === att);
-    return legacy ? {ID: legacy.ID, type: legacy.type} : att;
+    const version = firmwareVersion ?? Number.POSITIVE_INFINITY;
+    const override = firmwareReportingDataTypes.find(
+        (o) =>
+            o.cluster === cluster &&
+            o.att === att &&
+            version >= (o.minVersion ?? Number.NEGATIVE_INFINITY) &&
+            version <= (o.maxVersion ?? Number.POSITIVE_INFINITY),
+    );
+    return override ? {ID: override.ID, type: override.type} : att;
 }
 
 /** Names of the attributes whose reporting configuration failed (reasons are logged at debug level). */
