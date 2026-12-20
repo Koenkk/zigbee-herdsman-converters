@@ -35,6 +35,18 @@ interface ThermorHvacThermostat {
     commandResponses: never;
 }
 
+const fzLocal = {
+    quiet_fan: {
+        cluster: "hvacFanCtrl",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            if (msg.data[4096] !== undefined) {
+                return {quiet_fan: msg.data[4096] === 1};
+            }
+        },
+    } satisfies Fz.Converter<"hvacFanCtrl", undefined, ["attributeReport", "readResponse"]>,
+};
+
 const tzLocal = {
     quiet_fan: {
         key: ["quiet_fan"],
@@ -42,6 +54,9 @@ const tzLocal = {
             assert(typeof value === "boolean");
             await entity.write("hvacFanCtrl", {4096: {value: value ? 1 : 0, type: 0x10}}, {manufacturerCode: Zcl.ManufacturerCode.ATLANTIC_GROUP});
             return {state: {quiet_fan: value}};
+        },
+        convertGet: async (entity, key, meta) => {
+            await entity.read("hvacFanCtrl", [4096], {manufacturerCode: Zcl.ManufacturerCode.ATLANTIC_GROUP});
         },
     } satisfies Tz.Converter,
     ac_louver_position: {
@@ -140,7 +155,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "GW003-AS-IN-TE-FC",
         vendor: "Atlantic Group",
         description: "Interface Naviclim for Takao air conditioners",
-        fromZigbee: [fz.thermostat, fz.fan],
+        fromZigbee: [fz.thermostat, fz.fan, fzLocal.quiet_fan],
         extend: [philips.m.addManuSpecificPhilips2Cluster()],
         toZigbee: [
             tzLocal.ac_louver_position,
@@ -165,7 +180,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withPreset(["activity", "boost", "eco"])
                 .withFanMode(["low", "medium", "high", "auto"])
                 .withSwingMode(["on", "off"], ea.STATE_SET),
-            e.binary("quiet_fan", ea.STATE_SET, true, false).withDescription("Fan quiet mode"),
+            e.binary("quiet_fan", ea.ALL, true, false).withDescription("Fan quiet mode"),
             e.enum("ac_louver_position", ea.STATE_SET, Object.keys(thermostatPositions)).withDescription("Ac louver position of this device"),
         ],
         configure: async (device, coordinatorEndpoint) => {
