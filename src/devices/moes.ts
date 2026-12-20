@@ -2290,13 +2290,23 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Roller Shade Blinds Motor for 38mm Tube",
         extend: [tuya.modernExtend.tuyaBase({dp: true})],
         whiteLabel: [tuya.whitelabel("Tuya", "GM35TEQ-TYZ-2/25", "Roller Shade Blinds Motor for 38mm Tube", ["_TZE284_8whfphjv"])],
-        exposes: [te.coverPosition(), te.motorDirection()],
+        exposes: [
+            te.coverPosition(),
+            te.motorDirection(),
+            e
+                .binary("calibration", ea.STATE_SET, "ON", "OFF")
+                .withDescription("Limit setting mode (requires cleared limits and correct motor_direction; see device docs)")
+                .withCategory("config"),
+            te.fault(),
+        ],
         meta: {
             tuyaDatapoints: [
                 [1, "state", tuya.valueConverter.coverAction],
                 [9, "position", tuya.valueConverter.coverPositionInverted],
                 [8, "position", tuya.valueConverter.coverPositionInverted],
+                [10, "fault", tuya.valueConverter.fault],
                 [11, "motor_direction", tuya.valueConverter.tubularMotorDirection],
+                [101, "calibration", tuya.valueConverter.onOff],
             ],
         },
     },
