@@ -545,6 +545,7 @@ export function tradfriOccupancy(): ModernExtend {
             .binary("illuminance_above_threshold", access.STATE, true, false)
             .withDescription("Indicates whether the device detected bright light (works only in night mode)")
             .withCategory("diagnostic"),
+        presets.action(["motion"]),
     ];
 
     const fromZigbee = [
@@ -575,7 +576,7 @@ export function tradfriOccupancy(): ModernExtend {
                     globalStore.putValue(msg.endpoint, "timer", timer);
                 }
 
-                return {occupancy: true, illuminance_above_threshold: onlyWhenOnFlag};
+                return {action: "motion", occupancy: true, illuminance_above_threshold: onlyWhenOnFlag};
             },
         } satisfies Fz.Converter<"genOnOff", undefined, "commandOnWithTimedOff">,
     ];

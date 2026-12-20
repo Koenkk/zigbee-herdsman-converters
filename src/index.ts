@@ -349,18 +349,29 @@ function processExtensions(definition: DefinitionWithExtend): Definition {
 
         if (actionExposes.length > 0) {
             const actions: string[] = [];
+            let actionEvents: exposesLib.ActionEvents | undefined;
 
             for (const expose of actionExposes) {
                 if (expose instanceof EnumClass) {
                     for (const action of expose.values) {
                         actions.push(action.toString());
                     }
+                    if (expose.actionEvents) {
+                        assert(!actionEvents, `'${definition.model}' has multiple action events, this is not allowed`);
+                        actionEvents = expose.actionEvents;
+                    }
                 }
             }
 
             const uniqueActions = actions.filter((value, index, array) => array.indexOf(value) === index);
+            const actionExpose = exposesLib.presets.action(uniqueActions);
 
-            allExposes.push(exposesLib.presets.action(uniqueActions));
+            if (actionEvents) {
+                exposesLib.validateActionEvents(uniqueActions, actionEvents);
+                actionExpose.withActionEvents(actionEvents);
+            }
+
+            allExposes.push(actionExpose);
         }
 
         let configure: Configure | undefined;

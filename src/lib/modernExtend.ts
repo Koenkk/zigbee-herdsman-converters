@@ -3479,6 +3479,10 @@ export function actionEnumLookup<
     return {exposes: [expose], fromZigbee, isModernExtend: true};
 }
 
+export function actionEvents(args: exposes.ActionEvents): ModernExtend {
+    return {exposes: [e.action([]).withActionEvents(args)], isModernExtend: true};
+}
+
 export interface QuirkAddEndpointClusterArgs {
     endpointID: number;
     inputClusters?: string[] | number[];
