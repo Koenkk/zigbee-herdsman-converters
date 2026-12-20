@@ -374,7 +374,7 @@ export class Enum extends Base {
         const clone = new Enum(this.name, this.access, [...this.values]);
         this.copy(clone);
         if (this.actionEvents) {
-            clone.actionEvents = this.actionEvents;
+            clone.actionEvents = structuredClone(this.actionEvents);
         }
         return clone;
     }
@@ -399,8 +399,16 @@ export function validateActionEvents(values: (string | number)[], actionEvents: 
         assert(values.includes(action), `Action event for unknown action '${action}'`);
         if ("previousAction" in event) {
             assert(event.eventType !== "multi_press", `Action '${action}' cannot be a multi_press, it has no press count`);
+            assert(Object.keys(event.previousAction).length > 0, `Action '${action}' has no previous actions`);
             for (const [previousAction, button] of Object.entries(event.previousAction)) {
                 assert(values.includes(previousAction), `Action '${action}' refers to unknown previous action '${previousAction}'`);
+                const previous = actionEvents.actions[previousAction];
+                if (previous && !("previousAction" in previous)) {
+                    assert(
+                        previous.button === button,
+                        `Action '${action}' maps previous action '${previousAction}' to button '${button}' instead of '${previous.button}'`,
+                    );
+                }
                 addEventType(button, event.eventType, action);
             }
         } else {

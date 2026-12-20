@@ -81,7 +81,10 @@ describe("Action events", () => {
     it("keeps the action events when the action expose is cloned", () => {
         const events: ActionEvents = {buttons: {b: {label: "B", deviceClass: "button"}}, actions: {single: {button: "b", eventType: "single_press"}}};
 
-        expect(presets.action(["single"]).withActionEvents(events).clone().actionEvents).toStrictEqual(events);
+        const clone = presets.action(["single"]).withActionEvents(events).clone();
+
+        expect(clone.actionEvents).toStrictEqual(events);
+        expect(clone.actionEvents).not.toBe(events);
     });
 
     it.each([
@@ -120,9 +123,25 @@ describe("Action events", () => {
             id: "previous action on an unknown button",
             events: {
                 buttons: {b: {label: "B", deviceClass: "button"}},
-                actions: {single: {button: "b", eventType: "single_press"}, release: {previousAction: {single: "c"}, eventType: "long_press_end"}},
+                actions: {release: {previousAction: {single: "c"}, eventType: "long_press_end"}},
             },
             error: "Action 'release' maps to unknown button 'c'",
+        },
+        {
+            id: "release without previous actions",
+            events: {
+                buttons: {b: {label: "B", deviceClass: "button"}},
+                actions: {single: {button: "b", eventType: "single_press"}, release: {previousAction: {}, eventType: "long_press_end"}},
+            },
+            error: "Action 'release' has no previous actions",
+        },
+        {
+            id: "previous action on another button",
+            events: {
+                buttons: {b: {label: "B", deviceClass: "button"}, c: {label: "C", deviceClass: "button"}},
+                actions: {single: {button: "b", eventType: "single_press"}, release: {previousAction: {single: "c"}, eventType: "long_press_end"}},
+            },
+            error: "Action 'release' maps previous action 'single' to button 'c' instead of 'b'",
         },
         {
             id: "press count without multi_press",
