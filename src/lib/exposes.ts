@@ -402,7 +402,7 @@ export function validateActionEvents(values: (string | number)[], actionEvents: 
             assert(Object.keys(event.previousAction).length > 0, `Action '${action}' has no previous actions`);
             for (const [previousAction, button] of Object.entries(event.previousAction)) {
                 assert(values.includes(previousAction), `Action '${action}' refers to unknown previous action '${previousAction}'`);
-                const previous = actionEvents.actions[previousAction];
+                const previous = Object.hasOwn(actionEvents.actions, previousAction) ? actionEvents.actions[previousAction] : undefined;
                 if (previous && !("previousAction" in previous)) {
                     assert(
                         previous.button === button,
