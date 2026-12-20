@@ -107,7 +107,7 @@ export function mapNumberRange(value: number, fromLow: number, fromHigh: number,
 const transactionStore = new Map<string, Map<number, number>>();
 
 // biome-ignore lint/suspicious/noExplicitAny: generic
-export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model: Definition, id?: number, key?: string) {
+export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model: Definition, id?: number, key?: string, ttl = 10_000) {
     if (model.meta?.publishDuplicateTransaction) {
         return false;
     }
@@ -154,7 +154,7 @@ export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model
         }
     }
 
-    entries.set(currentId, now + 10_000);
+    entries.set(currentId, now + ttl);
 
     return false;
 }
