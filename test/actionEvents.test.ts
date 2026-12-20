@@ -3,14 +3,14 @@ import {definitions as ikeaDefinitions} from "../src/devices/ikea";
 import {prepareDefinition} from "../src/index";
 import {type ActionEvents, type Enum, presets} from "../src/lib/exposes";
 import {actionEvents} from "../src/lib/modernExtend";
-import type {DefinitionWithExtend, Expose} from "../src/lib/types";
+import type {DefinitionWithExtend, Expose, ModernExtend} from "../src/lib/types";
 
 const getActionExpose = (definition: DefinitionWithExtend): Enum => {
     const exposes = prepareDefinition(definition).exposes as Expose[];
     return exposes.find((expose) => expose.name === "action") as Enum;
 };
 
-const definitionWith = (actions: string[], events: ActionEvents): DefinitionWithExtend => ({
+const definitionWith = (actions: string[], events: ActionEvents): DefinitionWithExtend & {extend: ModernExtend[]} => ({
     zigbeeModel: ["test"],
     model: "test",
     vendor: "test",
@@ -47,7 +47,7 @@ describe("Action events", () => {
     it.each([
         {model: "E1743", buttons: ["on", "off"], unmapped: []},
         {model: "E2201", buttons: ["on", "off"], unmapped: []},
-        {model: "E1812", buttons: ["button"], unmapped: ["off"]},
+        {model: "E1812", buttons: ["button"], unmapped: []},
         {model: "E1525/E1745", buttons: ["motion"], unmapped: []},
     ])("maps the actions of IKEA $model", ({model, buttons, unmapped}) => {
         const action = getActionExpose(ikeaDefinitions.find((definition) => definition.model === model));
@@ -107,6 +107,14 @@ describe("Action events", () => {
                 actions: {release: {previousAction: {double: "b"}, eventType: "long_press_end"}},
             },
             error: "Action 'release' refers to unknown previous action 'double'",
+        },
+        {
+            id: "multi_press with a previous action",
+            events: {
+                buttons: {b: {label: "B", deviceClass: "button"}},
+                actions: {single: {button: "b", eventType: "single_press"}, release: {previousAction: {single: "b"}, eventType: "multi_press"}},
+            },
+            error: "Action 'release' cannot be a multi_press, it has no press count",
         },
         {
             id: "previous action on an unknown button",

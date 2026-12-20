@@ -1155,11 +1155,11 @@ export const definitions: DefinitionWithExtend[] = [
             m.commandsOnOff({commands: ["on", "off"]}),
             m.commandsLevelCtrl({commands: ["brightness_move_up", "brightness_stop"]}),
             ikeaBattery(),
-            // `off` is left unmapped: it is not known which gesture sends it
             m.actionEvents({
                 buttons: {button: {label: "Button", deviceClass: "button"}},
                 actions: {
                     on: {button: "button", eventType: "single_press"},
+                    off: {button: "button", eventType: "multi_press", pressCount: 2},
                     brightness_move_up: {button: "button", eventType: "long_press_start"},
                     brightness_stop: {button: "button", eventType: "long_press_end"},
                 },

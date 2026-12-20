@@ -554,6 +554,7 @@ export function tradfriOccupancy(): ModernExtend {
             type: "commandOnWithTimedOff",
             options: [options.occupancy_timeout(), options.illuminance_below_threshold_check()],
             convert: (model, msg, publish, options, meta) => {
+                if (hasAlreadyProcessedMessage(msg, model)) return;
                 const onlyWhenOnFlag = (msg.data.ctrlbits & 1) !== 0;
                 if (
                     onlyWhenOnFlag &&

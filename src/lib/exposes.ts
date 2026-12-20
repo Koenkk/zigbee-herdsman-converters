@@ -398,6 +398,7 @@ export function validateActionEvents(values: (string | number)[], actionEvents: 
     for (const [action, event] of Object.entries(actionEvents.actions)) {
         assert(values.includes(action), `Action event for unknown action '${action}'`);
         if ("previousAction" in event) {
+            assert(event.eventType !== "multi_press", `Action '${action}' cannot be a multi_press, it has no press count`);
             for (const [previousAction, button] of Object.entries(event.previousAction)) {
                 assert(values.includes(previousAction), `Action '${action}' refers to unknown previous action '${previousAction}'`);
                 addEventType(button, event.eventType, action);
