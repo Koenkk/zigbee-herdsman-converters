@@ -53,6 +53,7 @@ import {
     getFromLookup,
     getFromLookupByValue,
     getOptions,
+    GP_DEDUP_TTL,
     hasAlreadyProcessedMessage,
     isEndpoint,
     isObject,
@@ -2766,7 +2767,7 @@ export function genericGreenPower(): ModernExtend {
             type: ["commandNotification", "commandCommissioningNotification"],
             convert: (model, msg, publish, options, meta) => {
                 const commandID = msg.data.commandID as number;
-                if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`)) return;
+                if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`, GP_DEDUP_TTL)) return;
                 if (commandID >= 0xe0) return; // Skip op commands
 
                 return {

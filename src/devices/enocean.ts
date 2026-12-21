@@ -1,13 +1,11 @@
 import * as exposes from "../lib/exposes";
 import {logger} from "../lib/logger";
 import type {DefinitionWithExtend, Fz} from "../lib/types";
-import {hasAlreadyProcessedMessage} from "../lib/utils";
+import {GP_DEDUP_TTL, hasAlreadyProcessedMessage} from "../lib/utils";
 
 const e = exposes.presets;
 
 const NS = "zhc:enocean";
-// Green Power frames may be relayed late by a second proxy/router, so deduplicate over a longer window (Koenkk/zigbee2mqtt#33661).
-const GP_DEDUP_TTL = 600_000;
 
 // Button 1: A0 (top left)
 // Button 2: A1 (bottom left)

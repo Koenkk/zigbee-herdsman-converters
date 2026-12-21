@@ -103,6 +103,9 @@ export function mapNumberRange(value: number, fromLow: number, fromHigh: number,
     return precisionRound(mappedValue, precision);
 }
 
+// Green Power frames may be relayed late by a second proxy/router, so deduplicate over a longer window (Koenkk/zigbee2mqtt#33661).
+export const GP_DEDUP_TTL = 600_000;
+
 /** Maps transaction IDs with expiry by key (usually device+endpoint) */
 const transactionStore = new Map<string, Map<number, number>>();
 
