@@ -2989,17 +2989,14 @@ export const valueConverter = {
 
     utf16BEHexString: {
         // String -> hex (UTF-16BE)
-        to: (v: string) => {
-            const s = v.trim();
-            return Buffer.from(s, "utf16le").swap16().toString("hex");
-        },
+        to: (v: string) => Buffer.from(v, "utf16le").swap16().toString("hex"),
 
         // hex (UTF-16BE) -> String
         from: (hex?: string) => {
             if (!hex) return "";
             const s = hex.trim();
             if ((s.length & 1) !== 0) return "";
-            return Buffer.from(s, "hex").swap16().toString("utf16le").trim();
+            return Buffer.from(s, "hex").swap16().toString("utf16le");
         },
     },
     inchingSwitch2: {
@@ -5830,6 +5827,8 @@ const tuyaModernExtend = {
             includeCurrentWeather?: boolean;
             numberOfForecastDays?: number;
             correctForNegativeValues?: boolean;
+            /** Applied to temperatures before sending, takes precedence over `correctForNegativeValues` */
+            temperatureTransform?: (value: number) => number;
             weatherConditionMap?: TuyaWeatherCondition;
             /**
              * Layout of the `tuyaWeatherSync` reply.
@@ -5847,6 +5846,7 @@ const tuyaModernExtend = {
             includeCurrentWeather = true,
             numberOfForecastDays = 3,
             correctForNegativeValues = false,
+            temperatureTransform,
             weatherConditionMap = M8ProTuyaWeatherCondition,
             replyFormat = "default",
         } = args;
@@ -5860,6 +5860,7 @@ const tuyaModernExtend = {
         }
 
         function _vCorr(val: number): number {
+            if (temperatureTransform) return temperatureTransform(val);
             if (correctForNegativeValues && val < 1) {
                 return val - 1;
             }
