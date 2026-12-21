@@ -1770,7 +1770,7 @@ export const identify: Fz.Converter<"genIdentify", undefined, ["attributeReport"
 export const cover_position_tilt: Fz.Converter<"closuresWindowCovering", undefined, ["attributeReport", "readResponse"]> = {
     cluster: "closuresWindowCovering",
     type: ["attributeReport", "readResponse"],
-    options: [exposes.options.invert_cover()],
+    options: [exposes.options.invert_cover(), exposes.options.cover_position_min(), exposes.options.cover_position_max()],
     convert: (model, msg, publish, options, meta) => {
         const result: KeyValueAny = {};
         // Zigbee officially expects 'open' to be 0 and 'closed' to be 100 whereas
@@ -1782,15 +1782,16 @@ export const cover_position_tilt: Fz.Converter<"closuresWindowCovering", undefin
         const coverStateFromTilt = model.meta?.coverStateFromTilt;
         if (msg.data.currentPositionLiftPercentage !== undefined && msg.data.currentPositionLiftPercentage <= 100) {
             const value = msg.data.currentPositionLiftPercentage;
-            result[postfixWithEndpointName("position", msg, model, meta)] = invert ? value : 100 - value;
+            const position = mapNumberRange(
+                invert ? value : 100 - value,
+                (options.cover_position_min as number) ?? 0,
+                (options.cover_position_max as number) ?? 100,
+                0,
+                100,
+            );
+            result[postfixWithEndpointName("position", msg, model, meta)] = position;
             if (!coverStateFromTilt) {
-                result[postfixWithEndpointName("state", msg, model, meta)] = invert
-                    ? value === 0
-                        ? "CLOSE"
-                        : "OPEN"
-                    : value === 100
-                      ? "CLOSE"
-                      : "OPEN";
+                result[postfixWithEndpointName("state", msg, model, meta)] = position === 0 ? "CLOSE" : "OPEN";
             }
         }
         if (msg.data.currentPositionTiltPercentage !== undefined && msg.data.currentPositionTiltPercentage <= 100) {

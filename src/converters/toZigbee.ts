@@ -680,7 +680,12 @@ export const cover_state: Tz.Converter = {
 };
 export const cover_position_tilt: Tz.Converter = {
     key: ["position", "tilt"],
-    options: [exposes.options.invert_cover(), exposes.options.cover_position_tilt_disable_report()],
+    options: [
+        exposes.options.invert_cover(),
+        exposes.options.cover_position_tilt_disable_report(),
+        exposes.options.cover_position_min(),
+        exposes.options.cover_position_max(),
+    ],
     convertSet: async (entity, key, value, meta) => {
         utils.assertNumber(value, key);
         const isPosition = key === "position";
@@ -690,7 +695,18 @@ export const cover_position_tilt: Tz.Converter = {
         const disableReport = utils.getMetaValue(entity, meta.mapped, "coverPositionTiltDisableReport", "allEqual", false)
             ? !meta.options.cover_position_tilt_disable_report
             : meta.options.cover_position_tilt_disable_report;
-        const position = invert ? 100 - value : value;
+        // Fully open/closed always go to the physical end stops, only intermediate positions are scaled
+        const target =
+            isPosition && value > 0 && value < 100
+                ? utils.mapNumberRange(
+                      value,
+                      0,
+                      100,
+                      (meta.options.cover_position_min as number) ?? 0,
+                      (meta.options.cover_position_max as number) ?? 100,
+                  )
+                : value;
+        const position = invert ? 100 - target : target;
 
         // Zigbee officially expects 'open' to be 0 and 'closed' to be 100 whereas
         // HomeAssistant etc. work the other way round.
