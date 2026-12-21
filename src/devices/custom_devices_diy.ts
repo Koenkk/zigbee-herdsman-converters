@@ -7,7 +7,7 @@ import * as exposes from "../lib/exposes";
 import * as legacy from "../lib/legacy";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
-import type {DefinitionWithExtend, DummyDevice, Expose, Fz, KeyValue, KeyValueAny, ModernExtend, Tz, Zh} from "../lib/types";
+import type {Configure, DefinitionWithExtend, DummyDevice, Expose, Fz, KeyValue, KeyValueAny, ModernExtend, Tz, Zh} from "../lib/types";
 import * as utils from "../lib/utils";
 import {calibrateAndPrecisionRoundOptions, getFromLookup, getKey, isEndpoint, postfixWithEndpointName} from "../lib/utils";
 
@@ -1346,8 +1346,646 @@ interface RamsesTxCluster {
     commands: {nativeMode: {enabled: boolean}};
     commandResponses: never;
 }
+const ZBEE_CLUSTER = "zbeePanel" as const;
+const ZBEE_CLUSTER_ID = 0xfc00;
+const ZBEE_IMG_CHUNK_BYTES = 44;
+const ZBEE_IMG_DEFAULT_MAX_PAYLOAD = 12032;
+
+interface ZBeePanelCluster {
+    attributes: {
+        line1: string;
+        line2: string;
+        line3: string;
+        line4: string;
+        accent: number;
+        panelTimeouts: number;
+        notifyLed: number;
+        panelTempRaw: number;
+        invert: number;
+        icon: number;
+        layout: number;
+        refreshSeq: number;
+        panelStatus: number;
+        rotation: number;
+    };
+    commands: {
+        imgBegin: {totalLen: number; crc32: number; format: number};
+        imgData: {offset: number; chunk: number[]};
+        imgEnd: Record<string, never>;
+        imgAbort: Record<string, never>;
+    };
+    commandResponses: never;
+}
+
+const zbeePanelCluster = m.deviceAddCustomCluster(ZBEE_CLUSTER, {
+    name: ZBEE_CLUSTER,
+    ID: ZBEE_CLUSTER_ID,
+    attributes: {
+        line1: {name: "line1", ID: 0x0000, type: Zcl.DataType.CHAR_STR, write: true},
+        line2: {name: "line2", ID: 0x0001, type: Zcl.DataType.CHAR_STR, write: true},
+        line3: {name: "line3", ID: 0x0002, type: Zcl.DataType.CHAR_STR, write: true},
+        line4: {name: "line4", ID: 0x0003, type: Zcl.DataType.CHAR_STR, write: true},
+        accent: {name: "accent", ID: 0x0004, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+        panelTimeouts: {name: "panelTimeouts", ID: 0x0005, type: Zcl.DataType.UINT8},
+        notifyLed: {name: "notifyLed", ID: 0x0006, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+        panelTempRaw: {name: "panelTempRaw", ID: 0x0007, type: Zcl.DataType.UINT16},
+        invert: {name: "invert", ID: 0x0008, type: Zcl.DataType.BOOLEAN, write: true},
+        icon: {name: "icon", ID: 0x0009, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+        layout: {name: "layout", ID: 0x000a, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+        refreshSeq: {name: "refreshSeq", ID: 0x000b, type: Zcl.DataType.UINT16},
+        panelStatus: {name: "panelStatus", ID: 0x000c, type: Zcl.DataType.UINT8},
+        rotation: {name: "rotation", ID: 0x000d, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+    },
+    commands: {
+        imgBegin: {
+            name: "imgBegin",
+            ID: 0x10,
+            parameters: [
+                {name: "totalLen", type: Zcl.DataType.UINT32},
+                {name: "crc32", type: Zcl.DataType.UINT32},
+                {name: "format", type: Zcl.DataType.UINT8},
+            ],
+        },
+        imgData: {
+            name: "imgData",
+            ID: 0x11,
+            parameters: [
+                {name: "offset", type: Zcl.DataType.UINT32},
+                {name: "chunk", type: Zcl.BuffaloZclDataType.LIST_UINT8},
+            ],
+        },
+        imgEnd: {name: "imgEnd", ID: 0x12, parameters: []},
+        imgAbort: {name: "imgAbort", ID: 0x13, parameters: []},
+    },
+    commandsResponse: {},
+});
+
+const ZBEE_ACCENT_MAP: Record<string, number> = {normal: 0, yellow: 1, red: 2};
+const ZBEE_ACCENT_REV = ["normal", "yellow", "red"];
+const ZBEE_LED_MAP: Record<string, number> = {off: 0, red: 1, green: 2, blue: 3, yellow: 4};
+const ZBEE_ROTATION_MAP: Record<string, number> = {"0": 0, "90": 1, "180": 2, "270": 3};
+const ZBEE_ROTATION_REV = ["0", "90", "180", "270"];
+const ZBEE_STATUS_REV = ["ok", "refreshing", "low_battery_skip", "busy_timeout", "qr_error", "img_error"];
+const ZBEE_LAYOUT_MAP: Record<string, number> = {
+    classic: 0,
+    sensor: 1,
+    alert: 2,
+    qr: 3,
+    chart: 4,
+    custom: 5,
+    dashboard: 6,
+};
+const ZBEE_LAYOUT_REV = ["classic", "sensor", "alert", "qr", "chart", "custom", "dashboard"];
+
+const ZBEE_ICON_NAMES = [
+    "none",
+    "thermometer",
+    "humidity",
+    "door_open",
+    "door_closed",
+    "window_open",
+    "lock",
+    "unlock",
+    "sun",
+    "cloud",
+    "rain",
+    "snow",
+    "trash",
+    "washer",
+    "water_drop",
+    "flame",
+    "wifi",
+    "battery_low",
+    "alert",
+    "check",
+    "cross",
+    "bell",
+    "lightbulb",
+    "plug",
+    "home",
+    "battery_full",
+    "motion",
+    "garage",
+    "fan",
+    "air",
+    "moon",
+    "mail",
+    "energy",
+];
+
+const ZBEE_ICON_ALIASES: Record<string, string> = {
+    "mdi:none": "none",
+    "mdi:thermometer": "thermometer",
+    "mdi:water-percent": "humidity",
+    "mdi:humidity": "humidity",
+    "mdi:door-open": "door_open",
+    "mdi:door-closed": "door_closed",
+    "mdi:window-open": "window_open",
+    "mdi:lock": "lock",
+    "mdi:lock-open": "unlock",
+    "mdi:weather-sunny": "sun",
+    "mdi:weather-cloudy": "cloud",
+    "mdi:weather-rainy": "rain",
+    "mdi:weather-snowy": "snow",
+    "mdi:trash-can": "trash",
+    "mdi:washing-machine": "washer",
+    "mdi:water": "water_drop",
+    "mdi:fire": "flame",
+    "mdi:wifi": "wifi",
+    "mdi:battery-alert": "battery_low",
+    "mdi:alert": "alert",
+    "mdi:check": "check",
+    "mdi:close": "cross",
+    "mdi:bell": "bell",
+    "mdi:lightbulb": "lightbulb",
+    "mdi:power-plug": "plug",
+    "mdi:home": "home",
+    "mdi:battery": "battery_full",
+    "mdi:motion-sensor": "motion",
+    "mdi:garage": "garage",
+    "mdi:fan": "fan",
+    "mdi:air-filter": "air",
+    "mdi:weather-night": "moon",
+    "mdi:email": "mail",
+    "mdi:lightning-bolt": "energy",
+};
+
+interface ZBeePanelOptions {
+    maxTextBytes: number;
+    maxWriteBytes: number;
+    maxIconId: number;
+    layouts: readonly string[];
+    hasCustomImage: boolean;
+    maxCustomImageBytes?: number;
+}
+
+function zbeeResolveIcon(val: unknown, maxIconId: number): number {
+    if (typeof val === "number" && Number.isInteger(val)) {
+        if (val < 0 || val > maxIconId) {
+            throw new Error(`Invalid icon id ${val} (expected 0..${maxIconId})`);
+        }
+        return val;
+    }
+    if (typeof val === "string") {
+        const key = val.trim().toLowerCase();
+        const mapped = ZBEE_ICON_ALIASES[key] ?? key;
+        const idx = ZBEE_ICON_NAMES.indexOf(mapped);
+        if (idx >= 0 && idx <= maxIconId) {
+            return idx;
+        }
+    }
+    throw new Error(`Unknown icon "${String(val)}"`);
+}
+
+function zbeeEncodeInlineIcons(str: string, maxIconId: number): Buffer {
+    const out: number[] = [];
+    const re = /\[([a-z0-9_:-]+)\]/gi;
+    let last = 0;
+    for (const match of str.matchAll(re)) {
+        const mIdx = match.index ?? 0;
+        if (mIdx > last) {
+            for (const b of Buffer.from(str.slice(last, mIdx), "utf8")) {
+                out.push(b);
+            }
+        }
+        const rawName = match[1].toLowerCase();
+        const mapped = ZBEE_ICON_ALIASES[rawName] ?? rawName;
+        const id = ZBEE_ICON_NAMES.indexOf(mapped);
+        if (id >= 1 && id <= maxIconId) {
+            out.push(0x1c, 0x40 + id);
+        } else {
+            for (const b of Buffer.from(match[0], "utf8")) {
+                out.push(b);
+            }
+        }
+        last = mIdx + match[0].length;
+    }
+    if (last < str.length) {
+        for (const b of Buffer.from(str.slice(last), "utf8")) {
+            out.push(b);
+        }
+    }
+    return Buffer.from(out);
+}
+
+function zbeeDecodeInlineIcons(raw: unknown): string {
+    if (typeof raw === "string") {
+        let out = "";
+        for (let i = 0; i < raw.length; i++) {
+            const c = raw.charCodeAt(i);
+            if (c === 0x1c && i + 1 < raw.length) {
+                const id = raw.charCodeAt(i + 1) - 0x40;
+                if (id >= 1 && id < ZBEE_ICON_NAMES.length) {
+                    out += `[${ZBEE_ICON_NAMES[id]}]`;
+                    i++;
+                    continue;
+                }
+            }
+            out += raw[i];
+        }
+        return out;
+    }
+    if (Buffer.isBuffer(raw) || Array.isArray(raw)) {
+        const buf = Buffer.from(raw);
+        const parts: string[] = [];
+        let start = 0;
+        for (let i = 0; i < buf.length; i++) {
+            if (buf[i] === 0x1c && i + 1 < buf.length) {
+                const id = buf[i + 1] - 0x40;
+                if (id >= 1 && id < ZBEE_ICON_NAMES.length) {
+                    if (i > start) parts.push(buf.subarray(start, i).toString("utf8"));
+                    parts.push(`[${ZBEE_ICON_NAMES[id]}]`);
+                    i++;
+                    start = i + 1;
+                }
+            }
+        }
+        if (start < buf.length) parts.push(buf.subarray(start).toString("utf8"));
+        return parts.join("");
+    }
+    return "";
+}
+
+function zbeeEncodeLine(val: unknown, maxTextBytes: number, maxIconId: number): string {
+    if (Array.isArray(val)) {
+        const pts = val.slice(0, 44).map((v) => {
+            const n = Math.max(0, Math.min(92, Math.round(Number(v) || 0)));
+            return String.fromCharCode(32 + n);
+        });
+        return pts.join("");
+    }
+    const buf = zbeeEncodeInlineIcons(String(val ?? ""), maxIconId);
+    if (buf.length <= maxTextBytes) {
+        return buf.toString("latin1");
+    }
+    let end = maxTextBytes;
+    while (end > 0 && (buf[end] & 0xc0) === 0x80) {
+        end--;
+    }
+    if (end >= 2 && buf[end - 1] === 0x1c) {
+        end--;
+    }
+    return buf.subarray(0, end).toString("latin1");
+}
+
+function zbeeCrc32(buf: Buffer): number {
+    let crc = 0xffffffff;
+    for (const byte of buf) {
+        crc ^= byte;
+        for (let b = 0; b < 8; b++) {
+            crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+        }
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
+function zbeeParseCustomImage(val: unknown, maxCustomImageBytes: number): {bytes: Buffer; format: number} {
+    let rawInput: unknown = val;
+    let format = 2;
+    if (typeof val === "object" && val !== null && !Buffer.isBuffer(val) && !Array.isArray(val)) {
+        const obj = val as Record<string, unknown>;
+        if (obj.format !== undefined) {
+            format = Number(obj.format);
+            if (format !== 1 && format !== 2) {
+                throw new Error(`Unsupported custom_image format ${format} (expected 1 or 2)`);
+            }
+        }
+        rawInput = obj.data;
+    }
+    let bytes: Buffer;
+    if (Buffer.isBuffer(rawInput)) {
+        bytes = rawInput;
+    } else if (Array.isArray(rawInput)) {
+        bytes = Buffer.from(rawInput as number[]);
+    } else if (typeof rawInput === "string") {
+        bytes = Buffer.from(rawInput.trim(), "base64");
+    } else {
+        throw new Error("custom_image must contain base64 string or byte array");
+    }
+    if (bytes.length === 0 || bytes.length > maxCustomImageBytes) {
+        throw new Error(`custom_image payload size ${bytes.length} outside 1..${maxCustomImageBytes}`);
+    }
+    return {bytes, format};
+}
+
+function zbeePanelExtend(opts: ZBeePanelOptions): ModernExtend {
+    const iconList = ZBEE_ICON_NAMES.slice(0, opts.maxIconId + 1);
+    const maxImgBytes = opts.maxCustomImageBytes ?? ZBEE_IMG_DEFAULT_MAX_PAYLOAD;
+    const panelKeys = [
+        "line1",
+        "line2",
+        "line3",
+        "line4",
+        "accent",
+        "invert",
+        "icon",
+        "layout",
+        "rotation",
+        "notify_led",
+        ...(opts.hasCustomImage ? ["custom_image"] : []),
+    ];
+
+    const fzPanel: Fz.Converter<typeof ZBEE_CLUSTER, ZBeePanelCluster, ["attributeReport", "readResponse"]> = {
+        cluster: ZBEE_CLUSTER,
+        type: ["attributeReport", "readResponse"],
+        convert: (_model, msg) => {
+            const payload: KeyValue = {};
+            const d = msg.data;
+            if (d.line1 !== undefined) payload.line1 = zbeeDecodeInlineIcons(d.line1);
+            if (d.line2 !== undefined) payload.line2 = zbeeDecodeInlineIcons(d.line2);
+            if (d.line3 !== undefined) payload.line3 = zbeeDecodeInlineIcons(d.line3);
+            if (d.line4 !== undefined) payload.line4 = zbeeDecodeInlineIcons(d.line4);
+            if (d.accent !== undefined) payload.accent = ZBEE_ACCENT_REV[Number(d.accent)] ?? "normal";
+            if (d.invert !== undefined) payload.invert = Boolean(d.invert);
+            if (d.icon !== undefined) payload.icon = iconList[Number(d.icon)] ?? "none";
+            if (d.layout !== undefined) {
+                const lay = ZBEE_LAYOUT_REV[Number(d.layout)];
+                if (lay && opts.layouts.includes(lay)) payload.layout = lay;
+            }
+            if (d.rotation !== undefined) payload.rotation = ZBEE_ROTATION_REV[Number(d.rotation)] ?? "0";
+            if (d.notifyLed !== undefined) payload.notify_led = "off";
+            if (d.panelStatus !== undefined) payload.panel_status = ZBEE_STATUS_REV[Number(d.panelStatus)] ?? "ok";
+            if (d.panelTimeouts !== undefined) payload.panel_timeouts = Number(d.panelTimeouts);
+            if (d.refreshSeq !== undefined) payload.refresh_seq = Number(d.refreshSeq);
+            if (d.panelTempRaw !== undefined) {
+                const raw = Number(d.panelTempRaw);
+                const signed = raw >= 0x8000 ? raw - 0x10000 : raw;
+                payload.panel_temp_raw = raw;
+                payload.panel_temp = Math.round((signed / 256.0) * 10) / 10;
+            }
+            return payload;
+        },
+    };
+
+    const tzPanel: Tz.Converter = {
+        key: panelKeys,
+        convertSet: async (entity, key, _value, meta) => {
+            utils.assertEndpoint(entity);
+            const msg = meta.message as KeyValue;
+            const presentKeys = panelKeys.filter((k) => msg[k] !== undefined);
+            if (presentKeys[0] !== key) return;
+
+            const state: KeyValue = {};
+            const writes: Partial<ZBeePanelCluster["attributes"]> = {};
+
+            for (const lk of ["line1", "line2", "line3", "line4"] as const) {
+                if (msg[lk] !== undefined) {
+                    const encoded = zbeeEncodeLine(msg[lk], opts.maxTextBytes, opts.maxIconId);
+                    writes[lk] = encoded;
+                    state[lk] = zbeeDecodeInlineIcons(encoded);
+                }
+            }
+            if (msg.accent !== undefined) {
+                const k = String(msg.accent).toLowerCase();
+                if (!(k in ZBEE_ACCENT_MAP)) throw new Error(`Invalid accent "${msg.accent}"`);
+                writes.accent = ZBEE_ACCENT_MAP[k];
+                state.accent = k;
+            }
+            if (msg.invert !== undefined) {
+                const b = Boolean(msg.invert);
+                writes.invert = b ? 1 : 0;
+                state.invert = b;
+            }
+            if (msg.icon !== undefined) {
+                const id = zbeeResolveIcon(msg.icon, opts.maxIconId);
+                writes.icon = id;
+                state.icon = iconList[id];
+            }
+            if (msg.layout !== undefined) {
+                const k = String(msg.layout).toLowerCase();
+                if (!opts.layouts.includes(k)) throw new Error(`Unsupported layout "${msg.layout}"`);
+                writes.layout = ZBEE_LAYOUT_MAP[k];
+                state.layout = k;
+            }
+            if (msg.rotation !== undefined) {
+                const k = String(msg.rotation);
+                if (!(k in ZBEE_ROTATION_MAP)) throw new Error(`Invalid rotation "${msg.rotation}"`);
+                writes.rotation = ZBEE_ROTATION_MAP[k];
+                state.rotation = k;
+            }
+            if (msg.notify_led !== undefined) {
+                const k = String(msg.notify_led).toLowerCase();
+                if (!(k in ZBEE_LED_MAP)) throw new Error(`Invalid notify_led "${msg.notify_led}"`);
+                writes.notifyLed = ZBEE_LED_MAP[k];
+                state.notify_led = "off";
+            }
+
+            if (opts.hasCustomImage && msg.custom_image !== undefined) {
+                const {bytes, format} = zbeeParseCustomImage(msg.custom_image, maxImgBytes);
+                const crc = zbeeCrc32(bytes);
+                let uploadStarted = false;
+                try {
+                    await entity.command<typeof ZBEE_CLUSTER, "imgBegin", ZBeePanelCluster>(ZBEE_CLUSTER, "imgBegin", {
+                        totalLen: bytes.length,
+                        crc32: crc,
+                        format,
+                    });
+                    uploadStarted = true;
+                    for (let off = 0; off < bytes.length; off += ZBEE_IMG_CHUNK_BYTES) {
+                        const chunk = Array.from(bytes.subarray(off, off + ZBEE_IMG_CHUNK_BYTES));
+                        await entity.command<typeof ZBEE_CLUSTER, "imgData", ZBeePanelCluster>(ZBEE_CLUSTER, "imgData", {offset: off, chunk});
+                    }
+                    await entity.command<typeof ZBEE_CLUSTER, "imgEnd", ZBeePanelCluster>(ZBEE_CLUSTER, "imgEnd", {});
+                    uploadStarted = false;
+                } catch (err) {
+                    if (uploadStarted) {
+                        await entity
+                            .command<typeof ZBEE_CLUSTER, "imgAbort", ZBeePanelCluster>(ZBEE_CLUSTER, "imgAbort", {})
+                            .catch((): undefined => undefined);
+                    }
+                    throw err;
+                }
+                if (msg.layout === undefined && meta.state?.layout !== "custom") {
+                    writes.layout = ZBEE_LAYOUT_MAP.custom;
+                    state.layout = "custom";
+                }
+            }
+
+            let curBatch: Partial<ZBeePanelCluster["attributes"]> = {};
+            let curBytes = 0;
+            for (const attrKey of Object.keys(writes) as (keyof ZBeePanelCluster["attributes"])[]) {
+                const attrVal = writes[attrKey];
+                if (attrVal === undefined) continue;
+                const estBytes = typeof attrVal === "string" ? 4 + attrVal.length : 4;
+                if (curBytes > 0 && curBytes + estBytes > opts.maxWriteBytes) {
+                    await entity.write<typeof ZBEE_CLUSTER, ZBeePanelCluster>(ZBEE_CLUSTER, curBatch);
+                    curBatch = {};
+                    curBytes = 0;
+                }
+                Object.assign(curBatch, {[attrKey]: attrVal});
+                curBytes += estBytes;
+            }
+            if (Object.keys(curBatch).length > 0) {
+                await entity.write<typeof ZBEE_CLUSTER, ZBeePanelCluster>(ZBEE_CLUSTER, curBatch);
+            }
+            return {state};
+        },
+        convertGet: async (entity, key) => {
+            utils.assertEndpoint(entity);
+            const attrMap: Record<string, keyof ZBeePanelCluster["attributes"]> = {
+                line1: "line1",
+                line2: "line2",
+                line3: "line3",
+                line4: "line4",
+                accent: "accent",
+                invert: "invert",
+                icon: "icon",
+                layout: "layout",
+                rotation: "rotation",
+                panel_status: "panelStatus",
+                panel_timeouts: "panelTimeouts",
+                panel_temp: "panelTempRaw",
+                panel_temp_raw: "panelTempRaw",
+                refresh_seq: "refreshSeq",
+            };
+            const attr = attrMap[key];
+            if (attr) await entity.read<typeof ZBEE_CLUSTER, ZBeePanelCluster>(ZBEE_CLUSTER, [attr]);
+        },
+    };
+
+    const exposesList: Expose[] = [
+        e.enum("layout", ea.ALL, [...opts.layouts]),
+        e.enum("rotation", ea.ALL, ZBEE_ROTATION_REV),
+        e.enum("icon", ea.ALL, iconList),
+        e.text("line1", ea.ALL),
+        e.text("line2", ea.ALL),
+        e.text("line3", ea.ALL),
+        e.text("line4", ea.ALL),
+        e.enum("accent", ea.ALL, ZBEE_ACCENT_REV),
+        e.binary("invert", ea.ALL, true, false),
+        e.enum("notify_led", ea.SET, Object.keys(ZBEE_LED_MAP)),
+        e.enum("panel_status", ea.STATE, ZBEE_STATUS_REV).withCategory("diagnostic"),
+        e.numeric("panel_temp", ea.STATE).withUnit("°C").withCategory("diagnostic"),
+        e.numeric("panel_temp_raw", ea.STATE).withCategory("diagnostic"),
+        e.numeric("panel_timeouts", ea.STATE).withCategory("diagnostic"),
+        e.numeric("refresh_seq", ea.STATE).withCategory("diagnostic"),
+    ];
+
+    const configure: Configure[] = [
+        async (device, coordinatorEndpoint) => {
+            const ep = device.getEndpoint(1);
+            if (!ep) return;
+            await reporting.bind(ep, coordinatorEndpoint, ["genPollCtrl", ZBEE_CLUSTER]);
+            await ep.configureReporting<typeof ZBEE_CLUSTER, ZBeePanelCluster>(ZBEE_CLUSTER, [
+                {attribute: "panelTimeouts", minimumReportInterval: 10, maximumReportInterval: 3600, reportableChange: 1},
+                {attribute: "refreshSeq", minimumReportInterval: 0, maximumReportInterval: 3600, reportableChange: 1},
+                {attribute: "panelStatus", minimumReportInterval: 0, maximumReportInterval: 3600, reportableChange: 1},
+                {attribute: "panelTempRaw", minimumReportInterval: 60, maximumReportInterval: 3600, reportableChange: 256},
+            ]);
+            await ep
+                .read<typeof ZBEE_CLUSTER, ZBeePanelCluster>(ZBEE_CLUSTER, [
+                    "layout",
+                    "rotation",
+                    "accent",
+                    "invert",
+                    "icon",
+                    "panelStatus",
+                    "refreshSeq",
+                ])
+                .catch((): undefined => undefined);
+        },
+    ];
+
+    const panelExtend: ModernExtend = {
+        isModernExtend: true,
+        fromZigbee: [fzPanel],
+        toZigbee: [tzPanel],
+        exposes: exposesList,
+        configure,
+    };
+
+    const batteryExtend = m.battery({
+        voltage: true,
+        percentageReporting: true,
+        voltageReporting: true,
+        voltageToPercentage: {min: 2200, max: 3100},
+    });
+    const identifyExtend = m.identify();
+    const onOffExtend = m.commandsOnOff({commands: ["toggle"], bind: true});
+
+    return {
+        isModernExtend: true,
+        fromZigbee: [
+            ...(zbeePanelCluster.fromZigbee ?? []),
+            ...(panelExtend.fromZigbee ?? []),
+            ...(batteryExtend.fromZigbee ?? []),
+            ...(identifyExtend.fromZigbee ?? []),
+            ...(onOffExtend.fromZigbee ?? []),
+        ],
+        toZigbee: [
+            ...(zbeePanelCluster.toZigbee ?? []),
+            ...(panelExtend.toZigbee ?? []),
+            ...(batteryExtend.toZigbee ?? []),
+            ...(identifyExtend.toZigbee ?? []),
+            ...(onOffExtend.toZigbee ?? []),
+        ],
+        exposes: [
+            ...(panelExtend.exposes ?? []),
+            ...(batteryExtend.exposes ?? []),
+            ...(identifyExtend.exposes ?? []),
+            ...(onOffExtend.exposes ?? []),
+        ],
+        configure: [
+            ...(zbeePanelCluster.configure ?? []),
+            ...(panelExtend.configure ?? []),
+            ...(batteryExtend.configure ?? []),
+            ...(identifyExtend.configure ?? []),
+            ...(onOffExtend.configure ?? []),
+        ],
+    };
+}
 
 export const definitions: DefinitionWithExtend[] = [
+    {
+        fingerprint: [{modelID: "ZBee154", manufacturerName: "steanlab"}],
+        model: "ZBee154",
+        vendor: "Custom devices (DiY)",
+        description: 'Hanshow 1.54" / 1.60" e-paper tag (ZBee154 Zigbee 3.0 firmware)',
+        ota: true,
+        extend: [
+            zbeePanelExtend({
+                maxTextBytes: 108,
+                maxWriteBytes: 48,
+                maxIconId: 24,
+                layouts: ["classic", "sensor", "alert", "qr", "chart"],
+                hasCustomImage: false,
+            }),
+        ],
+    },
+    {
+        fingerprint: [{modelID: "ZBee213", manufacturerName: "steanlab"}],
+        model: "ZBee213",
+        vendor: "Custom devices (DiY)",
+        description: 'Hanshow 2.13" Stellar e-paper tag (ZBee213 Zigbee 3.0 firmware)',
+        ota: true,
+        extend: [
+            zbeePanelExtend({
+                maxTextBytes: 127,
+                maxWriteBytes: 58,
+                maxIconId: 32,
+                layouts: ["classic", "sensor", "alert", "qr", "chart", "custom", "dashboard"],
+                hasCustomImage: true,
+                maxCustomImageBytes: 12032,
+            }),
+        ],
+    },
+    {
+        fingerprint: [{modelID: "ZBee437", manufacturerName: "steanlab"}],
+        model: "ZBee437",
+        vendor: "Custom devices (DiY)",
+        description: 'Hanshow 4.37" Nebular 437Q-N e-paper tag (ZBee437 Zigbee 3.0 firmware)',
+        ota: true,
+        extend: [
+            zbeePanelExtend({
+                maxTextBytes: 127,
+                maxWriteBytes: 58,
+                maxIconId: 32,
+                layouts: ["classic", "sensor", "alert", "qr", "chart", "custom", "dashboard"],
+                hasCustomImage: true,
+                maxCustomImageBytes: 12032,
+            }),
+        ],
+    },
     /**
      * ELECRAM Ramses_esp32c6 — RAMSES II RF-to-Zigbee bridge (ESP32-C6).
      *
