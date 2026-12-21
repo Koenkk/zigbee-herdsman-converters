@@ -27859,6 +27859,19 @@ export const definitions: DefinitionWithExtend[] = [
                 queryOnConfigure: true,
                 queryIntervalSeconds: 60,
             }),
+            m.poll({
+                key: "realtime_wake",
+                defaultIntervalSeconds: 20 * 60,
+                poll: async (device) => {
+                    // DP 6 (voltage/current/power) is only reported for ~30 min after a wake-up, then about hourly;
+                    // dataQuery does not bring it back. Toggling DP 109 (Offline -> Online, as the Tuya app does) does.
+                    // https://github.com/Koenkk/zigbee2mqtt/issues/34074
+                    const ep = device.getEndpoint(1);
+                    await tuya.sendDataPointEnum(ep, 109, 1);
+                    await utils.sleep(2000);
+                    await tuya.sendDataPointEnum(ep, 109, 0);
+                },
+            }),
         ],
         exposes: [
             e.energy(),
