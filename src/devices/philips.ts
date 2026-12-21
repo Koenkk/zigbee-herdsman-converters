@@ -4661,7 +4661,7 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [153, 500]}, color: true}), m.identify()],
     },
     {
-        zigbeeModel: ["929003117101", "929003117201"],
+        zigbeeModel: ["929003117101", "929003117201", "929003618001"],
         model: "929003117201",
         vendor: "Philips",
         description: "Hue Perifo ceiling light, 3 pendant (White)",
