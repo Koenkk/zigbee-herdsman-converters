@@ -3166,7 +3166,7 @@ export const definitions: DefinitionWithExtend[] = [
             e.temperature(),
             e.occupancy(),
             e.battery(),
-            e.enum("motion_sensitivity", ea.ALL, ["low", "medium", "high"]),
+            e.enum("motion_sensitivity", ea.ALL, ["low", "medium", "high", "very_high", "max"]),
             e.binary("led_indication", ea.ALL, true, false).withDescription("Blink green LED on motion detection"),
             e.numeric("occupancy_timeout", ea.ALL).withUnit("s").withValueMin(0).withValueMax(65535),
         ],
