@@ -525,7 +525,17 @@ describe("ModernExtend", () => {
                 expect.objectContaining({cluster: "manuSpecificLumi"}),
             ],
             toZigbee: ["air_quality", "voc", "temperature", "humidity", "display_unit"],
-            exposes: ["air_quality", "battery", "device_temperature", "display_unit", "humidity", "temperature", "voc", "voltage"],
+            exposes: [
+                "air_quality",
+                "battery",
+                "device_temperature",
+                "display_unit",
+                "humidity",
+                "power_outage_count",
+                "temperature",
+                "voc",
+                "voltage",
+            ],
             bind: {
                 1: ["genPowerCfg", "genAnalogInput", "msTemperatureMeasurement", "msRelativeHumidity"],
             },

@@ -238,6 +238,7 @@ import {definitions as msh} from "./msh";
 import {definitions as mullerLicht} from "./muller_licht";
 import {definitions as multir} from "./multir";
 import {definitions as multiterm} from "./multiterm";
+import {definitions as nabuCasa} from "./nabu_casa";
 import {definitions as namron} from "./namron";
 import {definitions as nanoleaf} from "./nanoleaf";
 import {definitions as nedis} from "./nedis";
@@ -650,6 +651,7 @@ const definitions: DefinitionWithExtend[] = [
     ...mullerLicht,
     ...multir,
     ...multiterm,
+    ...nabuCasa,
     ...namron,
     ...nanoleaf,
     ...neo,

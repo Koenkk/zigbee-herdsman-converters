@@ -609,7 +609,7 @@ export const definitions: DefinitionWithExtend[] = [
         ota: {manufacturerName: "SalusControls"},
     },
     {
-        zigbeeModel: ["SQ610RFNH"],
+        zigbeeModel: ["SQ610RFNH", "SQ610RF"],
         model: "SQ610RFNH",
         vendor: "Salus Controls",
         description: "Quantum wireless thermostat",

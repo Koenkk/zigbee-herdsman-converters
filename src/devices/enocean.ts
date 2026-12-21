@@ -1,7 +1,7 @@
 import * as exposes from "../lib/exposes";
 import {logger} from "../lib/logger";
 import type {DefinitionWithExtend, Fz} from "../lib/types";
-import {hasAlreadyProcessedMessage} from "../lib/utils";
+import {GP_DEDUP_TTL, hasAlreadyProcessedMessage} from "../lib/utils";
 
 const e = exposes.presets;
 
@@ -90,7 +90,7 @@ const fzLocal = {
         type: ["commandNotification", "commandCommissioningNotification"],
         convert: (model, msg, publish, options, meta) => {
             const commandID = msg.data.commandID;
-            if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`)) return;
+            if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`, GP_DEDUP_TTL)) return;
             if (commandID >= 0xe0) return; // Skip op commands
 
             const action = ENOCEAN_PTM215Z_LOOKUP[commandID] !== undefined ? ENOCEAN_PTM215Z_LOOKUP[commandID] : `unknown_${commandID}`;
@@ -102,7 +102,7 @@ const fzLocal = {
         type: ["commandNotification", "commandCommissioningNotification"],
         convert: (model, msg, publish, options, meta) => {
             const commandID = msg.data.commandID;
-            if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`)) return;
+            if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`, GP_DEDUP_TTL)) return;
             if (commandID >= 0xe0) return; // Skip op commands
 
             if (ENOCEAN_PTM215ZE_LOOKUP[commandID] === undefined) {
@@ -117,7 +117,7 @@ const fzLocal = {
         type: ["commandNotification", "commandCommissioningNotification"],
         convert: (model, msg, publish, options, meta) => {
             const commandID = msg.data.commandID;
-            if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`)) return;
+            if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`, GP_DEDUP_TTL)) return;
             if (commandID >= 0xe0) return; // Skip op commands
 
             const ID = `${commandID}_${"raw" in msg.data.commandFrame ? (msg.data.commandFrame.raw[0] ?? "") : ""}`;
