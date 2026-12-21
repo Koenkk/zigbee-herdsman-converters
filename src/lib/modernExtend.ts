@@ -1810,18 +1810,7 @@ export function commandsWindowCovering(args: CommandsWindowCoveringArgs = {}): M
 // #region Security and Safety
 
 export type IasZoneType =
-    | "occupancy"
-    | "contact"
-    | "smoke"
-    | "water_leak"
-    | "rain"
-    | "pressure"
-    | "carbon_monoxide"
-    | "sos"
-    | "vibration"
-    | "alarm"
-    | "gas"
-    | "generic";
+    "occupancy" | "contact" | "smoke" | "water_leak" | "rain" | "pressure" | "carbon_monoxide" | "sos" | "vibration" | "alarm" | "gas" | "generic";
 export type IasZoneAttribute =
     | "alarm_1"
     | "alarm_2"

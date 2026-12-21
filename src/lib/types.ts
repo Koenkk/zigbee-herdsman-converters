@@ -337,14 +337,10 @@ export namespace Fz {
         | `command${Capitalize<ClusterCommandResponseKeys<Cl, Custom>[number] & string>}`; // exclude `number` with `& string`
 
     type ConverterType<Cl extends number | string, Custom extends TCustomCluster | undefined = undefined> =
-        | "raw"
-        | TFoundationRepetitiveMapped
-        | ClusterOrRawAttributeKeys<Cl, Custom>[number]
-        | ConverterTypeCmd<Cl, Custom>;
+        "raw" | TFoundationRepetitiveMapped | ClusterOrRawAttributeKeys<Cl, Custom>[number] | ConverterTypeCmd<Cl, Custom>;
 
     type ConverterTypeStringOrArray<Cl extends number | string, Custom extends TCustomCluster | undefined = undefined> =
-        | ConverterType<Cl, Custom>
-        | readonly ConverterType<Cl, Custom>[];
+        ConverterType<Cl, Custom> | readonly ConverterType<Cl, Custom>[];
 
     type MessageTypeDataMap<Cl extends string | number> = {
         raw: Buffer;
