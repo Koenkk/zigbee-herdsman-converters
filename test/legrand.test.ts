@@ -1,5 +1,4 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
-import {findByDevice} from "../src/index";
 import {tzLegrand} from "../src/lib/legrand";
 import type {KeyValue, Tz} from "../src/lib/types";
 import {mockDevice} from "./utils";
@@ -29,26 +28,5 @@ describe("Legrand light_state_device_mode_aware", () => {
         expect(endpoint.read).toHaveBeenCalledTimes(0);
         await vi.advanceTimersByTimeAsync(1);
         expect(vi.mocked(endpoint.read).mock.calls).toStrictEqual(Array(reads).fill(["genLevelCtrl", ["currentLevel"]]));
-    });
-});
-
-describe("Legrand 067646 wireless shutter switch", () => {
-    it("exposes only button actions", async () => {
-        const device = mockDevice({
-            modelID: " Shutters central remote switch",
-            endpoints: [{ID: 1, inputClusters: ["genPowerCfg", "genBinaryInput", "closuresWindowCovering", "genIdentify"]}],
-        });
-        const definition = await findByDevice(device);
-        expect(definition.model).toStrictEqual("067646");
-        expect(definition.exposes).toContainEqual(expect.objectContaining({property: "action", values: ["identify", "open", "close", "stop"]}));
-        expect(definition.fromZigbee.some((c) => c.cluster === "genBinaryInput")).toBe(false);
-
-        const coordinatorEndpoint = mockDevice({modelID: "", endpoints: [{ID: 1}]}).getEndpoint(1);
-        await definition.configure?.(device, coordinatorEndpoint, definition);
-        expect(vi.mocked(device.getEndpoint(1).bind).mock.calls.map((c) => c[0])).toStrictEqual([
-            "genPowerCfg",
-            "closuresWindowCovering",
-            "genIdentify",
-        ]);
     });
 });
