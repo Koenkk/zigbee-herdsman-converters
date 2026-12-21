@@ -726,7 +726,8 @@ export const fzLegrand = {
         type: ["commandNotification", "commandCommissioningNotification"],
         convert: (model, msg, publish, options, meta) => {
             const commandID = msg.data.commandID;
-            if (utils.hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`, utils.GP_DEDUP_TTL)) return;
+            if (utils.hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`, utils.GP_DEDUP_TTL))
+                return;
             if (commandID >= 0xe0) return; // Skip op commands
 
             if (LEGRAND_GREENPOWER_LOOKUP[commandID] === undefined) {
