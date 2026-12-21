@@ -2164,7 +2164,7 @@ export const definitions: DefinitionWithExtend[] = [
         meta: {battery: {voltageToPercentage: {min: 2850, max: 3000}}},
         fromZigbee: [lumi.fromZigbee.lumi_basic, lumi.fromZigbee.lumi_temperature, fz.humidity],
         toZigbee: [],
-        exposes: [e.battery(), e.temperature(), e.humidity(), e.battery_voltage()],
+        exposes: [e.battery(), e.temperature(), e.humidity(), e.battery_voltage(), e.power_outage_count(false)],
         extend: [m.quirkCheckinInterval("1_HOUR")],
     },
     {
@@ -2734,6 +2734,7 @@ export const definitions: DefinitionWithExtend[] = [
             e.power(),
             e.energy(),
             e.power_outage_memory(),
+            e.power_outage_count(false),
             e.voltage(),
             e.current(),
             e.device_temperature().withDescription("Device temperature (polled every 30 min)"),
@@ -3828,7 +3829,7 @@ export const definitions: DefinitionWithExtend[] = [
         fromZigbee: [fz.battery, lumi.fromZigbee.lumi_specific],
         meta: {battery: {voltageToPercentage: {min: 2850, max: 3000}}},
         extend: [lumi.modernExtend.addManuSpecificLumiCluster(), m.quirkCheckinInterval("1_HOUR"), m.illuminance()],
-        exposes: [e.battery(), e.battery_voltage()],
+        exposes: [e.battery(), e.battery_voltage(), e.power_outage_count(false)],
     },
     {
         zigbeeModel: ["lumi.light.acn128"],
@@ -4388,7 +4389,7 @@ export const definitions: DefinitionWithExtend[] = [
         description: "TVOC air quality monitor",
         fromZigbee: [fz.battery, lumi.fromZigbee.lumi_specific],
         meta: {battery: {voltageToPercentage: {min: 2850, max: 3000}}},
-        exposes: [e.device_temperature(), e.battery(), e.battery_voltage()],
+        exposes: [e.device_temperature(), e.battery(), e.battery_voltage(), e.power_outage_count(false)],
         extend: [
             lumi.modernExtend.addManuSpecificLumiCluster(),
             m.quirkCheckinInterval("1_HOUR"),
