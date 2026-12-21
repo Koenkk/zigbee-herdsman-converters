@@ -913,13 +913,16 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Legrand",
         description: "Céliane with Netatmo indoor temperature and humidity sensor",
         extend: [
-            m.temperature(),
-            m.humidity(),
+            m.temperature({reporting: {min: "1_MINUTE", max: 600, change: 10}}),
+            m.humidity({reporting: {min: "1_MINUTE", max: 600, change: 100}}),
             m.battery({
                 percentage: true,
+                // batteryPercentageRemaining is UNSUPPORTED_ATTRIBUTE, the percentage is estimated from the voltage
                 percentageReporting: false,
                 voltage: true,
-                voltageReporting: false,
+                // batteryVoltage is in units of 100 mV, a change of 1 = 0.1 V (the default of 10 would never trigger)
+                voltageReporting: true,
+                voltageReportingConfig: {min: "1_HOUR", max: 43200, change: 1},
                 voltageToPercentage: "3V_2100",
             }),
         ],
