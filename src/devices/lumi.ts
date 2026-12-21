@@ -6656,9 +6656,9 @@ export const definitions: DefinitionWithExtend[] = [
     },
     {
         zigbeeModel: ["lumi.plug.aeu008"],
-        model: "lumi.plug.aeu008",
+        model: "SP-P07D",
         vendor: "Aqara",
-        description: "Smart Plug H2 UK with power and energy monitoring",
+        description: "Power plug H2 UK (RGB)",
 
         extend: [
             m.onOff({
