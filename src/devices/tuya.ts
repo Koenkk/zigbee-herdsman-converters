@@ -29085,9 +29085,10 @@ export const definitions: DefinitionWithExtend[] = [
                 .withValueMax(15)
                 .withValueStep(0.5)
                 .withDescription("Frost protection: the valve opens when the room temperature falls below this value"),
-            e.binary("scale_protection", ea.STATE_SET, "ON", "OFF"),
             e.numeric("error", ea.STATE).withDescription('If NTC is damaged, "Er" will be on the TRV display.'),
-            e.binary("boost_heating", ea.STATE_SET, "ON", "OFF").withDescription("Boost Heating: the device will enter the boost heating mode."),
+            e
+                .binary("state", ea.STATE_SET, "ON", "OFF")
+                .withDescription("Power: OFF switches the valve off (the display shows off and it stops heating) in any mode."),
         ],
         meta: {
             tuyaDatapoints: [
@@ -29150,6 +29151,7 @@ export const definitions: DefinitionWithExtend[] = [
                 [35, "battery_low", tuya.valueConverter.errorOrBatteryLow],
                 [36, "frost_protection", tuya.valueConverter.onOff],
                 [47, "local_temperature_calibration", tuya.valueConverter.divideBy10],
+                [101, "state", tuya.valueConverter.onOff],
                 [103, "eco_temperature", tuya.valueConverter.divideBy10],
                 [104, "comfort_temperature", tuya.valueConverter.divideBy10],
                 [105, "frost_protection_temperature", tuya.valueConverter.divideBy10],
