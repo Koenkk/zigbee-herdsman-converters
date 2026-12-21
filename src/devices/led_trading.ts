@@ -25,7 +25,8 @@ const fzLocal = {
         type: ["commandNotification", "commandCommissioningNotification"],
         convert: (model, msg, publish, options, meta) => {
             const commandID = msg.data.commandID;
-            if (utils.hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`)) return;
+            if (utils.hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`, utils.GP_DEDUP_TTL))
+                return;
             if (commandID >= 0xe0) return; // Skip op commands
 
             return {action: utils.getFromLookup(commandID, LED_TRADING_9133_LOOKUP)};

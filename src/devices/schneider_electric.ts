@@ -1877,7 +1877,7 @@ const fzLocal = {
 
             const commandID = msg.data.commandID;
 
-            if (utils.hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`)) {
+            if (utils.hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`, utils.GP_DEDUP_TTL)) {
                 return;
             }
 
