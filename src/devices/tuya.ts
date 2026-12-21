@@ -28357,11 +28357,28 @@ export const definitions: DefinitionWithExtend[] = [
                 [105, "humidity_calibration", tuya.valueConverter.twosComplement8Bit],
                 [106, "illuminance_calibration", tuya.valueConverter.multiplyBy10],
                 [107, "temperature_calibration", tuya.valueConverter.twosComplement8BitScaled10x],
-                // DP 110 is asymmetric: device reports the warning state, but setting it configures the threshold.
-                // First entry is used for incoming reports, the second one for setting.
-                [110, "soil_moisture_warning", {from: tuya.valueConverter.raw.from}],
+                // DP 110 differs per firmware: some report the warning state (bool), others the threshold (number).
+                // Setting it always configures the threshold. First entry is used for incoming reports, the second one for setting.
+                [
+                    110,
+                    null,
+                    {
+                        from: (v: number | boolean) => (typeof v === "boolean" ? {soil_moisture_warning: v} : {soil_moisture_warning_threshold: v}),
+                    },
+                ],
                 [110, "soil_moisture_warning_threshold", {to: tuya.valueConverter.raw.to}],
-                [111, "water_warning", tuya.valueConverterBasic.lookup({none: tuya.enum(0), alarm: tuya.enum(1)})],
+                // DP 111 is an enum on some firmware and a bool on others (e.g. _TZE284_0ints6wl).
+                // When it is a bool, DP 110 reports the threshold, so DP 111 is the only below threshold indicator.
+                [
+                    111,
+                    null,
+                    {
+                        from: (v: number | boolean) => {
+                            const alarm = v === true || v === 1;
+                            return {water_warning: alarm ? "alarm" : "none", ...(typeof v === "boolean" && {soil_moisture_warning: v})};
+                        },
+                    },
+                ],
             ],
         },
     },
