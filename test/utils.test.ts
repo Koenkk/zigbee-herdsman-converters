@@ -7,6 +7,7 @@ import {
     getClusterAttributeValue,
     getFromLookup,
     getFromLookupByValue,
+    getSceneState,
     getTransition,
     hasAlreadyProcessedMessage,
     mapNumberRange,
@@ -427,6 +428,27 @@ describe("utils", () => {
                 name: "SwitchOnly",
                 state: {state: "ON"},
             });
+        });
+    });
+
+    describe("getSceneState", () => {
+        it("returns a clone so recall mutations do not modify stored scene metadata", () => {
+            const dimmerDevice = mockDevice({
+                modelID: "dimmer",
+                endpoints: [
+                    {
+                        inputClusters: ["genBasic", "genOnOff", "genLevelCtrl"],
+                        meta: {scenes: {"99_99": {name: "Mixed", state: {state: "ON", brightness: 102}}}},
+                    },
+                ],
+            });
+
+            const recalled = getSceneState(dimmerDevice.endpoints[0], 99, 99);
+            expect(recalled).toStrictEqual({state: "ON", brightness: 102});
+
+            Object.assign(recalled, {color_temp: 180, color_mode: "color_temp"});
+
+            expect(dimmerDevice.endpoints[0].meta.scenes["99_99"].state).toStrictEqual({state: "ON", brightness: 102});
         });
     });
 });
