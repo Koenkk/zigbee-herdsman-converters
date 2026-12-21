@@ -2344,7 +2344,7 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.batteryPercentageRemaining(endpoint);
             await reporting.batteryAlarmState(endpoint);
         },
-        exposes: [e.carbon_monoxide(), e.battery_low(), e.battery()],
+        exposes: [e.carbon_monoxide(), e.battery_low(), e.battery(), e.battery_voltage()],
     },
     {
         zigbeeModel: ["JM720ES-EF-3.0"],

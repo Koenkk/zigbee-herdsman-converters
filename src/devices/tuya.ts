@@ -3738,7 +3738,7 @@ export const definitions: DefinitionWithExtend[] = [
         // Configure battery % fails
         // https://github.com/Koenkk/zigbee2mqtt/issues/22421
         extend: [
-            m.battery({percentageReporting: false}),
+            m.battery({voltage: true, percentageReporting: false}),
             m.iasZoneAlarm({
                 zoneType: "smoke",
                 zoneAttributes: ["alarm_1", "tamper"],
@@ -16679,7 +16679,7 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Light intensity sensor",
         fromZigbee: [fz.battery, legacy.fromZigbee.TS0222],
         toZigbee: [],
-        exposes: [e.battery()],
+        exposes: [e.battery(), e.battery_voltage()],
         configure: tuya.configureMagicPacket,
         extend: [m.illuminance()],
     },
