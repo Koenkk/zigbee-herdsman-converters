@@ -570,8 +570,46 @@ const develco = {
                 };
             },
         } satisfies Fz.Converter<"ssIasZone", undefined, "commandStatusChangeNotification">,
+        // WISZB-137 reports movement on alarm_1 and vibration on alarm_2
+        wiszb137_alarms: {
+            cluster: "ssIasZone",
+            type: "commandStatusChangeNotification",
+            convert: (model, msg, publish, options, meta) => {
+                const zoneStatus = msg.data.zonestatus;
+                return {
+                    movement: (zoneStatus & 1) > 0,
+                    vibration: (zoneStatus & (1 << 1)) > 0,
+                    tamper: (zoneStatus & (1 << 2)) > 0,
+                    battery_low: (zoneStatus & (1 << 3)) > 0,
+                };
+            },
+        } satisfies Fz.Converter<"ssIasZone", undefined, "commandStatusChangeNotification">,
+        wiszb137_sensitivity: {
+            cluster: "ssIasZone",
+            type: ["attributeReport", "readResponse"],
+            convert: (model, msg, publish, options, meta) => {
+                if (msg.data.currentZoneSensitivityLevel !== undefined) {
+                    return {sensitivity: msg.data.currentZoneSensitivityLevel};
+                }
+            },
+        } satisfies Fz.Converter<"ssIasZone", undefined, ["attributeReport", "readResponse"]>,
     },
     tz: {
+        wiszb137_sensitivity: {
+            key: ["sensitivity"],
+            convertSet: async (entity, key, value, meta) => {
+                const sensitivity = utils.toNumber(value, key);
+                if (!Number.isInteger(sensitivity) || sensitivity < 1 || sensitivity > 15) {
+                    throw new Error(`${key} must be an integer between 1 and 15, got ${value}`);
+                }
+                // ssIasZone is on endpoint 45, not on the default endpoint (38)
+                await meta.device.getEndpoint(45).write("ssIasZone", {currentZoneSensitivityLevel: sensitivity});
+                return {state: {sensitivity}};
+            },
+            convertGet: async (entity, key, meta) => {
+                await meta.device.getEndpoint(45).read("ssIasZone", ["currentZoneSensitivityLevel"]);
+            },
+        } satisfies Tz.Converter,
         pulse_configuration: {
             key: ["pulse_configuration"],
             convertSet: async (entity, key, value, meta) => {
@@ -1011,9 +1049,22 @@ export const definitions: DefinitionWithExtend[] = [
         model: "WISZB-137",
         vendor: "Develco",
         description: "Vibration sensor",
-        fromZigbee: [fz.ias_vibration_alarm_1],
-        toZigbee: [],
-        exposes: [e.battery_low(), e.vibration(), e.tamper()],
+        fromZigbee: [develco.fz.wiszb137_alarms, develco.fz.wiszb137_sensitivity],
+        toZigbee: [develco.tz.wiszb137_sensitivity],
+        exposes: [
+            e.battery_low(),
+            e.vibration(),
+            e.binary("movement", ea.STATE, true, false).withDescription("Indicates whether the device detected movement"),
+            e.tamper(),
+            e
+                .numeric("sensitivity", ea.ALL)
+                .withValueMin(1)
+                .withValueMax(15)
+                .withValueStep(1)
+                // The device is battery powered and may be asleep, in which case the write times out
+                .withDescription("Vibration sensitivity level. Shake the device right before changing this.")
+                .withCategory("config"),
+        ],
         endpoint: (device) => {
             return {default: 38};
         },
