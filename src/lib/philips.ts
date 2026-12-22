@@ -1015,6 +1015,13 @@ const philipsTz = {
                     data.effectSpeed = clamp(Number(msg.effect_speed), 0, 1);
                 }
 
+                // Include brightness if provided alongside effect, otherwise the effect starts at its own level
+                if (msg.brightness != null) {
+                    data.brightness = clamp(Number(msg.brightness), 1, 254);
+                } else if (msg.brightness_percent != null) {
+                    data.brightness = clamp(utils.mapNumberRange(Number(msg.brightness_percent), 0, 100, 0, 255), 1, 254);
+                }
+
                 const payload = {data: Buffer.from(EncodeManuSpecificPhilips2(data))};
                 if (utils.isGroup(entity)) {
                     await entity.command<"manuSpecificPhilips2", "multiColor", ManuSpecificPhilips2>(philips2Cluster, "multiColor", payload);
@@ -1023,6 +1030,7 @@ const philipsTz = {
                 }
                 const state: KeyValueAny = {effect: lower};
                 if (data.effectSpeed !== undefined) state.effect_speed = data.effectSpeed;
+                if (data.brightness !== undefined) state.brightness = data.brightness;
 
                 if (utils.isEndpoint(entity)) {
                     // Effects modulate brightness internally (e.g. candle dims to 30-60%).
