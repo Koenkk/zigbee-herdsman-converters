@@ -466,6 +466,57 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         ota: true,
     },
+    {
+        // TH03 (TS0201/_TZ3000) with ZigbeeTLc firmware
+        // https://pvvx.github.io/TS0201_TZ3000_TH03/
+        zigbeeModel: ["TH03-z"],
+        model: "TH03-z",
+        vendor: "SONOFF",
+        description: "TH03 temperature & humidity sensor with LCD (pvvx/ZigbeeTLc)",
+        extend: [
+            m.temperature({reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10}}),
+            m.humidity(),
+            extend.enableDisplay,
+            extend.temperatureDisplayMode,
+            extend.comfortSmiley,
+            extend.comfortTemperatureMin,
+            extend.comfortTemperatureMax,
+            extend.comfortHumidityMin,
+            extend.comfortHumidityMax,
+            extend.temperatureCalibration,
+            extend.humidityCalibration,
+            extend.measurementInterval,
+            m.battery({
+                voltage: true,
+            }),
+        ],
+        ota: true,
+    },
+    {
+        // TH03 with PCB "TH03_ZBPS1.0" (stock firmware reports Zbeacon TH01) with ZigbeeTLc firmware
+        zigbeeModel: ["TH03-ZBPS-z"],
+        model: "TH03-ZBPS-z",
+        vendor: "Zbeacon",
+        description: "TH03 temperature & humidity sensor with LCD (pvvx/ZigbeeTLc)",
+        extend: [
+            m.temperature({reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10}}),
+            m.humidity(),
+            extend.enableDisplay,
+            extend.temperatureDisplayMode,
+            extend.comfortSmiley,
+            extend.comfortTemperatureMin,
+            extend.comfortTemperatureMax,
+            extend.comfortHumidityMin,
+            extend.comfortHumidityMax,
+            extend.temperatureCalibration,
+            extend.humidityCalibration,
+            extend.measurementInterval,
+            m.battery({
+                voltage: true,
+            }),
+        ],
+        ota: true,
+    },
     /*
         ZigbeeTLc devices supporting:
         - Temperature (+calibration)
@@ -498,6 +549,68 @@ export const definitions: DefinitionWithExtend[] = [
         model: "LKTMZL02-z",
         vendor: "Tuya",
         description: "Temperature & Humidity Sensor (pvvx/ZigbeeTLc)",
+        extend: [
+            m.temperature({reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10}}),
+            m.humidity(),
+            extend.enableDisplay,
+            extend.temperatureDisplayMode,
+            extend.temperatureCalibration,
+            extend.humidityCalibration,
+            extend.measurementInterval,
+            m.battery({
+                voltage: true,
+            }),
+        ],
+        ota: true,
+    },
+    {
+        // KCTW1Z (TS0201/_TZ3000_itnrsufe, also sold as Moes ZSS-KB-TH) with ZigbeeTLc firmware
+        zigbeeModel: ["KCTW1Z-z"],
+        model: "KCTW1Z-z",
+        vendor: "Tuya",
+        description: "Temperature & humidity sensor with LCD (pvvx/ZigbeeTLc)",
+        extend: [
+            m.temperature({reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10}}),
+            m.humidity(),
+            extend.enableDisplay,
+            extend.temperatureDisplayMode,
+            extend.temperatureCalibration,
+            extend.humidityCalibration,
+            extend.measurementInterval,
+            m.battery({
+                voltage: true,
+            }),
+        ],
+        ota: true,
+    },
+    {
+        // TY0201 (_TZ3000_bjawzodf, PCB RSH-HS03) with ZigbeeTLc firmware
+        // https://pvvx.github.io/TY0201_TZ3000_bjawzodf/
+        zigbeeModel: ["TY0201-z"],
+        model: "TY0201-z",
+        vendor: "Tuya",
+        description: "Temperature & humidity sensor with LCD (pvvx/ZigbeeTLc)",
+        extend: [
+            m.temperature({reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10}}),
+            m.humidity(),
+            extend.enableDisplay,
+            extend.temperatureDisplayMode,
+            extend.temperatureCalibration,
+            extend.humidityCalibration,
+            extend.measurementInterval,
+            m.battery({
+                voltage: true,
+            }),
+        ],
+        ota: true,
+    },
+    {
+        // ZY-ZTH02 Pro with ZigbeeTLc firmware
+        // https://pvvx.github.io/ZY-ZTH02Pro/
+        zigbeeModel: ["ZY-ZTH01-z"],
+        model: "ZY-ZTH01-z",
+        vendor: "Tuya",
+        description: "ZY-ZTH02 Pro temperature & humidity sensor with LCD (pvvx/ZigbeeTLc)",
         extend: [
             m.temperature({reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10}}),
             m.humidity(),
@@ -549,6 +662,25 @@ export const definitions: DefinitionWithExtend[] = [
         model: "TS0201-z",
         vendor: "Tuya",
         description: "Temperature & Humidity Sensor (pvvx/ZigbeeTLc)",
+        extend: [
+            m.temperature({reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10}}),
+            m.humidity(),
+            extend.temperatureCalibration,
+            extend.humidityCalibration,
+            extend.measurementInterval,
+            m.battery({
+                voltage: true,
+            }),
+        ],
+        ota: true,
+    },
+    {
+        // CB3S module (TS0041/_TZ3000_fa9mlvja) with external T&H sensor and ZigbeeTLc firmware
+        // https://pvvx.github.io/TS0041_TZ3000_fa9mlvja/
+        zigbeeModel: ["CB3S-z"],
+        model: "CB3S-z",
+        vendor: "Tuya",
+        description: "CB3S module with temperature & humidity sensor (pvvx/ZigbeeTLc)",
         extend: [
             m.temperature({reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10}}),
             m.humidity(),
