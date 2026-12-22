@@ -200,11 +200,14 @@ const sdevices = {
             key: ["cover_mode"],
             convertSet: async (entity, key, value, meta) => {
                 utils.assertObject(value, key);
-                const old_value = meta.state.cover_mode_cover as number;
-                const combined_value = Object.assign(old_value, value);
-                const windowCoveringMode = old_value | ((combined_value.reversed_cover ? 1 : 0) << 0);
+                if (!utils.isBoolean(value.reversed_cover)) {
+                    throw new Error(`${key}.reversed_cover must be a boolean`);
+                }
+                const current = await entity.read("closuresWindowCovering", ["windowCoveringMode"]);
+                const currentWindowCoveringMode = current.windowCoveringMode ?? 0;
+                const windowCoveringMode = value.reversed_cover ? currentWindowCoveringMode | 1 : currentWindowCoveringMode & ~1;
                 await entity.write("closuresWindowCovering", {windowCoveringMode}, utils.getOptions(meta.mapped, entity));
-                return {state: {cover_mode: combined_value}};
+                return {state: {cover_mode: value}};
             },
             convertGet: async (entity, key, meta) => {
                 await entity.read("closuresWindowCovering", ["windowCoveringMode"]);
