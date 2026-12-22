@@ -53,6 +53,17 @@ const extend = {
         ],
         isModernExtend: true,
     }),
+    motionLed: m.binary({
+        name: "motion_led",
+        label: "Motion LED",
+        valueOn: ["ON", 1],
+        valueOff: ["OFF", 0],
+        cluster: "msOccupancySensing",
+        attribute: {ID: 0x5109, type: Zcl.DataType.BOOLEAN},
+        access: "ALL",
+        entityCategory: "config",
+        description: "Blink the LED on motion detection. LED feedback for button presses, pairing and identify is not affected. Firmware default ON.",
+    }),
     enableDisplay: m.binary({
         name: "enable_display",
         valueOn: [true, 0],
@@ -202,6 +213,7 @@ const zg204zvMotion = [
         entityCategory: "config",
         description: "Motion sensitivity. A lower value is more sensitive. A higher value needs a stronger or closer signal. Firmware default 125.",
     }),
+    extend.motionLed,
     m.commandsOnOff(),
 ];
 
@@ -317,6 +329,7 @@ const zg204zsMotion = [
         entityCategory: "config",
         description: "Number of consecutive radar scans needed to trigger presence (1 = instant). Firmware default 1.",
     }),
+    extend.motionLed,
     m.commandsOnOff(),
 ];
 
@@ -672,6 +685,7 @@ export const definitions: DefinitionWithExtend[] = [
                 access: "ALL",
                 description: "PIR occupancy timeout in seconds (firmware default ~35s; board R5/R6 may limit minimum)",
             }),
+            extend.motionLed,
             m.commandsOnOff(),
         ],
     },
@@ -761,6 +775,7 @@ export const definitions: DefinitionWithExtend[] = [
                 entityCategory: "config",
                 description: "Reported illuminance at full scale",
             }),
+            extend.motionLed,
             m.commandsOnOff(),
         ],
     },

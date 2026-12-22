@@ -1567,12 +1567,15 @@ const featureGates = {
     tpwgzba_support_iteration: firmwareSupportFeaturesVersion("1.0.6", "higher", {modelID: "TP-WGZBA"}),
     zbminir2_external_switch_actions: firmwareSupportFeaturesVersion("1.1.0", "higher", {modelID: "ZBMINIR2"}),
     zbminil2_external_switch_trigger_mode: firmwareSupportFeaturesVersion("1.0.19", "higher", {modelID: "ZBMINIL2"}),
+    // Added in MINI-ZBRBS firmware 1.1.0 (0xFC11/0x5002).
+    zbrbs_upper_limit_compensation: firmwareSupportFeaturesVersion("1.1.0", "higher", {modelID: "MINI-ZBRBS"}),
     zbrbs_single_switch_mode: firmwareSupportFeaturesVersion("1.2.0", "higher", {modelID: "MINI-ZBRBS"}),
     mini_zb2gs_external_switch_actions: firmwareSupportFeaturesVersion("1.1.2", "higher", {modelID: "MINI-ZB2GS"}),
     mini_zb2gsl_external_switch_actions: firmwareSupportFeaturesVersion("1.0.5", "higher", {modelID: "MINI-ZB2GS-L"}),
     snzb09p_support_chime: firmwareSupportFeaturesVersion("1.1.9", "higher", {modelID: "SNZB-09P"}),
     snzb09p_support_alarm_status: firmwareSupportFeaturesVersion("1.1.9", "higher", {modelID: "SNZB-09P"}),
     trvzb_support_screen_orientation: firmwareSupportFeaturesVersion("1.4.0", "higher", {modelID: "TRVZB"}),
+    s60zbtp_support_child_lock: firmwareSupportFeaturesVersion("2.1.4", "higher"),
     // Single-channel SWV-ZF* supports unified units from 1.1.0; dual-channel SWV-ZF2 supports them from 1.0.9.
     swvzne_supports_unified_imperial_gallon: (device?: Zh.Device): boolean => {
         if (!device) return false;
@@ -1787,6 +1790,7 @@ type ExternalInchingAgs = {
 
 export interface SonoffEwelink {
     attributes: {
+        childLock: number;
         networkLed: number;
         backLight: number;
         faultCode: number;
@@ -1801,6 +1805,7 @@ export interface SonoffEwelink {
         detachRelayActionEvent: number;
         pulseFastClickEnableBitmap: number;
         motorTravelCalibrationAction: number;
+        upperLimitCompensation: number[] | string;
         lackWaterCloseValveTimeout: number;
         motorTravelCalibrationStatus: number;
         motorRunStatus: number;
@@ -2578,6 +2583,7 @@ const sonoffExtend = {
             name: "customClusterEwelink",
             ID: 0xfc11,
             attributes: {
+                childLock: {name: "childLock", ID: 0x0000, type: Zcl.DataType.BOOLEAN, write: true},
                 networkLed: {name: "networkLed", ID: 0x0001, type: Zcl.DataType.BOOLEAN, write: true},
                 backLight: {name: "backLight", ID: 0x0002, type: Zcl.DataType.BOOLEAN, write: true},
                 faultCode: {name: "faultCode", ID: 0x0010, type: Zcl.DataType.INT32, write: true, min: -2147483648},
@@ -2598,6 +2604,7 @@ const sonoffExtend = {
                 deviceWorkMode: {name: "deviceWorkMode", ID: 0x0018, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 detachRelayMode2: {name: "detachRelayMode2", ID: 0x0019, type: Zcl.DataType.BITMAP8, write: true},
                 motorTravelCalibrationAction: {name: "motorTravelCalibrationAction", ID: 0x5001, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                upperLimitCompensation: {name: "upperLimitCompensation", ID: 0x5002, type: Zcl.DataType.CHAR_STR, write: true},
                 lackWaterCloseValveTimeout: {name: "lackWaterCloseValveTimeout", ID: 0x5011, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
                 motorTravelCalibrationStatus: {name: "motorTravelCalibrationStatus", ID: 0x5012, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 motorRunStatus: {name: "motorRunStatus", ID: 0x5013, type: Zcl.DataType.UINT8, write: true, max: 0xff},
@@ -5775,6 +5782,223 @@ const sonoffExtend = {
             },
         ];
         return withConditionalExpose({exposes, fromZigbee, toZigbee, configure, isModernExtend: true}, gate);
+    },
+    // 0xFC11/0x5002 CHAR_STR TLV: [0x03, enable(0|1), 0x01, halfSeconds(0..240 => 0..120s)].
+    zbrbsUpperLimitCompensation: (gate: FirmwareFeatureGate): ModernExtend => {
+        const clusterName = "customClusterEwelink";
+        const attributeName = "upperLimitCompensation";
+        const enableKey = "manual_calibration_compensation";
+        const timeKey = "manual_calibration_compensation_time";
+        const defaultTimeSeconds = 10;
+        const maxTimeSeconds = 120;
+        const stepSeconds = 0.5;
+        const maxTimeRaw = maxTimeSeconds / stepSeconds;
+        // readResponse inserts 1-byte status (0x00) before CHAR_STR (0x42).
+        const readResponsePattern = Buffer.from([0x02, 0x50, 0x00, Zcl.DataType.CHAR_STR]);
+        const attributeReportPattern = Buffer.from([0x02, 0x50, Zcl.DataType.CHAR_STR]);
+
+        const decodeCompensationTlv = (
+            enableByte: number,
+            valueLen: number,
+            timeRaw: number,
+        ): {enabled: boolean; timeSeconds: number} | undefined => {
+            if (valueLen !== 0x01 || (enableByte !== 0x00 && enableByte !== 0x01) || timeRaw > maxTimeRaw) return;
+            return {enabled: enableByte === 0x01, timeSeconds: timeRaw * stepSeconds};
+        };
+
+        // Read raw bytes because CHAR_STR UTF-8 decoding corrupts >= 64s (0x80..0xF0).
+        const parseRawPayload = (rawData: Buffer, type: "attributeReport" | "readResponse"): {enabled: boolean; timeSeconds: number} | undefined => {
+            if (rawData.length < 7) return;
+            const headerLen = (rawData[0] & 0x04) !== 0 ? 5 : 3;
+            const pattern = type === "readResponse" ? readResponsePattern : attributeReportPattern;
+            const payloadIndex = rawData.indexOf(pattern, headerLen);
+            if (payloadIndex === -1) return;
+
+            const lenIndex = payloadIndex + pattern.length;
+            if (rawData.length < lenIndex + 4 || rawData[lenIndex] < 3) return;
+            return decodeCompensationTlv(rawData[lenIndex + 1], rawData[lenIndex + 2], rawData[lenIndex + 3]);
+        };
+
+        const parseCompensationSeconds = (raw: unknown): number => {
+            utils.assertNumber(raw, timeKey);
+            if (!Number.isFinite(raw) || raw < 0 || raw > maxTimeSeconds) {
+                throw new Error(`${timeKey} must be between 0 and ${maxTimeSeconds} seconds`);
+            }
+            if (Math.abs(raw / stepSeconds - Math.round(raw / stepSeconds)) > 1e-6) {
+                throw new Error(`${timeKey} must be a multiple of ${stepSeconds} seconds`);
+            }
+            return Math.round(raw / stepSeconds) * stepSeconds;
+        };
+
+        const exposes = [
+            e
+                .binary(enableKey, ea.ALL, "ON", "OFF")
+                .withCategory("config")
+                .withDescription("Enable Extra Time in manual calibration mode to add additional runtime when fully opening/closing the blind"),
+            e
+                .numeric(timeKey, ea.ALL)
+                .withValueMin(0)
+                .withValueMax(maxTimeSeconds)
+                .withValueStep(stepSeconds)
+                .withUnit("s")
+                .withCategory("config")
+                .withDescription(
+                    "Position accuracy with manual calibration may drift slightly over long-term use. Extra Time adds additional runtime to keep the blind opening/closing as expected. When enabled: Actual travel time = Calibrated travel time + Extra time",
+                ),
+        ];
+
+        const fromZigbee = [
+            {
+                cluster: clusterName,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const attrValue = msg.data[attributeName];
+                    if (attrValue === undefined) return;
+
+                    let parsed: {enabled: boolean; timeSeconds: number} | undefined;
+                    if (Buffer.isBuffer(msg.meta?.rawData)) {
+                        parsed = parseRawPayload(msg.meta.rawData, msg.type);
+                    }
+                    // Fallback when rawData is absent (ASCII < 0x80 only).
+                    if (!parsed && typeof attrValue === "string" && attrValue.length >= 3) {
+                        parsed = decodeCompensationTlv(attrValue.charCodeAt(0), attrValue.charCodeAt(1), attrValue.charCodeAt(2));
+                    }
+                    if (!parsed) return;
+
+                    return {
+                        [enableKey]: parsed.enabled ? "ON" : "OFF",
+                        [timeKey]: parsed.timeSeconds,
+                    };
+                },
+            } satisfies Fz.Converter<typeof clusterName, SonoffEwelink, ["attributeReport", "readResponse"]>,
+        ];
+
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: [enableKey, timeKey],
+                convertSet: async (entity, key, value, meta) => {
+                    const message = meta.message ?? {};
+                    // Normalize both keys from (key, value) and meta.message to avoid key-order drift.
+                    const enableRaw = key === enableKey ? value : message[enableKey];
+                    const timeRaw = key === timeKey ? value : message[timeKey];
+
+                    let enabled: boolean;
+                    if (enableRaw !== undefined) {
+                        utils.assertString(enableRaw, enableKey);
+                        const upper = enableRaw.toUpperCase();
+                        if (upper !== "ON" && upper !== "OFF") {
+                            throw new Error(`Invalid value '${enableRaw}' for '${enableKey}', expected 'ON' or 'OFF'`);
+                        }
+                        enabled = upper === "ON";
+                    } else {
+                        const cachedEnable = meta.state[enableKey];
+                        enabled = typeof cachedEnable === "string" ? cachedEnable.toUpperCase() === "ON" : cachedEnable === true;
+                    }
+
+                    // Preserve explicit time when provided; otherwise 0s on disable, cached/default 10s on enable.
+                    let timeSeconds: number;
+                    if (timeRaw !== undefined) {
+                        timeSeconds = parseCompensationSeconds(timeRaw);
+                    } else if (!enabled) {
+                        timeSeconds = 0;
+                    } else if (typeof meta.state[timeKey] === "number" && meta.state[timeKey] > 0 && meta.state[timeKey] <= maxTimeSeconds) {
+                        timeSeconds = parseCompensationSeconds(meta.state[timeKey]);
+                    } else {
+                        timeSeconds = defaultTimeSeconds;
+                    }
+
+                    // writeCharStr sends arrays verbatim, so include the leading 0x03 length byte.
+                    const rawTime = Math.round(timeSeconds / stepSeconds);
+                    const payload = [0x03, enabled ? 0x01 : 0x00, 0x01, rawTime];
+                    await entity.write<typeof clusterName, SonoffEwelink>(clusterName, {[attributeName]: payload}, defaultResponseOptions);
+
+                    return {
+                        state: {
+                            [enableKey]: enabled ? "ON" : "OFF",
+                            [timeKey]: timeSeconds,
+                        },
+                    };
+                },
+                convertGet: async (entity) => {
+                    await entity.read<typeof clusterName, SonoffEwelink>(clusterName, [attributeName], defaultResponseOptions);
+                },
+            },
+        ];
+
+        const configure: Configure[] = [
+            async (device) => {
+                if (!gate(device)) return;
+                await readAttributesInBatches<typeof clusterName, SonoffEwelink>(
+                    clusterName,
+                    [attributeName],
+                    device.getEndpoint(1),
+                    defaultResponseOptions,
+                );
+            },
+        ];
+
+        return withConditionalExpose({exposes, fromZigbee, toZigbee, configure, isModernExtend: true}, gate);
+    },
+    // Expose only windowCoveringMode (0x0017) bit0; avoid coverMode: true exposing unused bits.
+    zbrbsMotorReversal: (): ModernExtend => {
+        const key = "motor_reversal";
+        const exposes = [
+            e
+                .binary(key, ea.ALL, "ON", "OFF")
+                .withCategory("config")
+                .withDescription("Reverse the motor direction for both Zigbee commands and external switch controls."),
+        ];
+
+        const fromZigbee = [
+            {
+                cluster: "closuresWindowCovering",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    if (msg.data.windowCoveringMode !== undefined) {
+                        return {[key]: (msg.data.windowCoveringMode & 0x01) !== 0 ? "ON" : "OFF"};
+                    }
+                },
+            } satisfies Fz.Converter<"closuresWindowCovering", undefined, ["attributeReport", "readResponse"]>,
+        ];
+
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: [key],
+                convertSet: async (entity, _key, value, meta) => {
+                    utils.assertString(value, _key);
+                    const upper = value.toUpperCase();
+                    if (upper !== "ON" && upper !== "OFF") {
+                        throw new Error(`Invalid value '${value}' for '${_key}', expected 'ON' or 'OFF'`);
+                    }
+                    const reversed = upper === "ON";
+
+                    // Read-modify-write bit0 to preserve higher bits (e.g. LED feedback).
+                    let currentMode: unknown = utils.isEndpoint(entity)
+                        ? entity.getClusterAttributeValue("closuresWindowCovering", "windowCoveringMode")
+                        : undefined;
+                    if (typeof currentMode !== "number" && utils.isEndpoint(entity)) {
+                        const readResult = await entity.read("closuresWindowCovering", ["windowCoveringMode"]);
+                        currentMode = readResult.windowCoveringMode;
+                    }
+
+                    const baseMode = typeof currentMode === "number" ? currentMode : 0;
+                    const windowCoveringMode = reversed ? baseMode | 0x01 : baseMode & ~0x01;
+                    await entity.write("closuresWindowCovering", {windowCoveringMode}, utils.getOptions(meta.mapped, entity));
+                    return {state: {[key]: reversed ? "ON" : "OFF"}};
+                },
+                convertGet: async (entity) => {
+                    await entity.read("closuresWindowCovering", ["windowCoveringMode"]);
+                },
+            },
+        ];
+
+        const configure: Configure[] = [
+            async (device) => {
+                await readAttributesInBatches("closuresWindowCovering", ["windowCoveringMode"], device.getEndpoint(1));
+            },
+        ];
+
+        return {exposes, fromZigbee, toZigbee, configure, isModernExtend: true};
     },
     detachRelayModeControl: (relayCount: number): ModernExtend => {
         const clusterName = "customClusterEwelink";
@@ -12144,6 +12368,18 @@ export const definitions: DefinitionWithExtend[] = [
                 configureReporting: true,
             }),
             sonoffExtend.addCustomClusterEwelink(),
+            withConditionalExpose(
+                m.binary<"customClusterEwelink", SonoffEwelink>({
+                    name: "child_lock",
+                    cluster: "customClusterEwelink",
+                    attribute: "childLock",
+                    entityCategory: "config",
+                    description: "Enables/disables physical input on the device",
+                    valueOn: ["LOCK", 0x01],
+                    valueOff: ["UNLOCK", 0x00],
+                }),
+                featureGates.s60zbtp_support_child_lock,
+            ),
             m.binary<"customClusterEwelink", SonoffEwelink>({
                 name: "network_indicator",
                 cluster: "customClusterEwelink",
@@ -12275,6 +12511,18 @@ export const definitions: DefinitionWithExtend[] = [
                 configureReporting: true,
             }),
             sonoffExtend.addCustomClusterEwelink(),
+            withConditionalExpose(
+                m.binary<"customClusterEwelink", SonoffEwelink>({
+                    name: "child_lock",
+                    cluster: "customClusterEwelink",
+                    attribute: "childLock",
+                    entityCategory: "config",
+                    description: "Enables/disables physical input on the device",
+                    valueOn: ["LOCK", 0x01],
+                    valueOff: ["UNLOCK", 0x00],
+                }),
+                featureGates.s60zbtp_support_child_lock,
+            ),
             m.binary<"customClusterEwelink", SonoffEwelink>({
                 name: "network_indicator",
                 cluster: "customClusterEwelink",
@@ -12798,7 +13046,10 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "The motor's current operating status, such as forward rotation, reverse rotation, and stop.",
                 access: "STATE_GET",
             }),
-            sonoffExtend.externalSwitchTriggerMode(),
+            // Firmware only supports edge and pulse (no following modes).
+            sonoffExtend.externalSwitchTriggerMode({values: ["edge", "pulse"]}),
+            sonoffExtend.zbrbsMotorReversal(),
+            sonoffExtend.zbrbsUpperLimitCompensation(featureGates.zbrbs_upper_limit_compensation),
             withConditionalExpose(
                 m.binary<"customClusterEwelink", SonoffEwelink>({
                     name: "single_switch_mode",
@@ -12813,7 +13064,7 @@ export const definitions: DefinitionWithExtend[] = [
                 featureGates.zbrbs_single_switch_mode,
             ),
         ],
-        version: "0.0.1",
+        version: "0.0.2",
         ota: {
             // imageType is duplicated with SWV-ZFE/ZNE, so modelId is added to prevent OTA firmware error detection
             modelId: "MINI-ZBRBS",

@@ -2093,6 +2093,30 @@ export const manufacturerCode = 0x115f; // TODO: from Zcl
 const manufacturerOptions = {
     lumi: {manufacturerCode: manufacturerCode, disableDefaultResponse: true},
 };
+
+/**
+ * Configures reporting of UINT8 attributes of the Lumi cluster (on change, at least hourly). Older firmware needs it
+ * to keep reporting them, newer firmware rejects it (the device reports them on its own): a status error from the
+ * device is not fatal so that `configure` still succeeds.
+ */
+export async function configureManuSpecificReporting(endpoint: Zh.Endpoint, attributes: number[]): Promise<void> {
+    try {
+        await endpoint.configureReporting<"manuSpecificLumi", ManuSpecificLumi>(
+            "manuSpecificLumi",
+            attributes.map((id) => ({
+                attribute: {ID: id, type: Zcl.DataType.UINT8},
+                minimumReportInterval: 0,
+                maximumReportInterval: 3600,
+                reportableChange: 1,
+            })),
+            {manufacturerCode},
+        );
+    } catch (error) {
+        if (!(error instanceof Zcl.StatusError)) throw error;
+        logger.debug(`'${endpoint.deviceIeeeAddress}' rejected the Lumi cluster reporting configuration (${error.message})`, NS);
+    }
+}
+
 const p1DetectionDistanceLookup = {"10mm": 1, "20mm": 2, "30mm": 3} as const;
 const isValidBatteryVoltageRange = (r: unknown): r is BatteryLinearVoltage =>
     isObject(r) && typeof r.min === "number" && typeof r.max === "number" && r.min < r.max;
@@ -4697,6 +4721,7 @@ export const lumiModernExtend = {
         if (!args?.withPressTurnWhileOff) return {exposes, fromZigbee, isModernExtend: true};
         // Pressing and turning the knob while off (e.g. KD-R01D) doesn't switch the light on, the device only reports
         // the press (presentValue 1) followed by a changed stored level.
+        type PressedWhileOff = {time: number; level: number; last?: number; timer?: ReturnType<typeof setTimeout>};
         const pressTurnFromZigbee = [
             {
                 cluster: "genOnOff",
@@ -4712,17 +4737,21 @@ export const lumiModernExtend = {
                 cluster: "genMultistateInput",
                 type: ["attributeReport"],
                 convert: (model, msg, publish, options, meta) => {
-                    // A press right after switching off is the press that switched it off
+                    // The press that switches the light off is reported before the off report
                     const offSince = globalStore.getValue(msg.device, "offSince", 0);
-                    if (msg.data.presentValue !== 1 || meta.state.state !== "OFF" || Date.now() - offSince < 2000) return;
-                    const pressed = Date.now();
-                    globalStore.putValue(msg.device, "pressedWhileOff", pressed);
-                    // At the end of the range a turn changes nothing, so no level is reported. If the light is still
-                    // off after the press, the turn went past the end: left at the bottom, right at the top.
                     const level = meta.state.brightness;
-                    if (typeof level !== "number" || (level > 25 && level < 240)) return;
+                    if (msg.data.presentValue !== 1 || meta.state.state !== "OFF" || Date.now() - offSince < 500) return;
+                    if (typeof level !== "number") return;
+                    const pressed: PressedWhileOff = {time: Date.now(), level};
+                    globalStore.putValue(msg.device, "pressedWhileOff", pressed);
+                    // At the end of the range a turn changes the level little or not at all. If the light is still
+                    // off after the press, the turn went past the end: left at the bottom, right at the top.
+                    if (level > 25 && level < 240) return;
                     setTimeout(async () => {
                         if (globalStore.getValue(msg.device, "pressedWhileOff") !== pressed) return;
+                        // Turned away from the end, but too little to be a gesture
+                        const last = pressed.last ?? level;
+                        if (level <= 25 ? last > level : last < level) return;
                         try {
                             const result = await msg.endpoint.read("genOnOff", ["onOff"]);
                             if (result.onOff !== 0 || globalStore.getValue(msg.device, "pressedWhileOff") !== pressed) return;
@@ -4739,13 +4768,33 @@ export const lumiModernExtend = {
                 cluster: "genLevelCtrl",
                 type: ["attributeReport"],
                 convert: (model, msg, publish, options, meta) => {
-                    const pressed = globalStore.getValue(msg.device, "pressedWhileOff");
-                    const previous = meta.state.brightness;
+                    const pressed: PressedWhileOff | undefined = globalStore.getValue(msg.device, "pressedWhileOff");
                     const level = msg.data.currentLevel;
-                    if (meta.state.state !== "OFF" || !pressed || Date.now() - pressed > 15000) return;
-                    if (level === undefined || typeof previous !== "number" || level === previous) return;
-                    globalStore.clearValue(msg.device, "pressedWhileOff");
-                    return {action: level < previous ? "press_turn_left" : "press_turn_right"};
+                    if (meta.state.state !== "OFF" || !pressed || Date.now() - pressed.time > 15000 || level === undefined) return;
+                    pressed.last = level;
+                    clearTimeout(pressed.timer);
+                    // A press to switch on with a slight twist also changes the level a bit, require about 10 %
+                    if (Math.abs(level - pressed.level) >= 25) {
+                        globalStore.clearValue(msg.device, "pressedWhileOff");
+                        return {action: level < pressed.level ? "press_turn_left" : "press_turn_right"};
+                    }
+                    // The device doesn't switch on after a press with a twist. If the twist stays this small, it was a
+                    // press to switch on: do that once the level settles. Towards the end of the range the check
+                    // after the press decides.
+                    if (pressed.level <= 25 ? level <= pressed.level : pressed.level >= 240 && level >= pressed.level) return;
+                    pressed.timer = setTimeout(async () => {
+                        if (globalStore.getValue(msg.device, "pressedWhileOff") !== pressed) return;
+                        try {
+                            const result = await msg.endpoint.read("genOnOff", ["onOff"]);
+                            if (result.onOff !== 0 || globalStore.getValue(msg.device, "pressedWhileOff") !== pressed) return;
+                            globalStore.clearValue(msg.device, "pressedWhileOff");
+                            const transtime = Math.round(Number((meta.state.level_config as KeyValue | undefined)?.on_transition_time ?? 0) * 10);
+                            const payload = {level: pressed.level, transtime, optionsMask: 0, optionsOverride: 0};
+                            await msg.endpoint.command("genLevelCtrl", "moveToLevelWithOnOff", payload);
+                        } catch (error) {
+                            logger.warning(`Failed to switch on '${msg.device.ieeeAddr}' after a press with a twist (${error})`, NS);
+                        }
+                    }, 1000);
                 },
             } satisfies Fz.Converter<"genLevelCtrl", undefined, ["attributeReport"]>,
         ];
@@ -8610,6 +8659,15 @@ async function w100WriteExternal(entity: Zh.Endpoint | Zh.Group, key: W100Extern
 }
 
 /**
+ * The W100 requests the external values every 30 minutes: frame from the W100 (0x84), action 0x06, payload
+ * `<virtual sensor IEEE> 00 <01 temperature | 02 humidity> 00 55`. Returns the requested key, undefined for other frames.
+ */
+function w100ExternalRequest(frame: Buffer): W100ExternalKey | undefined {
+    if (frame[3] !== 0x84 || frame[6] !== 0x06 || !frame.subarray(9, 17).equals(w100FictiveSensor)) return undefined;
+    return ({1: "external_temperature", 2: "external_humidity"} as const)[frame[18] as 1 | 2];
+}
+
+/**
  * Requests that need the W100 awake (sleepy end device), sent on a temperature/humidity report: the pending external
  * values, and a read of 0x00F7 (battery) when it was not received for 4 hours, some W100 never send it.
  */
@@ -10062,6 +10120,10 @@ export const fromZigbee = {
                     // Without acknowledgement and sending back the resulting values, the W100 blocks (E01/E02).
                     if (attr[3] === 0x84) await w100WriteFrame(msg.endpoint, 0x24, attr[4], 0x05, [0x00, 0x00, 0x00, ...w100HubMac, 0x00]);
                     if (request || data) await w100SendPMTSD(msg.endpoint, pmtsd, meta.device);
+                    // Requested external value: send the last one, otherwise the W100 only receives it when it changes.
+                    const external = w100ExternalRequest(attr);
+                    const value = external && meta.state[external];
+                    if (meta.state.sensor === "external" && typeof value === "number") await w100WriteExternal(msg.endpoint, external, value);
                 } catch (error) {
                     logger.error(`Aqara W100: Failed to respond to PMTSD frame: ${(error as Error).message}`, NS);
                 }

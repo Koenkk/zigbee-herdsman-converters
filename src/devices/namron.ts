@@ -3626,6 +3626,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "4512785",
         vendor: "Namron",
         description: "Zigbee 30A relay with NTC temperature sensors and water leak detection",
+        ota: true,
         extend: [
             m.deviceAddCustomCluster("namronPrivate04E0", {
                 ID: 0x04e0,
