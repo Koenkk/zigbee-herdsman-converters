@@ -8,6 +8,20 @@ import type {Definition, Fz, KeyValue, KeyValueAny, OnEvent} from "../src/lib/ty
 import {mockDevice} from "./utils";
 
 describe("lib/tuya", () => {
+    describe("utf16BEHexString", () => {
+        const converter = tuya.valueConverter.utf16BEHexString;
+
+        it.each([
+            [" ", "0020"],
+            ["  ", "00200020"],
+            [" A ", "002000410020"],
+            ["Tükör", "005400fc006b00f60072"],
+        ])("preserves the label %j when encoding and decoding", (label, hex) => {
+            expect(converter.to(label)).toBe(hex);
+            expect(converter.from(hex)).toBe(label);
+        });
+    });
+
     describe("tuyaBase data queries", () => {
         const maxIntervalSeconds = 20 * 24 * 60 * 60;
         const invalidIntervals = [maxIntervalSeconds + 0.001, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN];

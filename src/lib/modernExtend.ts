@@ -48,6 +48,7 @@ import {
     determineEndpoint,
     exposeEndpoints,
     flatten,
+    GP_DEDUP_TTL,
     getEndpointName,
     getEndpointsWithCluster,
     getFromLookup,
@@ -1810,18 +1811,7 @@ export function commandsWindowCovering(args: CommandsWindowCoveringArgs = {}): M
 // #region Security and Safety
 
 export type IasZoneType =
-    | "occupancy"
-    | "contact"
-    | "smoke"
-    | "water_leak"
-    | "rain"
-    | "pressure"
-    | "carbon_monoxide"
-    | "sos"
-    | "vibration"
-    | "alarm"
-    | "gas"
-    | "generic";
+    "occupancy" | "contact" | "smoke" | "water_leak" | "rain" | "pressure" | "carbon_monoxide" | "sos" | "vibration" | "alarm" | "gas" | "generic";
 export type IasZoneAttribute =
     | "alarm_1"
     | "alarm_2"
@@ -2766,7 +2756,7 @@ export function genericGreenPower(): ModernExtend {
             type: ["commandNotification", "commandCommissioningNotification"],
             convert: (model, msg, publish, options, meta) => {
                 const commandID = msg.data.commandID as number;
-                if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`)) return;
+                if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`, GP_DEDUP_TTL)) return;
                 if (commandID >= 0xe0) return; // Skip op commands
 
                 return {
