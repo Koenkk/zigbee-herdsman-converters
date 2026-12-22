@@ -1673,7 +1673,7 @@ function zbeeParseCustomImage(val: unknown, maxCustomImageBytes: number): {bytes
         if (payload.length === 0 || payload.length > maxCustomImageBytes) {
             throw new Error(`custom_image payload size ${payload.length} outside 1..${maxCustomImageBytes}`);
         }
-        if ((zbeeCrc32(payload) >>> 0) !== expectedCrc) {
+        if (zbeeCrc32(payload) >>> 0 !== expectedCrc) {
             throw new Error("custom_image CRC32 mismatch");
         }
         return {bytes: payload, format: hdrFmt};
