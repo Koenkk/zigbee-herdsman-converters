@@ -2819,7 +2819,7 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [153, 500]}, color: true}), m.identify()],
     },
     {
-        zigbeeModel: ["5063330P7"],
+        zigbeeModel: ["5063330P7", "929003810101_01", "929003810101_02", "929003810101_03"],
         model: "5063330P7",
         vendor: "Philips",
         description: "Hue Bluetooth white & color ambiance spot Fugato black (3 spots)",
