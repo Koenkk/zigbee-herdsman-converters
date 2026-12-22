@@ -150,21 +150,13 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Wireless shutter switch",
         ota: true,
         meta: {battery: {voltageToPercentage: {min: 2500, max: 3000}}, publishDuplicateTransaction: true},
-        fromZigbee: [
-            fz.identify,
-            fz.command_cover_open,
-            fz.command_cover_close,
-            fz.command_cover_stop,
-            fz.battery,
-            fzLegrand.binary_input_moving,
-            fzLegrand.stop_poll_on_checkin,
-        ],
+        fromZigbee: [fz.identify, fz.command_cover_open, fz.command_cover_close, fz.command_cover_stop, fz.battery, fzLegrand.stop_poll_on_checkin],
         toZigbee: [],
-        exposes: [e.battery(), e.action(["identify", "open", "close", "stop", "moving", "stopped"])],
+        exposes: [e.battery(), e.action(["identify", "open", "close", "stop"])],
         onEvent: readInitialBatteryState,
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
-            await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg", "genBinaryInput", "closuresWindowCovering", "genIdentify"]);
+            await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg", "closuresWindowCovering", "genIdentify"]);
         },
     },
     {
@@ -921,13 +913,16 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Legrand",
         description: "Céliane with Netatmo indoor temperature and humidity sensor",
         extend: [
-            m.temperature(),
-            m.humidity(),
+            m.temperature({reporting: {min: "1_MINUTE", max: 600, change: 10}}),
+            m.humidity({reporting: {min: "1_MINUTE", max: 600, change: 100}}),
             m.battery({
                 percentage: true,
+                // batteryPercentageRemaining is UNSUPPORTED_ATTRIBUTE, the percentage is estimated from the voltage
                 percentageReporting: false,
                 voltage: true,
-                voltageReporting: false,
+                // batteryVoltage is in units of 100 mV, a change of 1 = 0.1 V (the default of 10 would never trigger)
+                voltageReporting: true,
+                voltageReportingConfig: {min: "1_HOUR", max: 43200, change: 1},
                 voltageToPercentage: "3V_2100",
             }),
         ],

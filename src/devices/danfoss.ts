@@ -1585,7 +1585,7 @@ export const definitions: DefinitionWithExtend[] = [
             e
                 .climate()
                 .withLocalTemperature()
-                .withSetpoint("occupied_heating_setpoint", 5, 30, 0.5)
+                .withSetpoint("occupied_heating_setpoint", 5, 35, 0.5)
                 .withSystemMode(["heat"])
                 .withRunningState(["idle", "heat"], ea.STATE)
                 .withLocalTemperatureCalibration(-12.8, 12.7, 0.1),

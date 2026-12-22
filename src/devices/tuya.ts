@@ -2828,6 +2828,31 @@ const zm25tqPosition: Tuya.ValueConverterSingle = {
             : tuya.valueConverter.coverPosition.from(v, meta, options, publish),
 };
 
+const yijaM8ProWeatherCondition = {
+    sunny: 100,
+    heavy_rain: 101,
+    sand: 103,
+    light_snow: 104,
+    snow: 105,
+    rainstorm: 107,
+    shower: 108,
+    dust: 109,
+    rain: 112,
+    sleet: 113,
+    ice: 115,
+    light_rain: 118,
+    clear: 119,
+    fog: 121,
+    heavy_snow: 124,
+    hail: 127,
+    partly_cloudy: 129,
+    moderate_snow: 131,
+    overcast: 132,
+    haze: 140,
+    cloudy: 142,
+    storm: 143,
+};
+
 export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: [{modelID: "TS0601", manufacturerName: "_TZE204_wo2axd51"}],
@@ -3738,7 +3763,7 @@ export const definitions: DefinitionWithExtend[] = [
         // Configure battery % fails
         // https://github.com/Koenkk/zigbee2mqtt/issues/22421
         extend: [
-            m.battery({percentageReporting: false}),
+            m.battery({voltage: true, percentageReporting: false}),
             m.iasZoneAlarm({
                 zoneType: "smoke",
                 zoneAttributes: ["alarm_1", "tamper"],
@@ -5979,7 +6004,8 @@ export const definitions: DefinitionWithExtend[] = [
                 e.getDevice().manufacturerName === "_TZB210_rs0ufzwg" || // https://github.com/Koenkk/zigbee2mqtt/issues/31872
                 e.getDevice().manufacturerName === "_TZ3210_mja6r5ix" || // https://github.com/Koenkk/zigbee2mqtt/issues/32428
                 e.getDevice().manufacturerName === "_TZB210_yatkpuha" ||
-                e.getDevice().manufacturerName === "_TZB210_wy1pyu1q", // https://github.com/Koenkk/zigbee2mqtt/issues/33830
+                e.getDevice().manufacturerName === "_TZB210_wy1pyu1q" || // https://github.com/Koenkk/zigbee2mqtt/issues/33830
+                e.getDevice().manufacturerName === "_TZB210_w9hcix2r", // https://github.com/Koenkk/zigbee2mqtt/issues/28213
         },
         toZigbee: [tzLocal.TS0505B_1_transitionFixesOnOffBrightness],
         configure: (device, coordinatorEndpoint) => {
@@ -9277,6 +9303,27 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("Nova Digital", "SA-WK", "Safira Full Switch 1 gang + socket 20A + USB-A + USB-C 4x2", ["_TZ3210_lqb7lcq9"]),
             tuya.whitelabel("AVATTO", "ZWOT12", "2 gang 2 usb wall outlet 4x2", ["_TZ3210_urjf5u18"]),
             tuya.whitelabel("Coibeu", "ZB414", "2 gang 2 usb wall outlet 4x2", ["_TZ3210_8n4dn1ne"]),
+        ],
+    },
+    {
+        fingerprint: tuya.fingerprint("TS011F", ["_TZ3210_zvuvj9uf"]),
+        model: "TS011F_2_gang_usb_wall",
+        vendor: "Jinvoo",
+        description: "Smart 2-gang wall outlet with USB",
+        ota: true,
+        extend: [
+            tuyaBase(),
+            m.deviceEndpoints({endpoints: {bottom: 1, top: 2, usb: 3}}),
+            tuya.modernExtend.tuyaOnOff({
+                powerOnBehavior2: true,
+                backlightModeOffOn: true,
+                indicatorModeNoneRelayPos: true,
+                childLock: true,
+                switchTypeButton: true,
+                endpoints: ["top", "bottom", "usb"],
+            }),
+            m.bindCluster({cluster: "genOnOff", clusterType: "input", endpointNames: ["top", "bottom", "usb"]}),
+            m.identify(),
         ],
     },
     {
@@ -16658,7 +16705,7 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Light intensity sensor",
         fromZigbee: [fz.battery, legacy.fromZigbee.TS0222],
         toZigbee: [],
-        exposes: [e.battery()],
+        exposes: [e.battery(), e.battery_voltage()],
         configure: tuya.configureMagicPacket,
         extend: [m.illuminance()],
     },
@@ -17589,6 +17636,94 @@ export const definitions: DefinitionWithExtend[] = [
                 .enum("self_test", ea.STATE, Object.values(legacy.tuyaHPSCheckingResult))
                 .withDescription("Self_test, possible results: checking, check_success, check_failure, others, comm_fault, radar_fault."),
         ],
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_fyo3jcz7"]),
+        model: "YIJA-M8-Pro EN-fyo3jcz7",
+        vendor: "YIJA",
+        description: "4 gang switch with LCD and radar",
+        extend: [
+            tuyaWeatherForecast({
+                numberOfForecastDays: 0,
+                weatherConditionMap: yijaM8ProWeatherCondition,
+                // Device ignores -1 (0xFFFF), but displays -1001 as -1
+                temperatureTransform: (value) => (Math.round(value) === -1 ? -1001 : Math.round(value)),
+            }),
+            tuyaBase({dp: true, queryOnConfigure: true, queryOnDeviceAnnounce: true, forceTimeUpdates: true, timeStart: "1970"}),
+            m.deviceEndpoints({endpoints: {l1: 1, l2: 1, l3: 1, l4: 1}}),
+        ],
+        exposes: [
+            ...[1, 2, 3, 4].flatMap((i) => [
+                tuya.exposes.switch().withEndpoint(`l${i}`),
+                tuya.exposes.countdown().withEndpoint(`l${i}`),
+                e.power_on_behavior(["off", "on", "previous"]).withAccess(ea.STATE_SET).withEndpoint(`l${i}`),
+                e.enum("mode", ea.STATE_SET, ["switch", "scene", "dimmer", "curtain"]).withEndpoint(`l${i}`).withDescription(`Switch ${i} mode`),
+                e.text("name", ea.STATE_SET).withEndpoint(`l${i}`).withDescription(`Name for switch ${i}`),
+                e.text("scene_name", ea.STATE_SET).withEndpoint(`l${i}`).withDescription(`Name for scene ${i}`),
+                e.text("dimmer_name", ea.STATE_SET).withEndpoint(`l${i}`).withDescription(`Name for dimmer ${i}`),
+                e.binary("dimmer_switch", ea.STATE_SET, "ON", "OFF").withEndpoint(`l${i}`).withDescription(`Dimmer ${i}`),
+                e.text("curtain_name", ea.STATE_SET).withEndpoint(`l${i}`).withDescription(`Name for curtain ${i}`),
+                e.binary("curtain_switch", ea.STATE_SET, "ON", "OFF").withEndpoint(`l${i}`).withDescription(`Curtain ${i}`),
+            ]),
+            e.power_on_behavior(["off", "on", "previous"]).withAccess(ea.STATE_SET).withDescription("Power-on behavior for all switches"),
+            e.action([...[1, 2, 3, 4].map((i) => `scene_${i}`), ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => `group_${i}`)]),
+            e
+                .enum("language", ea.STATE_SET, ["english", "french", "spanish", "portuguese", "russian", "lithuanian"])
+                .withDescription("Display language"),
+            e.binary("time_display", ea.STATE_SET, "ON", "OFF").withDescription("Show the time"),
+            e.binary("backlight", ea.STATE_SET, "ON", "OFF").withDescription("Backlight"),
+            e.binary("radar", ea.STATE_SET, "ON", "OFF").withDescription("Radar"),
+            e.numeric("temperature_0", ea.STATE_SET).withUnit("°C").withValueMin(-65).withValueMax(99).withDescription("Temperature to display"),
+            e.enum("condition_0", ea.STATE_SET, Object.keys(yijaM8ProWeatherCondition)).withDescription("Weather condition to display"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "action", tuya.valueConverter.static("scene_1")],
+                [2, "action", tuya.valueConverter.static("scene_2")],
+                [3, "action", tuya.valueConverter.static("scene_3")],
+                [4, "action", tuya.valueConverter.static("scene_4")],
+                [
+                    15,
+                    "language",
+                    tuya.valueConverterBasic.lookup({
+                        english: tuya.enum(0),
+                        french: tuya.enum(1),
+                        spanish: tuya.enum(2),
+                        portuguese: tuya.enum(3),
+                        russian: tuya.enum(4),
+                        lithuanian: tuya.enum(5),
+                    }),
+                ],
+                [16, "time_display", tuya.valueConverter.onOff],
+                [38, "power_on_behavior", tuya.valueConverter.powerOnBehaviorEnum],
+                [101, "backlight", tuya.valueConverter.onOff],
+                [102, "action", {from: (v: number) => `group_${v + 1}`}],
+                [128, "radar", tuya.valueConverter.onOff],
+                ...[0, 1, 2, 3].flatMap(
+                    (i): Tuya.MetaTuyaDataPoints => [
+                        [7 + i, `countdown_l${i + 1}`, tuya.valueConverter.countdown],
+                        [
+                            18 + i,
+                            `mode_l${i + 1}`,
+                            tuya.valueConverterBasic.lookup({
+                                switch: tuya.enum(0),
+                                scene: tuya.enum(1),
+                                dimmer: tuya.enum(2),
+                                curtain: tuya.enum(3),
+                            }),
+                        ],
+                        [24 + i, `state_l${i + 1}`, tuya.valueConverter.onOff],
+                        [39 + i, `power_on_behavior_l${i + 1}`, tuya.valueConverter.powerOnBehaviorEnum],
+                        [103 + i, `name_l${i + 1}`, tuya.valueConverter.utf16BEHexString],
+                        [107 + i, `scene_name_l${i + 1}`, tuya.valueConverter.utf16BEHexString],
+                        [111 + i, `dimmer_name_l${i + 1}`, tuya.valueConverter.utf16BEHexString],
+                        [115 + i, `curtain_name_l${i + 1}`, tuya.valueConverter.utf16BEHexString],
+                        [119 + i, `curtain_switch_l${i + 1}`, tuya.valueConverter.onOff],
+                        [123 + i, `dimmer_switch_l${i + 1}`, tuya.valueConverter.onOff],
+                    ],
+                ),
+            ],
+        },
     },
     {
         fingerprint: tuya.fingerprint("TS0601", ["_TZE284_atuj3i0w"]),
@@ -27726,6 +27861,19 @@ export const definitions: DefinitionWithExtend[] = [
                 queryOnConfigure: true,
                 queryIntervalSeconds: 60,
             }),
+            m.poll({
+                key: "realtime_wake",
+                defaultIntervalSeconds: 20 * 60,
+                poll: async (device) => {
+                    // DP 6 (voltage/current/power) is only reported for ~30 min after a wake-up, then about hourly;
+                    // dataQuery does not bring it back. Toggling DP 109 (Offline -> Online, as the Tuya app does) does.
+                    // https://github.com/Koenkk/zigbee2mqtt/issues/34074
+                    const ep = device.getEndpoint(1);
+                    await tuya.sendDataPointEnum(ep, 109, 1);
+                    await utils.sleep(2000);
+                    await tuya.sendDataPointEnum(ep, 109, 0);
+                },
+            }),
         ],
         exposes: [
             e.energy(),
@@ -28358,11 +28506,28 @@ export const definitions: DefinitionWithExtend[] = [
                 [105, "humidity_calibration", tuya.valueConverter.twosComplement8Bit],
                 [106, "illuminance_calibration", tuya.valueConverter.multiplyBy10],
                 [107, "temperature_calibration", tuya.valueConverter.twosComplement8BitScaled10x],
-                // DP 110 is asymmetric: device reports the warning state, but setting it configures the threshold.
-                // First entry is used for incoming reports, the second one for setting.
-                [110, "soil_moisture_warning", {from: tuya.valueConverter.raw.from}],
+                // DP 110 differs per firmware: some report the warning state (bool), others the threshold (number).
+                // Setting it always configures the threshold. First entry is used for incoming reports, the second one for setting.
+                [
+                    110,
+                    null,
+                    {
+                        from: (v: number | boolean) => (typeof v === "boolean" ? {soil_moisture_warning: v} : {soil_moisture_warning_threshold: v}),
+                    },
+                ],
                 [110, "soil_moisture_warning_threshold", {to: tuya.valueConverter.raw.to}],
-                [111, "water_warning", tuya.valueConverterBasic.lookup({none: tuya.enum(0), alarm: tuya.enum(1)})],
+                // DP 111 is an enum on some firmware and a bool on others (e.g. _TZE284_0ints6wl).
+                // When it is a bool, DP 110 reports the threshold, so DP 111 is the only below threshold indicator.
+                [
+                    111,
+                    null,
+                    {
+                        from: (v: number | boolean) => {
+                            const alarm = v === true || v === 1;
+                            return {water_warning: alarm ? "alarm" : "none", ...(typeof v === "boolean" && {soil_moisture_warning: v})};
+                        },
+                    },
+                ],
             ],
         },
     },
@@ -28922,9 +29087,10 @@ export const definitions: DefinitionWithExtend[] = [
                 .withValueMax(15)
                 .withValueStep(0.5)
                 .withDescription("Frost protection: the valve opens when the room temperature falls below this value"),
-            e.binary("scale_protection", ea.STATE_SET, "ON", "OFF"),
             e.numeric("error", ea.STATE).withDescription('If NTC is damaged, "Er" will be on the TRV display.'),
-            e.binary("boost_heating", ea.STATE_SET, "ON", "OFF").withDescription("Boost Heating: the device will enter the boost heating mode."),
+            e
+                .binary("state", ea.STATE_SET, "ON", "OFF")
+                .withDescription("Power: OFF switches the valve off (the display shows off and it stops heating) in any mode."),
         ],
         meta: {
             tuyaDatapoints: [
@@ -28987,6 +29153,7 @@ export const definitions: DefinitionWithExtend[] = [
                 [35, "battery_low", tuya.valueConverter.errorOrBatteryLow],
                 [36, "frost_protection", tuya.valueConverter.onOff],
                 [47, "local_temperature_calibration", tuya.valueConverter.divideBy10],
+                [101, "state", tuya.valueConverter.onOff],
                 [103, "eco_temperature", tuya.valueConverter.divideBy10],
                 [104, "comfort_temperature", tuya.valueConverter.divideBy10],
                 [105, "frost_protection_temperature", tuya.valueConverter.divideBy10],
