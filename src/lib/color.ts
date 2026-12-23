@@ -70,8 +70,15 @@ export class ColorRGB {
      * @returns new ColoRGB object
      */
     static fromHex(hex: string): ColorRGB {
-        hex = hex.replace("#", "");
-        const bigint = Number.parseInt(hex, 16);
+        const match = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+
+        if (!match) {
+            throw new Error(`Invalid hex color: ${hex}`);
+        }
+
+        // Expand shorthand (#639) to full form (#663399), as in CSS.
+        const digits = match[1].length === 3 ? [...match[1]].map((digit) => digit + digit).join("") : match[1];
+        const bigint = Number.parseInt(digits, 16);
         return new ColorRGB(((bigint >> 16) & 255) / 255, ((bigint >> 8) & 255) / 255, (bigint & 255) / 255);
     }
 
