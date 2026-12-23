@@ -926,6 +926,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "PIR313-E",
         vendor: "OWON",
         description: "Motion sensor",
+        whiteLabel: [{vendor: "Gluon", model: "PIR313", description: "Motion sensor"}],
         fromZigbee: [fz.battery, fz.ias_occupancy_alarm_1, fz.temperature, fz.humidity, fz.occupancy_timeout],
         toZigbee: [],
         exposes: [e.occupancy(), e.tamper(), e.battery_low(), e.battery(), e.temperature(), e.humidity()],
@@ -1280,7 +1281,15 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "OWON",
         description: "Door/window sensor",
         extend: [m.battery(), m.iasZoneAlarm({zoneType: "contact", zoneAttributes: ["alarm_1", "battery_low", "tamper"]})],
-        whiteLabel: [{vendor: "OWON", model: "DWS332-E", description: "Door/window sensor"}],
+        whiteLabel: [
+            {vendor: "OWON", model: "DWS332-E", description: "Door/window sensor"},
+            {
+                vendor: "Gluon",
+                model: "DWS332",
+                description: "Door/window sensor",
+                fingerprint: [{modelID: "DWS332-E", manufacturerName: "OWON", softwareBuildID: "V1.0.6"}],
+            },
+        ],
     },
     {
         zigbeeModel: ["SPM915"],

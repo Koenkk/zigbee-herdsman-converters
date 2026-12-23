@@ -337,6 +337,13 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}}), m.identify()],
     },
     {
+        zigbeeModel: ["LTA022"],
+        model: "9290038549A",
+        vendor: "Philips",
+        description: "Hue white ambiance A60 1100lm E27",
+        extend: [philips.m.light({colorTemp: {range: [50, 1000]}}), m.identify()],
+    },
+    {
         zigbeeModel: ["LTA016"],
         model: "9290038550H",
         vendor: "Philips",
@@ -2932,8 +2939,11 @@ export const definitions: DefinitionWithExtend[] = [
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg", "genOnOff", "manuSpecificPhilips"]);
             await reporting.batteryPercentageRemaining(endpoint);
-            const options = {manufacturerCode: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V, disableDefaultResponse: true};
-            await endpoint.write("genBasic", {52: {value: 0, type: 48}}, options);
+            // Configure also runs on reconfigure and after every OTA update, so read the device mode instead of
+            // resetting it: a reset silently turns a push button setup into a rocker while the state still shows the old mode.
+            await endpoint.read<"genBasic", philips.PhilipsGenBasic>("genBasic", ["deviceMode"], {
+                manufacturerCode: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V,
+            });
         },
         ota: true,
     },
@@ -2965,8 +2975,10 @@ export const definitions: DefinitionWithExtend[] = [
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff", "manuSpecificPhilips"]);
-            const options = {manufacturerCode: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V, disableDefaultResponse: true};
-            await endpoint.write("genBasic", {52: {value: 0, type: 48}}, options);
+            // Read the device mode instead of resetting it, like 929003017102.
+            await endpoint.read<"genBasic", philips.PhilipsGenBasic>("genBasic", ["deviceMode"], {
+                manufacturerCode: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V,
+            });
         },
         ota: true,
     },
@@ -3154,7 +3166,7 @@ export const definitions: DefinitionWithExtend[] = [
             e.temperature(),
             e.occupancy(),
             e.battery(),
-            e.enum("motion_sensitivity", ea.ALL, ["low", "medium", "high"]),
+            e.enum("motion_sensitivity", ea.ALL, ["low", "medium", "high", "very_high", "max"]),
             e.binary("led_indication", ea.ALL, true, false).withDescription("Blink green LED on motion detection"),
             e.numeric("occupancy_timeout", ea.ALL).withUnit("s").withValueMin(0).withValueMax(65535),
         ],
@@ -4649,7 +4661,7 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [153, 500]}, color: true}), m.identify()],
     },
     {
-        zigbeeModel: ["929003117101", "929003117201"],
+        zigbeeModel: ["929003117101", "929003117201", "929003618001"],
         model: "929003117201",
         vendor: "Philips",
         description: "Hue Perifo ceiling light, 3 pendant (White)",
@@ -4777,7 +4789,7 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [153, 500]}, color: true}), m.identify()],
     },
     {
-        zigbeeModel: ["929004297401", "929004297402", "929004297501"],
+        zigbeeModel: ["929004297401", "929004297402", "929004297501", "929004457701"],
         model: "929004297401",
         vendor: "Philips",
         description: "Hue Devote S Ceiling Light Panel White & Color Ambiance (White)",
@@ -4794,6 +4806,12 @@ export const definitions: DefinitionWithExtend[] = [
                 vendor: "Philips",
                 description: "Hue Devote M Ceiling Light White & Color Ambiance (White)",
                 fingerprint: [{modelID: "929004297501"}],
+            },
+            {
+                model: "929004457701",
+                vendor: "Philips",
+                description: "Hue Devote Slim Ceiling Light Square White & Color Ambiance (White)",
+                fingerprint: [{modelID: "929004457701"}],
             },
         ],
     },

@@ -103,11 +103,14 @@ export function mapNumberRange(value: number, fromLow: number, fromHigh: number,
     return precisionRound(mappedValue, precision);
 }
 
+// Green Power frames may be relayed late by a second proxy/router, so deduplicate over a longer window (Koenkk/zigbee2mqtt#33661).
+export const GP_DEDUP_TTL = 600_000;
+
 /** Maps transaction IDs with expiry by key (usually device+endpoint) */
 const transactionStore = new Map<string, Map<number, number>>();
 
 // biome-ignore lint/suspicious/noExplicitAny: generic
-export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model: Definition, id?: number, key?: string) {
+export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model: Definition, id?: number, key?: string, ttl = 10_000) {
     if (model.meta?.publishDuplicateTransaction) {
         return false;
     }
@@ -154,7 +157,7 @@ export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model
         }
     }
 
-    entries.set(currentId, now + 10_000);
+    entries.set(currentId, now + ttl);
 
     return false;
 }
@@ -461,10 +464,21 @@ export function getLabelFromName(name: string) {
 }
 
 export function saveSceneState(entity: Zh.Endpoint, sceneID: number, groupID: number, state: KeyValue, name: string) {
-    const attributes = ["state", "brightness", "color", "color_temp", "color_mode"];
+    const supportsCluster = (cluster: string) => {
+        try {
+            return typeof entity.supportsInputCluster === "function" ? entity.supportsInputCluster(cluster) : true;
+        } catch {
+            return true;
+        }
+    };
+    const attributes: string[] = [];
+    if (supportsCluster("genOnOff")) attributes.push("state");
+    if (supportsCluster("genLevelCtrl")) attributes.push("brightness");
+    if (supportsCluster("lightingColorCtrl")) attributes.push("color", "color_temp", "color_mode");
+
     if (entity.meta.scenes === undefined) entity.meta.scenes = {};
     const metaKey = `${sceneID}_${groupID}`;
-    entity.meta.scenes[metaKey] = {name, state: filterObject(state, attributes)};
+    entity.meta.scenes[metaKey] = {name, state: filterObject(state ?? {}, attributes)};
     entity.save();
 }
 
@@ -485,7 +499,7 @@ export function deleteSceneState(entity: Zh.Endpoint, sceneID: number = null, gr
 export function getSceneState(entity: Zh.Group | Zh.Endpoint, sceneID: number, groupID: number) {
     const metaKey = `${sceneID}_${groupID}`;
     if (entity.meta.scenes !== undefined && entity.meta.scenes[metaKey] !== undefined) {
-        return entity.meta.scenes[metaKey].state;
+        return structuredClone(entity.meta.scenes[metaKey].state);
     }
 
     return null;

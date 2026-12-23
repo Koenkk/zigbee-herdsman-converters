@@ -609,7 +609,7 @@ export const definitions: DefinitionWithExtend[] = [
         ota: {manufacturerName: "SalusControls"},
     },
     {
-        zigbeeModel: ["SQ610RFNH"],
+        zigbeeModel: ["SQ610RFNH", "SQ610RF"],
         model: "SQ610RFNH",
         vendor: "Salus Controls",
         description: "Quantum wireless thermostat",
@@ -678,7 +678,8 @@ export const definitions: DefinitionWithExtend[] = [
         ota: {manufacturerName: "SalusControls"},
     },
     {
-        // Reports no modelId
+        zigbeeModel: ["KL08RFNH"],
+        // Older units report no modelId
         fingerprint: [{manufacturerName: "Computime", type: "Router", endpoints: [{ID: 8, profileID: 260}]}],
         model: "KL08RF",
         vendor: "Salus Controls",

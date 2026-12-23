@@ -6,8 +6,8 @@ import {mockDevice} from "./utils";
 const cluster = "manuSpecificSalusIt600";
 const factorySettings = "720701000001050040500000000104002700100006003500050040000500010000000101800000000dfe000000000100";
 
-async function thermostat() {
-    const device = mockDevice({modelID: "SQ610RFNH", endpoints: [{ID: 9}]}, "EndDevice");
+async function thermostat(modelID = "SQ610RFNH") {
+    const device = mockDevice({modelID, endpoints: [{ID: 9}]}, "EndDevice");
     const definition = await findByDevice(device);
     expect(definition.model).toBe("SQ610RFNH");
     return {device, definition, endpoint: device.getEndpoint(9)};
@@ -46,8 +46,8 @@ function meta(definition: Definition, device: Zh.Device): Tz.Meta {
 }
 
 describe("Salus iT600", () => {
-    it("publishes the six SQ610RFNH settings from a thermostat record", async () => {
-        const {definition, endpoint} = await thermostat();
+    it.each(["SQ610RFNH", "SQ610RF"])("publishes the six %s settings from a thermostat record", async (modelID) => {
+        const {definition, endpoint} = await thermostat(modelID);
         const record = Buffer.from(factorySettings, "hex");
         record[3] = 0x80;
         record[4] = 0x50;
@@ -128,8 +128,11 @@ describe("Salus iT600", () => {
         expect(writes[1].subarray(3, 8).toString("hex")).toBe("8050010700");
     });
 
-    it("publishes occupied and empty KL08RF zones and requests the whole table on get", async () => {
-        const device = mockDevice({modelID: "", manufacturerName: "Computime", endpoints: [{ID: 8, profileID: 260}]});
+    it.each([
+        ["", "Computime"],
+        ["KL08RFNH", "computime"],
+    ])("publishes occupied and empty KL08RF zones and requests the whole table on get (modelID %j, %s)", async (modelID, manufacturerName) => {
+        const device = mockDevice({modelID, manufacturerName, endpoints: [{ID: 8, profileID: 260}]});
         const definition = await findByDevice(device);
         expect(definition.model).toBe("KL08RF");
         const endpoint = device.getEndpoint(8);

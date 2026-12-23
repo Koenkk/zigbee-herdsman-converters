@@ -48,6 +48,7 @@ import {
     determineEndpoint,
     exposeEndpoints,
     flatten,
+    GP_DEDUP_TTL,
     getEndpointName,
     getEndpointsWithCluster,
     getFromLookup,
@@ -929,6 +930,37 @@ export function customTimeResponse(start: "1970_UTC" | "2000_LOCAL"): ModernExte
     return {onEvent, isModernExtend: true};
 }
 
+/**
+ * Some remotes (e.g. Lutron Aurora) read `onOff` from the coordinator when a button is pressed,
+ * and only reliably send their command when this read is answered with a state.
+ */
+export function onOffReadResponse(): ModernExtend {
+    const option = e
+        .enum("onoff_read_response", ea.SET, ["off", "on"])
+        .withDescription("State to answer with when the device reads the on/off state on a button press (default: off).");
+
+    const onEvent: OnEvent.Handler[] = [
+        (event) => {
+            if (event.type === "start" || event.type === "deviceOptionsChanged") {
+                const {device, options} = event.data;
+                const onOff = options.onoff_read_response === "on" ? 1 : 0;
+                device.customReadResponse = (frame, endpoint) => {
+                    if (frame.isCluster("genOnOff")) {
+                        endpoint.readResponse("genOnOff", frame.header.transactionSequenceNumber, {onOff}).catch((e) => {
+                            logger.warning(`Custom onOff response failed for '${device.ieeeAddr}': ${e}`, NS);
+                        });
+                        return true;
+                    }
+
+                    return false;
+                };
+            }
+        },
+    ];
+
+    return {options: [option], onEvent, isModernExtend: true};
+}
+
 // #endregion
 
 // #region Measurement and Sensing
@@ -1779,18 +1811,7 @@ export function commandsWindowCovering(args: CommandsWindowCoveringArgs = {}): M
 // #region Security and Safety
 
 export type IasZoneType =
-    | "occupancy"
-    | "contact"
-    | "smoke"
-    | "water_leak"
-    | "rain"
-    | "pressure"
-    | "carbon_monoxide"
-    | "sos"
-    | "vibration"
-    | "alarm"
-    | "gas"
-    | "generic";
+    "occupancy" | "contact" | "smoke" | "water_leak" | "rain" | "pressure" | "carbon_monoxide" | "sos" | "vibration" | "alarm" | "gas" | "generic";
 export type IasZoneAttribute =
     | "alarm_1"
     | "alarm_2"
@@ -2735,7 +2756,7 @@ export function genericGreenPower(): ModernExtend {
             type: ["commandNotification", "commandCommissioningNotification"],
             convert: (model, msg, publish, options, meta) => {
                 const commandID = msg.data.commandID as number;
-                if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`)) return;
+                if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`, GP_DEDUP_TTL)) return;
                 if (commandID >= 0xe0) return; // Skip op commands
 
                 return {

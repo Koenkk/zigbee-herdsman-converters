@@ -1330,9 +1330,27 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Third Reality",
         description: "Zigbee / BLE smart plug with power",
         fromZigbee: [fz.on_off, fz.electrical_measurement, fz.metering, fz.power_on_behavior],
-        toZigbee: [tz.on_off, tz.power_on_behavior],
+        toZigbee: [
+            tz.on_off,
+            tz.power_on_behavior,
+            tz.electrical_measurement_power,
+            tz.currentsummdelivered,
+            tz.acvoltage,
+            tz.accurrent,
+            tz.frequency,
+            tz.powerfactor,
+        ],
         ota: true,
-        exposes: [e.switch(), e.power_on_behavior(), e.ac_frequency(), e.power(), e.power_factor(), e.energy(), e.current(), e.voltage()],
+        exposes: [
+            e.switch(),
+            e.power_on_behavior(),
+            e.ac_frequency().withAccess(ea.STATE_GET),
+            e.power().withAccess(ea.STATE_GET),
+            e.power_factor().withAccess(ea.STATE_GET),
+            e.energy().withAccess(ea.STATE_GET),
+            e.current().withAccess(ea.STATE_GET),
+            e.voltage().withAccess(ea.STATE_GET),
+        ],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff", "haElectricalMeasurement", "seMetering"]);
@@ -1389,7 +1407,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "3rPlugGen2SpecialCluster",
                 attribute: "resetTotalEnergy",
                 description: "Reset the sum of consumed energy",
-                access: "ALL",
+                access: "STATE_SET",
             }),
             m.numeric<"3rPlugGen2SpecialCluster", ThirdPlug>({
                 name: "countdown_to_turn_off",

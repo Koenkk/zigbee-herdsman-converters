@@ -8,6 +8,20 @@ import type {Definition, Fz, KeyValue, KeyValueAny, OnEvent} from "../src/lib/ty
 import {mockDevice} from "./utils";
 
 describe("lib/tuya", () => {
+    describe("utf16BEHexString", () => {
+        const converter = tuya.valueConverter.utf16BEHexString;
+
+        it.each([
+            [" ", "0020"],
+            ["  ", "00200020"],
+            [" A ", "002000410020"],
+            ["Tükör", "005400fc006b00f60072"],
+        ])("preserves the label %j when encoding and decoding", (label, hex) => {
+            expect(converter.to(label)).toBe(hex);
+            expect(converter.from(hex)).toBe(label);
+        });
+    });
+
     describe("tuyaBase data queries", () => {
         const maxIntervalSeconds = 20 * 24 * 60 * 60;
         const invalidIntervals = [maxIntervalSeconds + 0.001, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN];
@@ -291,6 +305,44 @@ describe("lib/tuya", () => {
                 {payloadSize: 163, payload: 1},
                 expect.objectContaining({disableResponse: true, disableDefaultResponse: true}),
             );
+        });
+    });
+
+    describe("Tuya firmware ID", () => {
+        afterEach(() => vi.restoreAllMocks());
+
+        it("saves the firmware ID only when it changes", async () => {
+            const device = mockDevice({modelID: "TS0601", manufacturerName: "_TZE284_iwn0gpzz", endpoints: [{ID: 1}]});
+            device.updateGenBasic({appVersion: 74});
+            const save = vi.spyOn(device, "save").mockImplementation(() => {});
+            const endpoint = device.getEndpoint(1);
+            const receive = async (version: number) => {
+                await tuya.fz.mcu_version.convert(
+                    {} as Definition,
+                    {
+                        data: {seq: 1, version},
+                        endpoint,
+                        device,
+                        meta: {rawData: Buffer.alloc(0)},
+                        groupID: 0,
+                        type: "commandMcuVersionResponse",
+                        cluster: "manuSpecificTuya",
+                        linkquality: 0,
+                    } as never,
+                    () => {},
+                    {},
+                    {device, state: {}, deviceExposesChanged: () => {}},
+                );
+            };
+
+            for (let i = 0; i < 5; i++) await receive(227);
+            expect(device.genBasic.swBuildId).toBe("Zigbee module: 1.0.10, MCU module: 3.2.3");
+            expect(device.meta.hasCustomFirmwareId).toBe(true);
+            expect(save).toHaveBeenCalledTimes(1);
+
+            await receive(228);
+            expect(device.genBasic.swBuildId).toBe("Zigbee module: 1.0.10, MCU module: 3.2.4");
+            expect(save).toHaveBeenCalledTimes(2);
         });
     });
 
@@ -1359,6 +1411,42 @@ describe("legacy.fz.moes_thermostat", () => {
     it("ignores a data point with an unknown datatype instead of publishing undefined", () => {
         // Captured from a BHT-002: an undefined setpoint is dropped by JSON serialisation and erases the cached state
         expect(convert({dp: 16, datatype: 85, data: Buffer.from([17, 217, 6, 0])})).toBeUndefined();
+    });
+
+    it("converts DP 101 to floor_temperature for _TZE284_ye5jkfsb", () => {
+        const result = legacy.fz.moes_thermostat.convert(
+            {model: "BHT-002"} as Definition,
+            {type: "commandDataReport", data: {dpValues: [{dp: 101, datatype: 2, data: Buffer.from([0, 0, 0, 23])}]}} as unknown as Fz.Message,
+            () => {},
+            {},
+            {device: {manufacturerName: "_TZE284_ye5jkfsb", ieeeAddr: "0x84ba20fffee2b3da"}} as unknown as Fz.Meta,
+        );
+        expect(result).toStrictEqual({floor_temperature: 23});
+    });
+});
+
+describe("Moes BHT-002 _TZE284_ye5jkfsb", () => {
+    it("exposes floor_temperature and no program or max_temperature_limit", async () => {
+        const device = mockDevice({modelID: "TS0601", manufacturerName: "_TZE284_ye5jkfsb", endpoints: [{ID: 1}]});
+        const definition = await findByDevice(device);
+        const exposes = typeof definition.exposes === "function" ? definition.exposes(device, {}) : definition.exposes;
+        const names = exposes.map((expose) => expose.name ?? expose.type);
+        expect(names).toContain("floor_temperature");
+        expect(names).not.toContain("program");
+        expect(names).not.toContain("max_temperature_limit");
+        const climate = exposes.find((expose) => expose.type === "climate") as {features: {name: string; description?: string}[]};
+        const description = (name: string) => climate.features.find((feature) => feature.name === name)?.description;
+        expect(description("local_temperature")).toContain("floor in AL");
+        expect(description("current_heating_setpoint")).toContain("floor temperature in AL");
+    });
+
+    it("refuses to write a program schedule to DP 101", async () => {
+        await expect(
+            legacy.tz.moes_thermostat_program_schedule.convertSet({} as never, "program", {weekdays_p1_hour: 6}, {
+                device: {manufacturerName: "_TZE284_ye5jkfsb"},
+                state: {program: {}},
+            } as never),
+        ).rejects.toThrow("Program schedule is not supported by this device");
     });
 });
 
