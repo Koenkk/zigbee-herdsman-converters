@@ -1,4 +1,5 @@
 import * as exposes from "../lib/exposes";
+import * as m from "../lib/modernExtend";
 import type {DefinitionWithExtend, KeyValueAny, ModernExtend} from "../lib/types";
 
 const e = exposes.presets;
@@ -42,5 +43,12 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Loocam",
         description: "Smart button",
         extend: [button],
+    },
+    {
+        zigbeeModel: ["LNADSC1WBS"],
+        model: "HW.V1.DSC",
+        vendor: "Loocam",
+        description: "Door and window sensor",
+        extend: [m.iasZoneAlarm({zoneType: "contact", zoneAttributes: ["alarm_1", "battery_low"], invertAlarm: true})],
     },
 ];
