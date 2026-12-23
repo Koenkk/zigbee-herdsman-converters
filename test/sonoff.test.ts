@@ -1251,3 +1251,33 @@ describe("SONOFF TRV-ZBT battery voltage", () => {
         expect(exposes.some((exp) => "name" in exp && exp.name === "voltage")).toBe(true);
     });
 });
+
+describe("Sonoff delayed_power_on_time", () => {
+    const meta: Fz.Meta = {state: {}, device: null, deviceExposesChanged: null};
+
+    it.each([
+        {modelID: "MINI-ZBDIM", endpointID: 1, property: "delayed_power_on_time"},
+        {modelID: "MINI-ZB2GS-L", endpointID: 2, property: "delayed_power_on_time_l2"},
+    ])("publishes null for a reported 0 on $modelID", async ({modelID, endpointID, property}) => {
+        const device = mockDevice({modelID, endpoints: [{ID: 1}, {ID: 2}]});
+        const definition = await findByDevice(device);
+        const fzConverter = definition.fromZigbee.find((c) => c.convert.name === "delayedPowerOnTimeFzConvert");
+        expect(fzConverter).toBeDefined();
+
+        // biome-ignore lint/suspicious/noExplicitAny: generic
+        const makeMsg = (data: Record<string, unknown>): Fz.Message<any, any, any> => ({
+            data,
+            endpoint: device.getEndpoint(endpointID),
+            device,
+            meta: null,
+            groupID: null,
+            type: "attributeReport",
+            cluster: "customClusterEwelink",
+            linkquality: 0,
+        });
+
+        expect(fzConverter.convert(definition, makeMsg({delayedPowerOnTime: 0}), null, null, meta)).toEqual({[property]: null});
+        expect(fzConverter.convert(definition, makeMsg({delayedPowerOnTime: 5}), null, null, meta)).toEqual({[property]: 2.5});
+        expect(fzConverter.convert(definition, makeMsg({detachRelayMode: 1}), null, null, meta)).toBeUndefined();
+    });
+});
