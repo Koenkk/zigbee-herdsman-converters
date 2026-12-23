@@ -3234,8 +3234,8 @@ export const definitions: DefinitionWithExtend[] = [
         exposes: [e.switch().withEndpoint("left"), e.switch().withEndpoint("center"), e.switch().withEndpoint("right"), e.device_temperature()],
     },
     {
-        zigbeeModel: ["HS1ZT-E"],
-        model: "HS1ZT-E",
+        zigbeeModel: ["HS1ZT"],
+        model: "HS1ZT",
         vendor: "Heiman",
         description: "Smart repeater",
         configure: async (device, coordinatorEndpoint) => {
