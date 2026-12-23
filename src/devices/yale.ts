@@ -168,6 +168,7 @@ interface YaleDoormanCluster {
     commandResponses: {
         parameter: {status: number; error: number; id: number; value: number};
         alarm: {status: number; error: number; type: number; level: number};
+        unknownTag: {status: number; error: number; body: Buffer};
         sessionEstablished: Record<string, never>;
         challenge: {challenge: Buffer};
     };
@@ -735,7 +736,10 @@ const doormanTamperAlarms: Record<number, {action: string} & KeyValue> = {
     3: {action: "tamper_force_open", door_state: "error_forced_open"},
 };
 
-const doormanCommandOptions = {disableDefaultResponse: true};
+const doormanCommandOptions = {disableDefaultResponse: true, sendPolicy: "immediate" as const};
+
+// Not persisted: after a restart the gate state is unknown
+const doormanGateOpen = new Map<string, boolean>();
 
 /** Activates the module in the lock, the code becomes a user PIN in the given slot */
 const doormanRequestIntegration = async (endpoint: Zh.Endpoint, options: KeyValue) => {
@@ -756,20 +760,21 @@ const fzDoorman = {
         cluster: "yaleDoorman",
         type: ["commandChallenge"],
         convert: async (model, msg, publish, options, meta) => {
+            doormanGateOpen.set(msg.device.ieeeAddr, false);
             // The module ignores all messages after boot until its challenge is answered
             const networkAddress = Buffer.alloc(2);
             networkAddress.writeUInt16BE(msg.device.networkAddress);
-            const digest = createHash("sha256")
-                .update(msg.data.challenge)
-                .update(networkAddress)
-                .update(Buffer.from(getFromLookup(options.enable_key ?? "eva", doormanEnableKeys), "hex"))
-                .digest();
-            await msg.endpoint.command<"yaleDoorman", "challengeResponse", YaleDoormanCluster>(
-                "yaleDoorman",
-                "challengeResponse",
-                {digest},
-                doormanCommandOptions,
-            );
+            const enableKeys = options.enable_key == null ? Object.values(doormanEnableKeys) : [getFromLookup(options.enable_key, doormanEnableKeys)];
+            // Mismatched digests are consumed by the module's gate hook with no side effect; the challenge stays open
+            for (const enableKey of enableKeys) {
+                const digest = createHash("sha256").update(msg.data.challenge).update(networkAddress).update(Buffer.from(enableKey, "hex")).digest();
+                await msg.endpoint.command<"yaleDoorman", "challengeResponse", YaleDoormanCluster>(
+                    "yaleDoorman",
+                    "challengeResponse",
+                    {digest},
+                    doormanCommandOptions,
+                );
+            }
             await doormanRequestIntegration(msg.endpoint, options);
         },
     } satisfies Fz.Converter<"yaleDoorman", YaleDoormanCluster, ["commandChallenge"]>,
@@ -777,6 +782,7 @@ const fzDoorman = {
         cluster: "yaleDoorman",
         type: ["commandSessionEstablished"],
         convert: async (model, msg, publish, options, meta) => {
+            doormanGateOpen.set(msg.device.ieeeAddr, true);
             // Integration has to be requested again each time the module (re)connects to the lock
             await doormanRequestIntegration(msg.endpoint, options);
         },
@@ -785,6 +791,7 @@ const fzDoorman = {
         cluster: "yaleDoorman",
         type: ["commandAlarm"],
         convert: (model, msg, publish, options, meta) => {
+            doormanGateOpen.set(msg.device.ieeeAddr, true);
             const {status, type, level} = msg.data;
             const result: KeyValue = {battery_low: (status & 0x80) !== 0 || type === 0xa7};
             if (type === 0x23 && level <= 1) result.door_state = level === 0 ? "open" : "closed";
@@ -795,13 +802,30 @@ const fzDoorman = {
         cluster: "yaleDoorman",
         type: ["commandParameter"],
         convert: (model, msg, publish, options, meta) => {
+            doormanGateOpen.set(msg.device.ieeeAddr, true);
             const parameter = Object.entries(doormanParameters).find(([, {id}]) => id === msg.data.id);
             if (parameter) return {[parameter[0]]: getFromLookupByValue(msg.data.value, parameter[1].values)};
         },
     } satisfies Fz.Converter<"yaleDoorman", YaleDoormanCluster, ["commandParameter"]>,
+    unknownTag: {
+        cluster: "yaleDoorman",
+        type: ["commandUnknownTag"],
+        convert: (model, msg, publish, options, meta) => {
+            doormanGateOpen.set(msg.device.ieeeAddr, true);
+            // body: 0xff, four UID bytes, three 0xff
+            if (msg.data.body.length >= 5) return {unknown_tag: msg.data.body.subarray(1, 5).toString("hex")};
+        },
+    } satisfies Fz.Converter<"yaleDoorman", YaleDoormanCluster, ["commandUnknownTag"]>,
 };
 
 const tzDoorman = {
+    state: {
+        key: ["state"],
+        convertSet: tz.lock.convertSet,
+        convertGet: async (entity, key, meta) => {
+            if (meta.device && doormanGateOpen.get(meta.device.ieeeAddr) === true) await entity.read("closuresDoorLock", ["lockState"]);
+        },
+    } satisfies Tz.Converter,
     parameter: {
         key: Object.keys(doormanParameters),
         convertSet: async (entity, key, value, meta) => {
@@ -838,6 +862,27 @@ const tzDoorman = {
                     "setPinCode",
                     // Lock expects the digits packed as BCD
                     {userid: user, userstatus: 1, usertype: 0, pincodevalue: Buffer.from(String(pinCode), "hex")},
+                    {...doormanCommandOptions, disableResponse: true},
+                );
+            }
+        },
+    } satisfies Tz.Converter,
+    rfid_code: {
+        key: ["rfid_code"],
+        convertSet: async (entity, key, value, meta) => {
+            assertObject(value, key);
+            const {user, rfid_code: rfidCode} = value;
+            if (!Number.isInteger(user) || user < 10 || user > 19) throw new Error("user must be in range 10-19");
+            if (!rfidCode) {
+                await entity.command<"yaleDoorman", "deleteUser", YaleDoormanCluster>("yaleDoorman", "deleteUser", {user}, doormanCommandOptions);
+            } else {
+                if (!/^([0-9a-fA-F]{2})+$/.test(rfidCode) || rfidCode.length > 64) {
+                    throw new Error("rfid_code must be the tag UID as up to 32 hex bytes");
+                }
+                await entity.command(
+                    "closuresDoorLock",
+                    "setRfidCode",
+                    {userid: user, userstatus: 1, usertype: 0, pincodevalue: Buffer.from(rfidCode, "hex")},
                     {...doormanCommandOptions, disableResponse: true},
                 );
             }
@@ -1198,6 +1243,15 @@ export const definitions: DefinitionWithExtend[] = [
                             {name: "level", type: Zcl.DataType.UINT8},
                         ],
                     },
+                    unknownTag: {
+                        name: "unknownTag",
+                        ID: 0x38,
+                        parameters: [
+                            {name: "status", type: Zcl.DataType.UINT8},
+                            {name: "error", type: Zcl.DataType.UINT8},
+                            {name: "body", type: Zcl.BuffaloZclDataType.BUFFER},
+                        ],
+                    },
                     sessionEstablished: {name: "sessionEstablished", ID: 0x3b, parameters: []},
                     challenge: {name: "challenge", ID: 0xfe, parameters: [{name: "challenge", type: Zcl.BuffaloZclDataType.BUFFER}]},
                 },
@@ -1215,14 +1269,18 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.skipDefaultResponse(),
         ],
-        fromZigbee: [fz.lock, fzDoorman.challenge, fzDoorman.session_established, fzDoorman.alarm, fzDoorman.parameter],
-        toZigbee: [tz.lock, tzDoorman.parameter, tzDoorman.pin_code],
+        fromZigbee: [fz.lock, fzDoorman.challenge, fzDoorman.session_established, fzDoorman.alarm, fzDoorman.parameter, fzDoorman.unknownTag],
+        toZigbee: [tzDoorman.state, tzDoorman.parameter, tzDoorman.pin_code, tzDoorman.rfid_code],
         meta: {disableDefaultResponse: true},
         onEvent: async (event) => {
             if (event.type === "deviceOptionsChanged") await doormanRequestIntegration(event.data.device.getEndpoint(1), event.data.to);
         },
         options: [
-            e.enum("enable_key", ea.SET, Object.keys(doormanEnableKeys)).withDescription("Firmware variant of the module (default: eva)"),
+            e
+                .enum("enable_key", ea.SET, Object.keys(doormanEnableKeys))
+                .withDescription(
+                    "Firmware variant of the module; unset answers every known key. A wrong key only leaves the gate closed; challenges keep arriving about every 60 s",
+                ),
             e
                 .numeric("integration_slot", ea.SET)
                 .withValueMin(0)
@@ -1251,6 +1309,14 @@ export const definitions: DefinitionWithExtend[] = [
                 .composite("pin_code", "pin_code", ea.SET)
                 .withFeature(e.numeric("user", ea.SET).withValueMin(0).withValueMax(9))
                 .withFeature(e.text("pin_code", ea.SET).withDescription("4 or 6 digits, leave empty to clear")),
+            e
+                .composite("rfid_code", "rfid_code", ea.SET)
+                .withFeature(e.numeric("user", ea.SET).withValueMin(10).withValueMax(19))
+                .withFeature(e.text("rfid_code", ea.SET).withDescription("Hex tag UID, leave empty to clear")),
+            e
+                .text("unknown_tag", ea.STATE)
+                .withCategory("diagnostic")
+                .withDescription("UID of the last tag the lock rejected, to copy into rfid_code"),
         ],
     },
 ];
