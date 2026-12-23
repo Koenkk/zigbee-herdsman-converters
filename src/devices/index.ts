@@ -210,6 +210,7 @@ import {definitions as livingwise} from "./livingwise";
 import {definitions as livolo} from "./livolo";
 import {definitions as lixee} from "./lixee";
 import {definitions as lonsonho} from "./lonsonho";
+import {definitions as loocam} from "./loocam";
 import {definitions as ls} from "./ls";
 import {definitions as lubeez} from "./lubeez";
 import {definitions as lumi} from "./lumi";
@@ -625,6 +626,7 @@ const definitions: DefinitionWithExtend[] = [
     ...livolo,
     ...lixee,
     ...lonsonho,
+    ...loocam,
     ...ls,
     ...lubeez,
     ...lupus,

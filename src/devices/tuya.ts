@@ -19086,6 +19086,7 @@ export const definitions: DefinitionWithExtend[] = [
                 electricalMeasurements: true,
                 electricalMeasurementsFzConverter: tuya.fz.TS011F_electrical_measurement,
                 powerOutageMemory: true,
+                backlightModeOffOn: (manufacturerName) => manufacturerName === "_TZ3000_cayepv1a",
                 indicatorMode: true,
                 onOffCountdown: true,
                 childLock: true,
@@ -19233,6 +19234,15 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.modernExtend.tuyaOnOff({
                 switchType: true,
                 endpoints: ["l1", "l2"],
+            }),
+            m.enumLookup<"genOnOff", tuya.TuyaGenOnOff>({
+                name: "indicator_mode",
+                cluster: "genOnOff",
+                attribute: "tuyaBacklightMode",
+                lookup: {off: 0, "off/on": 1, "on/off": 2, on: 3},
+                description: "LED indicator mode",
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
             }),
         ],
         endpoint: (device) => {

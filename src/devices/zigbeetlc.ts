@@ -64,6 +64,64 @@ const extend = {
         entityCategory: "config",
         description: "Blink the LED on motion detection. LED feedback for button presses, pairing and identify is not affected. Firmware default ON.",
     }),
+    // Illuminance Level Sensing cluster (0x0401) settings of the ZigbeeTLc boards with a light sensor
+    illuminanceLevel: (): ModernExtend[] => [
+        m.enumLookup({
+            name: "light_level",
+            cluster: "msIlluminanceLevelSensing",
+            attribute: "levelStatus",
+            lookup: {on_target: 0, below_target: 1, above_target: 2, unknown: 255},
+            access: "STATE_GET",
+            reporting: {min: "MIN", max: "1_HOUR", change: 1},
+            description: "Illuminance relative to the illuminance threshold",
+        }),
+        m.numeric({
+            name: "illuminance_threshold",
+            cluster: "msIlluminanceLevelSensing",
+            attribute: {ID: 0x5003, type: Zcl.DataType.UINT24},
+            unit: "lx",
+            valueMin: 0,
+            valueMax: 3576000,
+            access: "ALL",
+            entityCategory: "config",
+            description: 'On motion, "on" is only sent if the illuminance is not above this, 0 disables the check',
+        }),
+        m.numeric({
+            name: "illuminance_offset",
+            cluster: "msIlluminanceLevelSensing",
+            attribute: {ID: 0x5001, type: Zcl.DataType.UINT16},
+            valueMin: 0,
+            valueMax: 65535,
+            access: "ALL",
+            entityCategory: "config",
+            description: "Illuminance sensor zero calibration in raw ADC units",
+        }),
+        m.numeric({
+            name: "illuminance_maximum",
+            cluster: "msIlluminanceLevelSensing",
+            attribute: {ID: 0x5002, type: Zcl.DataType.UINT16},
+            unit: "lx",
+            valueMin: 0,
+            valueMax: 65535,
+            access: "ALL",
+            entityCategory: "config",
+            description: "Reported illuminance at full scale",
+        }),
+    ],
+    // Boards without T/H sensor keep the measurement interval in the Illuminance Level Sensing cluster.
+    // Firmware accepts 3 s up to READ_SENSOR_TIMER_MAX_SEC and rejects larger values.
+    illuminanceMeasurementInterval: (valueMax: number, valueDefault: number): ModernExtend =>
+        m.numeric({
+            name: "illuminance_measurement_interval",
+            cluster: "msIlluminanceLevelSensing",
+            attribute: {ID: 0x5000, type: Zcl.DataType.UINT8},
+            unit: "s",
+            valueMin: 3,
+            valueMax,
+            access: "ALL",
+            entityCategory: "config",
+            description: `Illuminance measurement interval (default ${valueDefault} seconds)`,
+        }),
     enableDisplay: m.binary({
         name: "enable_display",
         valueOn: [true, 0],
@@ -157,10 +215,12 @@ const extend = {
         name: "measurement_interval",
         cluster: "hvacUserInterfaceCfg",
         attribute: {ID: 0x0107, type: Zcl.DataType.UINT8},
-        description: "Configure sensor measurement interval (default 10 seconds).",
+        // Firmware >= 0.1.3.8 accepts 3 s up to READ_SENSOR_TIMER_MAX_SEC (60 s on the T/H boards)
+        // and resets larger values to the default.
+        description: "Configure sensor measurement interval (default 20 seconds).",
         unit: "s",
         valueMin: 3,
-        valueMax: 255,
+        valueMax: 60,
     }),
 };
 
@@ -213,8 +273,27 @@ const zg204zvMotion = [
         entityCategory: "config",
         description: "Motion sensitivity. A lower value is more sensitive. A higher value needs a stronger or closer signal. Firmware default 125.",
     }),
+    ...extend.illuminanceLevel(),
     extend.motionLed,
     m.commandsOnOff(),
+];
+
+// ZG-204ZV boards 51 and 56 with WHT20: the measurement interval lives in the User Interface cluster,
+// firmware default 15 s, maximum 40 s.
+const zg204zvTemperatureHumidity = [
+    m.temperature({reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10}}),
+    m.humidity(),
+    extend.temperatureCalibration,
+    extend.humidityCalibration,
+    m.numeric({
+        name: "measurement_interval",
+        cluster: "hvacUserInterfaceCfg",
+        attribute: {ID: 0x0107, type: Zcl.DataType.UINT8},
+        description: "Configure sensor measurement interval (default 15 seconds).",
+        unit: "s",
+        valueMin: 3,
+        valueMax: 40,
+    }),
 ];
 
 // HOBEIAN ZG-204ZS and ZG-204ZM with pvvx/ZigbeeTLc (dual PIR + Skyrelay RC2417 24GHz mmWave radar + illuminance + remote On/Off).
@@ -538,6 +617,28 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         ota: true,
     },
+    {
+        // TS0201 with LCD (manufacturer "Wing") with ZigbeeTLc firmware
+        // https://pvvx.github.io/TS0201_TZ3000_dnpd6ayp/
+        // Reports the same model ID as the Tuya TS0201 boards without display, so match on the manufacturer name.
+        fingerprint: [{modelID: "TS0201-z", manufacturerName: "Wing"}],
+        model: "TS0201-Wing-z",
+        vendor: "Tuya",
+        description: "Temperature & humidity sensor with LCD (pvvx/ZigbeeTLc)",
+        extend: [
+            m.temperature({reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10}}),
+            m.humidity(),
+            extend.enableDisplay,
+            extend.temperatureDisplayMode,
+            extend.temperatureCalibration,
+            extend.humidityCalibration,
+            extend.measurementInterval,
+            m.battery({
+                voltage: true,
+            }),
+        ],
+        ota: true,
+    },
     /*
         ZigbeeTLc devices supporting:
         - Temperature (+calibration)
@@ -786,7 +887,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "HOBEIAN",
         description: "Millimeter wave motion sensor with temperature and humidity (pvvx/ZigbeeTLc)",
         ota: true,
-        extend: [...zg204zvMotion, m.temperature({reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10}}), m.humidity()],
+        extend: [...zg204zvMotion, ...zg204zvTemperatureHumidity],
     },
     {
         // Board 55 / image type 0x0237 - without WHT20
@@ -795,7 +896,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "HOBEIAN",
         description: "Millimeter wave motion sensor (pvvx/ZigbeeTLc)",
         ota: true,
-        extend: [...zg204zvMotion],
+        extend: [...zg204zvMotion, extend.illuminanceMeasurementInterval(40, 15)],
     },
     {
         // Board 56 / image type 0x0238 - with WHT20
@@ -804,7 +905,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "HOBEIAN",
         description: "Millimeter wave motion sensor v2 with temperature and humidity (pvvx/ZigbeeTLc)",
         ota: true,
-        extend: [...zg204zvMotion, m.temperature({reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10}}), m.humidity()],
+        extend: [...zg204zvMotion, ...zg204zvTemperatureHumidity],
     },
     {
         // Board 57 / image type 0x0239 - without WHT20
@@ -813,7 +914,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "HOBEIAN",
         description: "Millimeter wave motion sensor v2 (pvvx/ZigbeeTLc)",
         ota: true,
-        extend: [...zg204zvMotion],
+        extend: [...zg204zvMotion, extend.illuminanceMeasurementInterval(40, 15)],
     },
     {
         // Board 60 / image type 0x023C - Dual PIR + Skyrelay RC2417 24GHz mmWave radar

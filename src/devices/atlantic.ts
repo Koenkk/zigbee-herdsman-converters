@@ -1,5 +1,3 @@
-import assert from "node:assert";
-
 import {Zcl} from "zigbee-herdsman";
 
 import * as fz from "../converters/fromZigbee";
@@ -36,14 +34,6 @@ interface ThermorHvacThermostat {
 }
 
 const tzLocal = {
-    quiet_fan: {
-        key: ["quiet_fan"],
-        convertSet: async (entity, key, value, meta) => {
-            assert(typeof value === "boolean");
-            await entity.write("hvacFanCtrl", {4096: {value: value ? 1 : 0, type: 0x10}}, {manufacturerCode: Zcl.ManufacturerCode.ATLANTIC_GROUP});
-            return {state: {quiet_fan: value}};
-        },
-    } satisfies Tz.Converter,
     ac_louver_position: {
         key: ["ac_louver_position"],
         convertSet: async (entity, key, value, meta) => {
@@ -141,11 +131,22 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Atlantic Group",
         description: "Interface Naviclim for Takao air conditioners",
         fromZigbee: [fz.thermostat, fz.fan],
-        extend: [philips.m.addManuSpecificPhilips2Cluster()],
+        extend: [
+            philips.m.addManuSpecificPhilips2Cluster(),
+            m.binary({
+                name: "quiet_fan",
+                cluster: "hvacFanCtrl",
+                attribute: {ID: 0x1000, type: Zcl.DataType.BOOLEAN},
+                valueOn: [true, 1],
+                valueOff: [false, 0],
+                description: "Fan quiet mode",
+                zigbeeCommandOptions: {manufacturerCode: Zcl.ManufacturerCode.ATLANTIC_GROUP},
+                access: "ALL",
+            }),
+        ],
         toZigbee: [
             tzLocal.ac_louver_position,
             tzLocal.preset,
-            tzLocal.quiet_fan,
             tzLocal.swingMode,
             tz.fan_mode,
             tz.thermostat_local_temperature,
@@ -165,7 +166,6 @@ export const definitions: DefinitionWithExtend[] = [
                 .withPreset(["activity", "boost", "eco"])
                 .withFanMode(["low", "medium", "high", "auto"])
                 .withSwingMode(["on", "off"], ea.STATE_SET),
-            e.binary("quiet_fan", ea.STATE_SET, true, false).withDescription("Fan quiet mode"),
             e.enum("ac_louver_position", ea.STATE_SET, Object.keys(thermostatPositions)).withDescription("Ac louver position of this device"),
         ],
         configure: async (device, coordinatorEndpoint) => {

@@ -1558,6 +1558,7 @@ const featureGates = {
     // Unknown firmware retains the legacy display controls, matching the original firmwareAtLeast fallback.
     snzb02dr2_legacy_remote_source: (device: Zh.Device): boolean => !featureGates.snzb02dr2_support_remote_source(device),
     snzb02dr2_support_remote_source: firmwareSupportFeaturesVersion("1.0.5", "higher"),
+    trvzbt_support_valve_opening: firmwareSupportFeaturesVersion("1.1.6", "higher"),
     // Gate multiple remote temperature inputs, valve direct control, night mode, and holiday mode.
     trvzbl_support_iteration: firmwareSupportFeaturesVersion("1.0.5", "higher", {modelID: "TRV-ZBL"}),
     // Expose the legacy single remote temperature input below the same firmware threshold.
@@ -3673,6 +3674,27 @@ const sonoffExtend = {
 
         return {exposes, fromZigbee, toZigbee, isModernExtend: true};
     },
+    trvValveOpening: (): ModernExtend =>
+        m.numeric<"customSonoffTrvzbt", SonoffTrvzbt>({
+            name: "valve_opening",
+            cluster: "customSonoffTrvzbt",
+            attribute: "valveOpeningRatio",
+            entityCategory: "diagnostic",
+            description: "Current valve opening percentage.",
+            valueMin: 0,
+            valueMax: 100,
+            unit: "%",
+            access: "STATE_GET",
+            fzConvert: (model, msg) => {
+                const opening = msg.data.valveOpeningRatio;
+                // Herdsman decodes the reserved UINT8 value 0xff as NaN.
+                if (typeof opening !== "number" || Number.isNaN(opening) || opening < 0 || opening > 100) {
+                    return;
+                }
+
+                return {valve_opening: opening};
+            },
+        }),
     motorTravelCalibrationStatus: (): ModernExtend => {
         const clusterName = "customSonoffTrvzbt";
         const key = "motor_travel_calibration_status";
@@ -11401,6 +11423,7 @@ export const definitions: DefinitionWithExtend[] = [
                     heatPercentageHour: {name: "heatPercentageHour", ID: 0x6033, type: Zcl.DataType.UINT8, max: 0xff},
                     motorTravelCalibration: {name: "motorTravelCalibration", ID: 0x6036, type: Zcl.DataType.BOOLEAN, write: true},
                     motorTravelCalibrationStatus: {name: "motorTravelCalibrationStatus", ID: 0x6037, type: Zcl.DataType.UINT8, max: 0xff},
+                    valveOpeningRatio: {name: "valveOpeningRatio", ID: 0x6040, type: Zcl.DataType.UINT8},
                 },
                 commands: {
                     readTemperatureControlHistory: {
@@ -11611,6 +11634,7 @@ export const definitions: DefinitionWithExtend[] = [
                 entityCategory: "config",
                 description: "Calibrates the valve travel range to ensure accurate opening and closing control.",
             }),
+            withConditionalExpose(sonoffExtend.trvValveOpening(), featureGates.trvzbt_support_valve_opening),
             sonoffExtend.motorTravelCalibrationStatus(),
             sonoffExtend.trvzbtBluetoothPairing(),
             sonoffExtend.trvzbtTemperatureControlHistory(),
@@ -12247,26 +12271,7 @@ export const definitions: DefinitionWithExtend[] = [
                 entityCategory: "config",
                 description: "Calibrates the valve travel range to ensure accurate opening and closing control.",
             }),
-            m.numeric<"customSonoffTrvzbt", SonoffTrvzbt>({
-                name: "valve_opening",
-                cluster: "customSonoffTrvzbt",
-                attribute: "valveOpeningRatio",
-                entityCategory: "diagnostic",
-                description: "Current valve opening percentage.",
-                valueMin: 0,
-                valueMax: 100,
-                unit: "%",
-                access: "STATE_GET",
-                fzConvert: (model, msg) => {
-                    const opening = msg.data.valveOpeningRatio;
-                    // Herdsman decodes the reserved UINT8 value 0xff as NaN.
-                    if (typeof opening !== "number" || Number.isNaN(opening) || opening < 0 || opening > 100) {
-                        return;
-                    }
-
-                    return {valve_opening: opening};
-                },
-            }),
+            sonoffExtend.trvValveOpening(),
             // The device configure function reads these switches only on supported firmware.
             withConditionalExpose(
                 {

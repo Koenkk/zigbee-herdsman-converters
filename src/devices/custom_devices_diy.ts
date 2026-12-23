@@ -1518,6 +1518,7 @@ interface ZBeePanelOptions {
     layouts: readonly string[];
     hasCustomImage: boolean;
     maxCustomImageBytes?: number;
+    hasInlineIcons?: boolean;
 }
 
 function zbeeResolveIcon(val: unknown, maxIconId: number): number {
@@ -1568,8 +1569,16 @@ function zbeeEncodeInlineIcons(str: string, maxIconId: number): Buffer {
     }
     return Buffer.from(out);
 }
-
-function zbeeDecodeInlineIcons(raw: unknown): string {
+function zbeeDecodeInlineIcons(raw: unknown, hasInlineIcons = true): string {
+    if (!hasInlineIcons) {
+        if (typeof raw === "string") {
+            return raw;
+        }
+        if (Buffer.isBuffer(raw) || Array.isArray(raw)) {
+            return Buffer.from(raw).toString("utf8");
+        }
+        return "";
+    }
     if (typeof raw === "string") {
         let out = "";
         for (let i = 0; i < raw.length; i++) {
@@ -1607,7 +1616,7 @@ function zbeeDecodeInlineIcons(raw: unknown): string {
     return "";
 }
 
-function zbeeEncodeLine(val: unknown, maxTextBytes: number, maxIconId: number): string {
+function zbeeEncodeLine(val: unknown, maxTextBytes: number, maxIconId: number, hasInlineIcons = true): string {
     if (Array.isArray(val)) {
         const pts = val.slice(0, 44).map((v) => {
             const n = Math.max(0, Math.min(92, Math.round(Number(v) || 0)));
@@ -1615,18 +1624,19 @@ function zbeeEncodeLine(val: unknown, maxTextBytes: number, maxIconId: number): 
         });
         return pts.join("");
     }
-    const buf = zbeeEncodeInlineIcons(String(val ?? ""), maxIconId);
+    const text = String(val ?? "");
+    const buf = hasInlineIcons ? zbeeEncodeInlineIcons(text, maxIconId) : Buffer.from(text, "utf8");
     if (buf.length <= maxTextBytes) {
-        return buf.toString("latin1");
+        return buf.toString("utf8");
     }
     let end = maxTextBytes;
     while (end > 0 && (buf[end] & 0xc0) === 0x80) {
         end--;
     }
-    if (end >= 2 && buf[end - 1] === 0x1c) {
+    if (hasInlineIcons && end >= 2 && buf[end - 1] === 0x1c) {
         end--;
     }
-    return buf.subarray(0, end).toString("latin1");
+    return buf.subarray(0, end).toString("utf8");
 }
 
 function zbeeCrc32(buf: Buffer): number {
@@ -1685,6 +1695,7 @@ function zbeeParseCustomImage(val: unknown, maxCustomImageBytes: number): {bytes
 }
 
 function zbeePanelExtend(opts: ZBeePanelOptions): ModernExtend {
+    const hasInlineIcons = opts.hasInlineIcons !== false;
     const iconList = ZBEE_ICON_NAMES.slice(0, opts.maxIconId + 1);
     const maxImgBytes = opts.maxCustomImageBytes ?? ZBEE_IMG_DEFAULT_MAX_PAYLOAD;
     const panelKeys = [
@@ -1707,10 +1718,10 @@ function zbeePanelExtend(opts: ZBeePanelOptions): ModernExtend {
         convert: (_model, msg) => {
             const payload: KeyValue = {};
             const d = msg.data;
-            if (d.line1 !== undefined) payload.line1 = zbeeDecodeInlineIcons(d.line1);
-            if (d.line2 !== undefined) payload.line2 = zbeeDecodeInlineIcons(d.line2);
-            if (d.line3 !== undefined) payload.line3 = zbeeDecodeInlineIcons(d.line3);
-            if (d.line4 !== undefined) payload.line4 = zbeeDecodeInlineIcons(d.line4);
+            if (d.line1 !== undefined) payload.line1 = zbeeDecodeInlineIcons(d.line1, hasInlineIcons);
+            if (d.line2 !== undefined) payload.line2 = zbeeDecodeInlineIcons(d.line2, hasInlineIcons);
+            if (d.line3 !== undefined) payload.line3 = zbeeDecodeInlineIcons(d.line3, hasInlineIcons);
+            if (d.line4 !== undefined) payload.line4 = zbeeDecodeInlineIcons(d.line4, hasInlineIcons);
             if (d.accent !== undefined) payload.accent = ZBEE_ACCENT_REV[Number(d.accent)] ?? "normal";
             if (d.invert !== undefined) payload.invert = Boolean(d.invert);
             if (d.icon !== undefined) payload.icon = iconList[Number(d.icon)] ?? "none";
@@ -1747,9 +1758,9 @@ function zbeePanelExtend(opts: ZBeePanelOptions): ModernExtend {
             for (const lk of ["line1", "line2", "line3", "line4"] as const) {
                 if (msg[lk] !== undefined) {
                     const lineLimit = lk === "line1" ? (opts.maxLine1Bytes ?? opts.maxTextBytes) : opts.maxTextBytes;
-                    const encoded = zbeeEncodeLine(msg[lk], lineLimit, opts.maxIconId);
+                    const encoded = zbeeEncodeLine(msg[lk], lineLimit, opts.maxIconId, hasInlineIcons);
                     writes[lk] = encoded;
-                    state[lk] = zbeeDecodeInlineIcons(encoded);
+                    state[lk] = zbeeDecodeInlineIcons(encoded, hasInlineIcons);
                 }
             }
             if (msg.accent !== undefined) {
@@ -1823,7 +1834,8 @@ function zbeePanelExtend(opts: ZBeePanelOptions): ModernExtend {
             for (const attrKey of Object.keys(writes) as (keyof ZBeePanelCluster["attributes"])[]) {
                 const attrVal = writes[attrKey];
                 if (attrVal === undefined) continue;
-                const estBytes = typeof attrVal === "string" ? 4 + attrVal.length : 4;
+                const nonStrBytes = attrKey === "icon" ? 5 : 4;
+                const estBytes = typeof attrVal === "string" ? 4 + Buffer.byteLength(attrVal, "utf8") : nonStrBytes;
                 if (curBytes > 0 && curBytes + estBytes > opts.maxWriteBytes) {
                     await entity.write<typeof ZBEE_CLUSTER, ZBeePanelCluster>(ZBEE_CLUSTER, curBatch);
                     curBatch = {};
@@ -1963,10 +1975,12 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [
             zbeePanelExtend({
                 maxTextBytes: 108,
+                maxLine1Bytes: 106,
                 maxWriteBytes: 48,
                 maxIconId: 24,
                 layouts: ["classic", "sensor", "alert", "qr", "chart"],
                 hasCustomImage: false,
+                hasInlineIcons: false,
             }),
         ],
     },
