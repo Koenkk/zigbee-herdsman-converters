@@ -496,10 +496,11 @@ export const definitions: DefinitionWithExtend[] = [
     },
     {
         // The older TS011F D1Z/D2Z variant uses standard Zigbee clusters instead of Tuya datapoints.
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE204_vfnf7zhq"]),
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE204_vfnf7zhq", "_TZE204_zxst6zh2"]),
         model: "D1Z",
         vendor: "Nous",
         description: "DIN rail smart switch with power monitoring",
+        whiteLabel: [tuya.whitelabel("Nous", "D3Z", "DIN rail smart switch with power monitoring", ["_TZE204_zxst6zh2"])],
         extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnConfigure: true})],
         exposes: [
             te.switch(),
