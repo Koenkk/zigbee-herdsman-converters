@@ -540,6 +540,28 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         ota: true,
     },
+    {
+        // TS0201 with LCD (manufacturer "Wing") with ZigbeeTLc firmware
+        // https://pvvx.github.io/TS0201_TZ3000_dnpd6ayp/
+        // Reports the same model ID as the Tuya TS0201 boards without display, so match on the manufacturer name.
+        fingerprint: [{modelID: "TS0201-z", manufacturerName: "Wing"}],
+        model: "TS0201-Wing-z",
+        vendor: "Tuya",
+        description: "Temperature & humidity sensor with LCD (pvvx/ZigbeeTLc)",
+        extend: [
+            m.temperature({reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10}}),
+            m.humidity(),
+            extend.enableDisplay,
+            extend.temperatureDisplayMode,
+            extend.temperatureCalibration,
+            extend.humidityCalibration,
+            extend.measurementInterval,
+            m.battery({
+                voltage: true,
+            }),
+        ],
+        ota: true,
+    },
     /*
         ZigbeeTLc devices supporting:
         - Temperature (+calibration)
