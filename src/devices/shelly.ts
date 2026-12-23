@@ -970,6 +970,7 @@ const shellyModernExtend = {
                   endpoints: {sw1: 2, sw2: 3},
                   inModeValues: ["momentary", "follow", "flip", "detached", "cycle", "activate"],
                   validateSwitchType: false,
+                  invertInput: false,
                   descriptionPrefix: "Switch input mode.",
               }
             : features.includes("2PMSwitchInputMode")
@@ -977,6 +978,7 @@ const shellyModernExtend = {
                     endpoints: {sw1: 3, sw2: 4},
                     inModeValues: ["momentary", "follow", "flip", "detached", "cycle", "activate"],
                     validateSwitchType: false,
+                    invertInput: false,
                     descriptionPrefix: "Switch input mode.",
                 }
               : features.includes("2LInputMode")
@@ -984,6 +986,7 @@ const shellyModernExtend = {
                       endpoints: {sw1: 3, sw2: 4},
                       inModeValues: ["momentary", "follow", "flip", "detached", "activate"],
                       validateSwitchType: true,
+                      invertInput: true,
                       descriptionPrefix: "Switch input mode ('detached', 'flip', and 'momentary' require power_on_behavior != 'match_input').",
                   }
                 : undefined;
@@ -1385,13 +1388,22 @@ const shellyModernExtend = {
         if (twoInputModeConfig) {
             exposes.push((device: Zh.Device | DummyDevice, _options: KeyValue) => {
                 if (utils.isDummyDevice(device) || !device.getEndpoint(SHELLY_ENDPOINT_ID)) return [];
-                return Object.keys(shellySwitchInputEndpoints(device, twoInputModeConfig.endpoints)).map((endpoint) =>
+                return Object.keys(shellySwitchInputEndpoints(device, twoInputModeConfig.endpoints)).flatMap((endpoint) => [
                     e
                         .enum("switch_mode", ea.STATE_SET, twoInputModeConfig.inModeValues)
                         .withDescription(`${twoInputModeConfig.descriptionPrefix} ${WRITE_ONLY}`)
                         .withCategory("config")
                         .withEndpoint(endpoint),
-                );
+                    ...(twoInputModeConfig.invertInput
+                        ? [
+                              e
+                                  .binary("invert_input", ea.STATE_SET, true, false)
+                                  .withDescription(`Invert the switch input state. ${WRITE_ONLY}`)
+                                  .withCategory("config")
+                                  .withEndpoint(endpoint),
+                          ]
+                        : []),
+                ]);
             });
             toZigbee.push({
                 key: ["switch_mode"],
@@ -1415,6 +1427,17 @@ const shellyModernExtend = {
                     return {state: {switch_mode: value}};
                 },
             });
+            if (twoInputModeConfig.invertInput) {
+                toZigbee.push({
+                    key: ["invert_input"],
+                    convertSet: async (entity, key, value, meta) => {
+                        const switchId = meta.endpoint_name === "sw1" ? 0 : 1;
+                        const ep = getRPCEndpoint(entity);
+                        await rpcSend(ep, "Input.SetConfig", {id: switchId, config: {invert: value === true}});
+                        return {state: {invert_input: value === true}};
+                    },
+                });
+            }
         }
         if (featureOnePMInputMode) {
             const inModeValues = ["momentary", "follow", "flip", "detached", "cycle", "activate"];
