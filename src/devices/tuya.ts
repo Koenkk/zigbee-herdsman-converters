@@ -33368,4 +33368,19 @@ export const definitions: DefinitionWithExtend[] = [
             ],
         },
     },
+    {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE204_hi5qczzt", "_TZE200_hi5qczzt"]),
+        model: "MD-2105R-ZB",
+        vendor: "Meian",
+        description: "Smoke detector",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [e.smoke(), e.battery_low(), tuya.exposes.selfTestResult()],
+        meta: {
+            tuyaDatapoints: [
+                [1, "smoke", tuya.valueConverter.trueFalse0],
+                [9, "self_test_result", tuya.valueConverter.selfTestResult],
+                [14, "battery_low", tuya.valueConverter.trueFalse0],
+            ],
+        },
+    },
 ];
