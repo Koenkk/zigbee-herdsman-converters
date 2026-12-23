@@ -157,10 +157,12 @@ const extend = {
         name: "measurement_interval",
         cluster: "hvacUserInterfaceCfg",
         attribute: {ID: 0x0107, type: Zcl.DataType.UINT8},
-        description: "Configure sensor measurement interval (default 10 seconds).",
+        // Firmware >= 0.1.3.8 accepts 3 s up to READ_SENSOR_TIMER_MAX_SEC (60 s on the T/H boards)
+        // and resets larger values to the default.
+        description: "Configure sensor measurement interval (default 20 seconds).",
         unit: "s",
         valueMin: 3,
-        valueMax: 255,
+        valueMax: 60,
     }),
 };
 
