@@ -380,16 +380,6 @@ describe("utils", () => {
             expect(hasAlreadyProcessedMessage(msg, dupModel)).toBe(false);
             expect(hasAlreadyProcessedMessage(msg, dupModel)).toBe(false);
         });
-
-        it("detects duplicates within a custom TTL and expires after it", () => {
-            vi.useFakeTimers();
-            const msg = makeMsg(41, nextAddr());
-            expect(hasAlreadyProcessedMessage(msg, model, undefined, undefined, 600_000)).toBe(false);
-            vi.advanceTimersByTime(200_000);
-            expect(hasAlreadyProcessedMessage(msg, model, undefined, undefined, 600_000)).toBe(true);
-            vi.advanceTimersByTime(400_001);
-            expect(hasAlreadyProcessedMessage(msg, model, undefined, undefined, 600_000)).toBe(false);
-        });
     });
 
     describe("saveSceneState", () => {

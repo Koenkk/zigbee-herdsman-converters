@@ -103,14 +103,11 @@ export function mapNumberRange(value: number, fromLow: number, fromHigh: number,
     return precisionRound(mappedValue, precision);
 }
 
-// Green Power frames may be relayed late by a second proxy/router, so deduplicate over a longer window (Koenkk/zigbee2mqtt#33661).
-export const GP_DEDUP_TTL = 600_000;
-
 /** Maps transaction IDs with expiry by key (usually device+endpoint) */
 const transactionStore = new Map<string, Map<number, number>>();
 
 // biome-ignore lint/suspicious/noExplicitAny: generic
-export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model: Definition, id?: number, key?: string, ttl = 10_000) {
+export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model: Definition, id?: number, key?: string) {
     if (model.meta?.publishDuplicateTransaction) {
         return false;
     }
@@ -157,7 +154,7 @@ export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model
         }
     }
 
-    entries.set(currentId, now + ttl);
+    entries.set(currentId, now + 10_000);
 
     return false;
 }
