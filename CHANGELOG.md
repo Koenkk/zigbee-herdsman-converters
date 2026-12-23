@@ -1,5 +1,47 @@
 # Changelog
 
+## [26.146.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.145.0...v26.146.0) (2026-12-23)
+
+
+### Features
+
+* **add:** CD-M15D ([#14233](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14233)) ([92dd194](https://github.com/Koenkk/zigbee-herdsman-converters/commit/92dd194f91939ef3fa0eb641ea380662a7d38ad9))
+* **add:** HW.V1.SBC, HW.V1.DSC ([#14242](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14242)) ([6ab0461](https://github.com/Koenkk/zigbee-herdsman-converters/commit/6ab04614e9775a74485fd25de0511255588553a2))
+* **add:** MD-2105R-ZB ([#14207](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14207)) ([ea29b93](https://github.com/Koenkk/zigbee-herdsman-converters/commit/ea29b939291c7793e65bb355f00916b382c1d43e))
+* **add:** OFL 250 C, OFL 290 C ([#14239](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14239)) ([541f995](https://github.com/Koenkk/zigbee-herdsman-converters/commit/541f995ec430ecc2b0486c8f903e7c2601de7a10))
+* **add:** S4SW-0A2X4EUL ([#14254](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14254)) ([c4dbad1](https://github.com/Koenkk/zigbee-herdsman-converters/commit/c4dbad1b72c0df041567144bcdf45cef4b713284))
+* **add:** SBDV-00301, SBDV-00302 ([#13960](https://github.com/Koenkk/zigbee-herdsman-converters/issues/13960)) ([1690ec3](https://github.com/Koenkk/zigbee-herdsman-converters/commit/1690ec387bef5421303d3e953cdd9d699b01b948))
+* **add:** STH2Z ([#14181](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14181)) ([ab24426](https://github.com/Koenkk/zigbee-herdsman-converters/commit/ab24426adced37a93b40227e2bbce95669e4c658))
+* **add:** TH03-z, TH03-ZBPS-z, KCTW1Z-z, TY0201-z, ZY-ZTH01-z, CB3S-z ([#14247](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14247)) ([9c57a12](https://github.com/Koenkk/zigbee-herdsman-converters/commit/9c57a12ca9d83435a73df5961b235911af0eeb72))
+* **add:** TS0201-Wing-z ([#14248](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14248)) ([755ecac](https://github.com/Koenkk/zigbee-herdsman-converters/commit/755ecac2ae24da7611a588be092550e92e3b1bdd))
+* **add:** TS202PIR2-z, TS202PIR3-z, ZG-204Z-z ([#14051](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14051)) ([347dee5](https://github.com/Koenkk/zigbee-herdsman-converters/commit/347dee5bf45e0925f6420cb3d28fd82fa05b0845))
+* **add:** YMZB-100 ([#14157](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14157)) ([5b2b4ba](https://github.com/Koenkk/zigbee-herdsman-converters/commit/5b2b4ba03a84eec2528d546b36697e1c766901bc))
+* **add:** ZBee350, ZBee420 ([#14238](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14238)) ([a07c600](https://github.com/Koenkk/zigbee-herdsman-converters/commit/a07c6001b75a210858efbd3cee93be38eab9fdb3))
+* **add:** ZG-223Z-z ([#14249](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14249)) ([daba1ed](https://github.com/Koenkk/zigbee-herdsman-converters/commit/daba1edffee9819a02c6b31d9ffefc9ca42a1de8))
+* SONOFF TRV-ZBT: expose `valve_opening` on firmware 1.1.6 and later ([#14235](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14235)) ([75d109f](https://github.com/Koenkk/zigbee-herdsman-converters/commit/75d109f8fb8ac7ded7856e6b964603176419bd08))
+* Tongou TO-Q-SY2-163JZT: expose `backlight_mode` ([#14216](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14216)) ([9f5a39a](https://github.com/Koenkk/zigbee-herdsman-converters/commit/9f5a39af3f8e5ad1936107a8ede8b6768f014493))
+* Tuya QS-Zigbee-SEC02-U: expose `indicator_mode` ([#14217](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14217)) ([ce6818e](https://github.com/Koenkk/zigbee-herdsman-converters/commit/ce6818ec7f610a97cdc3be6a2c0e021c91b1f9d2))
+* ZigbeeTLc ZG-204ZS-z: expose `radar_enable` and illuminance settings ([#14246](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14246)) ([065bde0](https://github.com/Koenkk/zigbee-herdsman-converters/commit/065bde0dafec95de5ac988fc3227f1bcd43bcf05))
+* ZigbeeTLc ZG-204ZV-z, ZG-204ZV1-z, ZG-204ZV2-z and ZG-204ZV2-TH-z: expose illuminance, calibration and measurement interval settings ([#14245](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14245)) ([4e0b270](https://github.com/Koenkk/zigbee-herdsman-converters/commit/4e0b2700c38041b19dce2bf086b032bf56ea515e))
+
+
+### Bug Fixes
+
+* Atlantic Group GW003-AS-IN-TE-FC: report quiet mode changes made with the remote ([#14224](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14224)) ([4a6f211](https://github.com/Koenkk/zigbee-herdsman-converters/commit/4a6f2112cd24db41eaeb123d0aa129d1f6ca193e))
+* **detect:** Detect `_TZE204_zxst6zh2` as Nous D3Z ([#14244](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14244)) ([f6c5958](https://github.com/Koenkk/zigbee-herdsman-converters/commit/f6c59581d750e71062723fee51d7ba6acdefd79a))
+* **detect:** Detect `929003810101_01`, `929003810101_02` and `929003810101_03` as Philips 5063330P7 ([#14236](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14236)) ([2a6fcbc](https://github.com/Koenkk/zigbee-herdsman-converters/commit/2a6fcbc82dab576fd389acdff1085460cb71a4ed))
+* **detect:** Detect `HS1ZT` as Heiman HS1ZT ([#14252](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14252)) ([ad10e25](https://github.com/Koenkk/zigbee-herdsman-converters/commit/ad10e25e13e48f444f4f9321b7ab40b8fbd6267f))
+* **detect:** Detect `ZD2-EN` as IMOU ZD2-EN ([#14219](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14219)) ([7c24c52](https://github.com/Koenkk/zigbee-herdsman-converters/commit/7c24c52202229abd221c6a049779756c771a5611))
+* IKEA L2207: fix color temperature range ([#14243](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14243)) ([2bac5eb](https://github.com/Koenkk/zigbee-herdsman-converters/commit/2bac5eb9b342ee84d709d4a415c09738b5d8fdf2))
+* Philips Hue: keep brightness when setting an effect ([#14253](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14253)) ([aa534c5](https://github.com/Koenkk/zigbee-herdsman-converters/commit/aa534c5975d57b14258e0273ce9c3133c7d7df8a))
+* ZBee154: fix non-ASCII text and QR code display ([#14241](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14241)) ([9cfdb21](https://github.com/Koenkk/zigbee-herdsman-converters/commit/9cfdb21ad73c46fca7a91b28034f1fb00d2ad676))
+* ZigbeeTLc: report `measurement_interval` range and default correctly ([#14250](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14250)) ([7ca54a1](https://github.com/Koenkk/zigbee-herdsman-converters/commit/7ca54a1d213d00de79b347f3b633c6e4090ac4d4))
+
+
+### Reverts
+
+* Green Power: remove 600s deduplication window ([#14226](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14226)) ([#14237](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14237)) ([ce5e76c](https://github.com/Koenkk/zigbee-herdsman-converters/commit/ce5e76c806c66b4d7acc30b2ad1f420f25aa4e2d))
+
 ## [26.145.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.144.0...v26.145.0) (2026-12-21)
 
 
