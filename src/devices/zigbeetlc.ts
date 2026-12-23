@@ -65,7 +65,9 @@ const extend = {
         description: "Blink the LED on motion detection. LED feedback for button presses, pairing and identify is not affected. Firmware default ON.",
     }),
     // Illuminance Level Sensing cluster (0x0401) settings of the ZigbeeTLc boards with a light sensor
-    illuminanceLevel: (): ModernExtend[] => [
+    illuminanceLevel: (
+        thresholdDescription = 'On motion, "on" is only sent if the illuminance is not above this, 0 disables the check',
+    ): ModernExtend[] => [
         m.enumLookup({
             name: "light_level",
             cluster: "msIlluminanceLevelSensing",
@@ -84,7 +86,7 @@ const extend = {
             valueMax: 3576000,
             access: "ALL",
             entityCategory: "config",
-            description: 'On motion, "on" is only sent if the illuminance is not above this, 0 disables the check',
+            description: thresholdDescription,
         }),
         m.numeric({
             name: "illuminance_offset",
@@ -328,6 +330,85 @@ const zg204zvTemperatureHumidity = [
         unit: "s",
         valueMin: 3,
         valueMax: 40,
+    }),
+];
+
+// HOBEIAN ZG-223Z with pvvx/ZigbeeTLc: rain detection with the Dehumidification Control cluster (0x0203).
+// The firmware reports the wetness of the rain sensor plate as Relative Humidity and switches dehumidCooling
+// between 0 (dry) and dehumidMaxCool (rain) using rhDehumidSetpoint and dehumidHysteresis.
+// dehumidLockout = 1 enables sending On/Off commands to bound devices on rain changes.
+const zg223zRain: ModernExtend[] = [
+    m.humidity({
+        name: "rain_level",
+        label: "Rain level",
+        description: "Wetness of the rain sensor plate",
+        reporting: {min: "10_SECONDS", max: "1_HOUR", change: 100},
+    }),
+    {
+        isModernExtend: true,
+        exposes: [e.binary("rain", ea.STATE_GET, true, false).withDescription("Indicates whether rain is detected")],
+        fromZigbee: [
+            {
+                cluster: "hvacDehumidificationCtrl",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options, meta) => {
+                    if (msg.data.dehumidCooling !== undefined) {
+                        return {rain: msg.data.dehumidCooling > 0};
+                    }
+                },
+            },
+        ],
+        toZigbee: [
+            {
+                key: ["rain"],
+                convertGet: async (entity, key, meta) => {
+                    await entity.read("hvacDehumidificationCtrl", ["dehumidCooling"]);
+                },
+            },
+        ],
+        configure: [
+            m.setupConfigureForBinding("hvacDehumidificationCtrl", "input"),
+            m.setupConfigureForReporting("hvacDehumidificationCtrl", "dehumidCooling", {
+                config: {min: "MIN", max: "1_HOUR", change: 1},
+                access: ea.STATE_GET,
+            }),
+        ],
+    },
+    m.numeric({
+        name: "rain_threshold",
+        label: "Rain threshold",
+        cluster: "hvacDehumidificationCtrl",
+        attribute: "rhDehumidSetpoint",
+        unit: "%",
+        valueMin: 30,
+        valueMax: 100,
+        access: "ALL",
+        entityCategory: "config",
+        description: "Rain level at which rain is detected. Firmware default 50%.",
+    }),
+    m.numeric({
+        name: "rain_hysteresis",
+        label: "Rain hysteresis",
+        cluster: "hvacDehumidificationCtrl",
+        attribute: "dehumidHysteresis",
+        unit: "%",
+        valueMin: 2,
+        valueMax: 20,
+        access: "ALL",
+        entityCategory: "config",
+        description: "Rain is detected above threshold + hysteresis and cleared below threshold - hysteresis. Firmware default 2%.",
+    }),
+    m.binary({
+        name: "rain_remote_control",
+        label: "Rain remote control",
+        valueOn: ["ON", 1],
+        valueOff: ["OFF", 0],
+        cluster: "hvacDehumidificationCtrl",
+        attribute: "dehumidLockout",
+        access: "ALL",
+        entityCategory: "config",
+        description:
+            'Send "on" to bound devices when rain is detected and "off" when it stops. OFF also disables rain detection. Firmware default OFF.',
     }),
 ];
 
@@ -919,6 +1000,47 @@ export const definitions: DefinitionWithExtend[] = [
             extend.temperatureCalibration,
             extend.humidityCalibration,
             extend.measurementInterval,
+        ],
+        ota: true,
+    },
+    {
+        // HOBEIAN ZG-223Z with ZigbeeTLc firmware
+        // https://pvvx.github.io/ZG-223Z/
+        zigbeeModel: ["ZG-223Z-z"],
+        model: "ZG-223Z-z",
+        vendor: "HOBEIAN",
+        description: "Rain and light sensor (pvvx/ZigbeeTLc)",
+        extend: [
+            m.battery({voltage: true}),
+            ...zg223zRain,
+            m.illuminance(),
+            ...extend.illuminanceLevel("Illuminance threshold for light_level, 0 disables the check"),
+            m.temperature({
+                description: "Temperature of the chip, not of the environment",
+                reporting: {min: "10_SECONDS", max: "1_HOUR", change: 10},
+            }),
+            extend.temperatureCalibration,
+            m.numeric({
+                name: "rain_level_calibration",
+                cluster: "hvacUserInterfaceCfg",
+                attribute: {ID: 0x0101, type: Zcl.DataType.INT16},
+                description: "Offset to add/subtract to the reported rain level (default 0%).",
+                unit: "%",
+                valueMin: -50.0,
+                valueMax: 50.0,
+                valueStep: 0.01,
+                scale: 100,
+            }),
+            m.numeric({
+                name: "measurement_interval",
+                cluster: "hvacUserInterfaceCfg",
+                attribute: {ID: 0x0107, type: Zcl.DataType.UINT8},
+                description: "Configure sensor measurement interval (default 30 seconds).",
+                unit: "s",
+                valueMin: 3,
+                valueMax: 60,
+            }),
+            m.commandsOnOff(),
         ],
         ota: true,
     },
