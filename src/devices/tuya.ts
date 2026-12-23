@@ -19086,6 +19086,7 @@ export const definitions: DefinitionWithExtend[] = [
                 electricalMeasurements: true,
                 electricalMeasurementsFzConverter: tuya.fz.TS011F_electrical_measurement,
                 powerOutageMemory: true,
+                backlightModeOffOn: (manufacturerName) => manufacturerName === "_TZ3000_cayepv1a",
                 indicatorMode: true,
                 onOffCountdown: true,
                 childLock: true,
