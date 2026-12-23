@@ -1243,6 +1243,34 @@ describe("SONOFF overload protection reports", () => {
     });
 });
 
+describe("SONOFF MINI-ZB2GS-L detach relay mode", () => {
+    it("uses the value from endpoint 1 only", async () => {
+        const device = mockDevice({modelID: "MINI-ZB2GS-L", endpoints: [{ID: 1}, {ID: 2}]});
+        const definition = await findByDevice(device);
+        const report = (endpointID: number, detachRelayMode2: number) => {
+            const message = {
+                type: "attributeReport",
+                cluster: "customClusterEwelink",
+                data: {detachRelayMode2},
+                device,
+                endpoint: device.getEndpoint(endpointID),
+            } as unknown as Fz.Message;
+            for (const converter of definition.fromZigbee) {
+                if (converter.cluster !== message.cluster || !converter.type.includes(message.type)) continue;
+                const result = converter.convert(definition, message, vi.fn(), {}, {} as Fz.Meta);
+                if (result?.detach_relay_mode) return result.detach_relay_mode;
+            }
+        };
+
+        expect(report(1, 3)).toStrictEqual({
+            detach_relay_outlet1: "ENABLE",
+            detach_relay_outlet2: "ENABLE",
+            detach_relay_outlet3: "DISABLE",
+        });
+        expect(report(2, 0)).toBeUndefined();
+    });
+});
+
 describe("SONOFF TRV-ZBT battery voltage", () => {
     it("exposes battery voltage and configures voltage reporting", async () => {
         const device = mockDevice({modelID: "TRV-ZBT", endpoints: [{ID: 1, inputClusters: ["genPowerCfg", "hvacThermostat"]}]});
