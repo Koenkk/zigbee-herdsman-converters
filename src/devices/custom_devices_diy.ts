@@ -1673,6 +1673,21 @@ function zbeeParseCustomImage(val: unknown, maxCustomImageBytes: number): {bytes
     } else {
         throw new Error("custom_image must contain base64 string or byte array");
     }
+    if (bytes.length > 7 && bytes[0] === 0x5a && bytes[1] === 0x42) {
+        const hdrFmt = bytes[2];
+        if (hdrFmt !== 1 && hdrFmt !== 2) {
+            throw new Error(`Unsupported custom_image format ${hdrFmt} (expected 1 or 2)`);
+        }
+        const expectedCrc = bytes.readUInt32LE(3);
+        const payload = bytes.subarray(7);
+        if (payload.length === 0 || payload.length > maxCustomImageBytes) {
+            throw new Error(`custom_image payload size ${payload.length} outside 1..${maxCustomImageBytes}`);
+        }
+        if (zbeeCrc32(payload) >>> 0 !== expectedCrc) {
+            throw new Error("custom_image CRC32 mismatch");
+        }
+        return {bytes: payload, format: hdrFmt};
+    }
     if (bytes.length === 0 || bytes.length > maxCustomImageBytes) {
         throw new Error(`custom_image payload size ${bytes.length} outside 1..${maxCustomImageBytes}`);
     }
@@ -1865,6 +1880,7 @@ function zbeePanelExtend(opts: ZBeePanelOptions): ModernExtend {
         e.text("line2", ea.ALL),
         e.text("line3", ea.ALL),
         e.text("line4", ea.ALL),
+        ...(opts.hasCustomImage ? [e.text("custom_image", ea.SET)] : []),
         e.enum("accent", ea.ALL, ZBEE_ACCENT_REV),
         e.binary("invert", ea.ALL, true, false),
         e.enum("notify_led", ea.SET, Object.keys(ZBEE_LED_MAP)),
@@ -1972,7 +1988,7 @@ export const definitions: DefinitionWithExtend[] = [
         fingerprint: [{modelID: "ZBee213", manufacturerName: "steanlab"}],
         model: "ZBee213",
         vendor: "Custom devices (DiY)",
-        description: 'Hanshow 2.13" Stellar e-paper tag (ZBee213 Zigbee 3.0 firmware)',
+        description: 'Hanshow 2.13" Stellar / 2.3" Polaris Pro 230SQ-N e-paper tag (ZBee213 Zigbee 3.0 firmware)',
         ota: true,
         extend: [
             zbeePanelExtend({
@@ -1982,6 +1998,41 @@ export const definitions: DefinitionWithExtend[] = [
                 layouts: ["classic", "sensor", "alert", "qr", "chart", "custom", "dashboard"],
                 hasCustomImage: true,
                 maxCustomImageBytes: 12032,
+            }),
+        ],
+    },
+    {
+        fingerprint: [{modelID: "ZBee350", manufacturerName: "steanlab"}],
+        model: "ZBee350",
+        vendor: "Custom devices (DiY)",
+        description: 'Hanshow 3.5" Polaris Pro 350EQ-HN BWRY e-paper tag (ZBee350 Zigbee 3.0 firmware)',
+        ota: true,
+        extend: [
+            zbeePanelExtend({
+                maxTextBytes: 72,
+                maxLine1Bytes: 106,
+                maxWriteBytes: 58,
+                maxIconId: 32,
+                layouts: ["classic", "sensor", "alert", "qr", "chart", "custom", "dashboard"],
+                hasCustomImage: true,
+                maxCustomImageBytes: 20224,
+            }),
+        ],
+    },
+    {
+        fingerprint: [{modelID: "ZBee420", manufacturerName: "steanlab"}],
+        model: "ZBee420",
+        vendor: "Custom devices (DiY)",
+        description: 'Hanshow 4.2" Stellar BWR e-paper tag (ZBee420 Zigbee 3.0 firmware)',
+        ota: true,
+        extend: [
+            zbeePanelExtend({
+                maxTextBytes: 108,
+                maxWriteBytes: 58,
+                maxIconId: 32,
+                layouts: ["classic", "sensor", "alert", "qr", "chart", "custom", "dashboard"],
+                hasCustomImage: true,
+                maxCustomImageBytes: 16384,
             }),
         ],
     },
