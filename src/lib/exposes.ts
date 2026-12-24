@@ -944,6 +944,16 @@ export const options = {
         new Binary("cover_position_tilt_disable_report", access.SET, true, false).withDescription(
             `Do not publish set cover target position as a normal 'position' value (default false).`,
         ),
+    cover_position_min: () =>
+        new Numeric("cover_position_min", access.SET)
+            .withValueMin(0)
+            .withValueMax(10)
+            .withDescription("Reported position at which the cover is fully closed, for motors that stop short of 0% (default 0)."),
+    cover_position_max: () =>
+        new Numeric("cover_position_max", access.SET)
+            .withValueMin(90)
+            .withValueMax(100)
+            .withDescription("Reported position at which the cover is fully open, for motors that stop short of 100% (default 100)."),
     cover_position_percent_fix: () =>
         new Binary("cover_position_percent_fix", access.SET, true, false).withDescription(
             "Fixes inverted cover position values on affected modules when enabled (default false).",

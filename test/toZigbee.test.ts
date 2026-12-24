@@ -711,4 +711,53 @@ describe("toZigbee converters", () => {
             expect(result).toStrictEqual({state: {ac_louver_position: value}});
         });
     });
+
+    describe("cover_position_tilt", () => {
+        let device: ReturnType<typeof mockDevice>;
+        let mockMeta: Tz.Meta;
+
+        beforeEach(async () => {
+            vi.clearAllMocks();
+            device = mockDevice({modelID: "test_device", manufacturerName: "test_manufacturer", endpoints: [{ID: 1}]});
+            const definition = await zhc.findByDevice(device);
+            mockMeta = {
+                state: {},
+                device,
+                message: null,
+                mapped: definition,
+                options: {},
+                publish: null,
+                endpoint_name: null,
+            };
+        });
+
+        test("keeps 0 and 100 at full physical end-stops and scales intermediate values with cover_position_min/max", async () => {
+            mockMeta.options = {cover_position_min: 1, cover_position_max: 98};
+            const converter = zhc.toZigbee.cover_position_tilt;
+
+            await converter.convertSet(device.endpoints[0], "position", 0, mockMeta);
+            expect(device.endpoints[0].command).toHaveBeenLastCalledWith(
+                "closuresWindowCovering",
+                "goToLiftPercentage",
+                {percentageliftvalue: 100},
+                {},
+            );
+
+            await converter.convertSet(device.endpoints[0], "position", 100, mockMeta);
+            expect(device.endpoints[0].command).toHaveBeenLastCalledWith(
+                "closuresWindowCovering",
+                "goToLiftPercentage",
+                {percentageliftvalue: 0},
+                {},
+            );
+
+            await converter.convertSet(device.endpoints[0], "position", 50, mockMeta);
+            expect(device.endpoints[0].command).toHaveBeenLastCalledWith(
+                "closuresWindowCovering",
+                "goToLiftPercentage",
+                {percentageliftvalue: 50},
+                {},
+            );
+        });
+    });
 });
