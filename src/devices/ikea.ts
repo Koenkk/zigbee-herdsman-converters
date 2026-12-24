@@ -1,7 +1,6 @@
 import {Zcl} from "zigbee-herdsman";
 
 import {repInterval} from "../lib/constants";
-import type {ActionEvents} from "../lib/exposes";
 import {
     addCustomClusterManuSpecificIkeaAirPurifier,
     addCustomClusterManuSpecificIkeaMotionSensor,
@@ -45,21 +44,6 @@ const fzLocal = {
             return {contact: contactState === 0};
         },
     } satisfies Fz.Converter<65365, undefined, "raw">,
-};
-
-// Remotes with an on and an off button that dim while held
-const onOffDimmerActionEvents: ActionEvents = {
-    buttons: {
-        on: {label: "On", deviceClass: "button"},
-        off: {label: "Off", deviceClass: "button"},
-    },
-    actions: {
-        on: {button: "on", eventType: "single_press"},
-        brightness_move_up: {button: "on", eventType: "long_press_start"},
-        off: {button: "off", eventType: "single_press"},
-        brightness_move_down: {button: "off", eventType: "long_press_start"},
-        brightness_stop: {previousAction: {brightness_move_up: "on", brightness_move_down: "off"}, eventType: "long_press_end"},
-    },
 };
 
 export const definitions: DefinitionWithExtend[] = [
@@ -1092,14 +1076,20 @@ export const definitions: DefinitionWithExtend[] = [
             m.commandsLevelCtrl({commands: ["brightness_move_up", "brightness_move_down", "brightness_stop"], bind: false}),
             ikeaArrowClick({styrbar: true, bind: false}),
             ikeaBattery(),
+            // Only the dimmer holds end with `brightness_stop`, the arrow holds have their own release
             m.actionEvents({
                 buttons: {
-                    ...onOffDimmerActionEvents.buttons,
+                    on: {label: "On", deviceClass: "button"},
+                    off: {label: "Off", deviceClass: "button"},
                     arrow_left: {label: "Arrow left", deviceClass: "button"},
                     arrow_right: {label: "Arrow right", deviceClass: "button"},
                 },
                 actions: {
-                    ...onOffDimmerActionEvents.actions,
+                    on: {button: "on", eventType: "single_press"},
+                    brightness_move_up: {button: "on", eventType: "long_press_start"},
+                    off: {button: "off", eventType: "single_press"},
+                    brightness_move_down: {button: "off", eventType: "long_press_start"},
+                    brightness_stop: {previousAction: {brightness_move_up: "on", brightness_move_down: "off"}, eventType: "long_press_end"},
                     arrow_left_click: {button: "arrow_left", eventType: "single_press"},
                     arrow_left_hold: {button: "arrow_left", eventType: "long_press_start"},
                     arrow_left_release: {button: "arrow_left", eventType: "long_press_end"},
@@ -1124,7 +1114,6 @@ export const definitions: DefinitionWithExtend[] = [
             m.commandsOnOff({commands: ["on", "off"]}),
             m.commandsLevelCtrl({commands: ["brightness_move_up", "brightness_move_down", "brightness_stop"]}),
             ikeaBattery(),
-            m.actionEvents(onOffDimmerActionEvents),
         ],
         ota: true,
     },
@@ -1219,7 +1208,6 @@ export const definitions: DefinitionWithExtend[] = [
             m.commandsOnOff({commands: ["on", "off"]}),
             m.commandsLevelCtrl({commands: ["brightness_move_up", "brightness_move_down", "brightness_stop"]}),
             m.battery({voltage: true, voltageReporting: true}),
-            m.actionEvents(onOffDimmerActionEvents),
         ],
         ota: true,
     },

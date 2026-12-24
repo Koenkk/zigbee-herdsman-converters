@@ -1,7 +1,9 @@
 import {describe, expect, it} from "vitest";
 import {definitions as ikeaDefinitions} from "../src/devices/ikea";
+import baseDefinitions from "../src/devices/index";
 import {prepareDefinition} from "../src/index";
-import {type ActionEvents, type Enum, presets} from "../src/lib/exposes";
+import {deriveActionEvents} from "../src/lib/actionEvents";
+import {type ActionEvents, type Enum, presets, validateActionEvents} from "../src/lib/exposes";
 import {actionEvents} from "../src/lib/modernExtend";
 import type {DefinitionWithExtend, Expose, ModernExtend} from "../src/lib/types";
 
@@ -54,6 +56,149 @@ describe("Action events", () => {
 
         expect(Object.keys(action.actionEvents.buttons)).toStrictEqual(buttons);
         expect(action.values.filter((value) => !(value in action.actionEvents.actions))).toStrictEqual(unmapped);
+    });
+
+    it.each([
+        {
+            id: "numbered buttons",
+            values: ["1_single", "1_double", "1_hold", "2_single"],
+            expected: {
+                buttons: {"1": {label: "Button 1", deviceClass: "button"}, "2": {label: "Button 2", deviceClass: "button"}},
+                actions: {
+                    "1_single": {button: "1", eventType: "single_press"},
+                    "1_double": {button: "1", eventType: "multi_press", pressCount: 2},
+                    "1_hold": {button: "1", eventType: "long_press_start"},
+                    "2_single": {button: "2", eventType: "single_press"},
+                },
+            },
+        },
+        {
+            id: "gestures without a button",
+            values: ["single", "double", "triple", "hold", "release"],
+            expected: {
+                buttons: {button: {label: "Button", deviceClass: "button"}},
+                actions: {
+                    single: {button: "button", eventType: "single_press"},
+                    double: {button: "button", eventType: "multi_press", pressCount: 2},
+                    triple: {button: "button", eventType: "multi_press", pressCount: 3},
+                    hold: {button: "button", eventType: "long_press_start"},
+                    release: {button: "button", eventType: "long_press_end"},
+                },
+            },
+        },
+        {
+            id: "press and hold with releases",
+            values: ["on_press", "on_hold", "on_press_release", "on_hold_release"],
+            expected: {
+                buttons: {on: {label: "On", deviceClass: "button"}},
+                actions: {
+                    on_press: {button: "on", eventType: "press_start"},
+                    on_hold: {button: "on", eventType: "long_press_start"},
+                    on_press_release: {button: "on", eventType: "press_end"},
+                    on_hold_release: {button: "on", eventType: "long_press_end"},
+                },
+            },
+        },
+        {
+            id: "initial, short and long presses",
+            values: ["button_1_initial_press", "button_1_short_release", "button_1_long_press", "button_1_long_release", "button_1_double_press"],
+            expected: {
+                buttons: {button_1: {label: "Button 1", deviceClass: "button"}},
+                actions: {
+                    button_1_initial_press: {button: "button_1", eventType: "press_start"},
+                    button_1_short_release: {button: "button_1", eventType: "press_end"},
+                    button_1_long_press: {button: "button_1", eventType: "long_press_start"},
+                    button_1_long_release: {button: "button_1", eventType: "long_press_end"},
+                    button_1_double_press: {button: "button_1", eventType: "double"},
+                },
+            },
+        },
+        {
+            id: "gesture before the button",
+            values: ["single_up", "double_up", "hold_up", "hold_release_up"],
+            expected: {
+                buttons: {up: {label: "Up", deviceClass: "button"}},
+                actions: {
+                    single_up: {button: "up", eventType: "single_press"},
+                    double_up: {button: "up", eventType: "multi_press", pressCount: 2},
+                    hold_up: {button: "up", eventType: "long_press_start"},
+                    hold_release_up: {button: "up", eventType: "long_press_end"},
+                },
+            },
+        },
+        {
+            id: "bare button name as click",
+            values: ["toggle", "toggle_hold", "toggle_release"],
+            expected: {
+                buttons: {toggle: {label: "Toggle", deviceClass: "button"}},
+                actions: {
+                    toggle_hold: {button: "toggle", eventType: "long_press_start"},
+                    toggle_release: {button: "toggle", eventType: "long_press_end"},
+                    toggle: {button: "toggle", eventType: "single_press"},
+                },
+            },
+        },
+        {
+            id: "multi press without single press",
+            values: ["1_double", "1_hold"],
+            expected: {
+                buttons: {"1": {label: "Button 1", deviceClass: "button"}},
+                actions: {"1_double": {button: "1", eventType: "double"}, "1_hold": {button: "1", eventType: "long_press_start"}},
+            },
+        },
+        {
+            id: "button named action",
+            values: ["action_single"],
+            expected: {
+                buttons: {button_action: {label: "Button action", deviceClass: "button"}},
+                actions: {action_single: {button: "button_action", eventType: "single_press"}},
+            },
+        },
+        {
+            id: "dimmer stop without a hold",
+            values: ["on", "off", "brightness_stop"],
+            expected: {
+                buttons: {on: {label: "On", deviceClass: "button"}, off: {label: "Off", deviceClass: "button"}},
+                actions: {on: {button: "on", eventType: "single_press"}, off: {button: "off", eventType: "single_press"}},
+            },
+        },
+        {id: "unmatched values", values: ["scene_1", 1], expected: undefined},
+    ] satisfies {id: string; values: (string | number)[]; expected: ActionEvents | undefined}[])(
+        "derives the action events of $id",
+        ({values, expected}) => {
+            expect(deriveActionEvents(values)).toStrictEqual(expected);
+        },
+    );
+
+    it("derives action events for exposes of a function", () => {
+        const definition = prepareDefinition({
+            zigbeeModel: ["test"],
+            model: "test",
+            vendor: "test",
+            description: "test",
+            fromZigbee: [],
+            toZigbee: [],
+            exposes: () => [presets.action(["1_single"])],
+        });
+        const exposes = (definition.exposes as (device: {isDummyDevice: true}, options: object) => Expose[])({isDummyDevice: true}, {});
+
+        expect((exposes[0] as Enum).actionEvents.actions).toStrictEqual({"1_single": {button: "1", eventType: "single_press"}});
+    });
+
+    it("derives valid action events for all definitions", () => {
+        let derived = 0;
+        for (const baseDefinition of baseDefinitions) {
+            const definition = prepareDefinition(baseDefinition);
+            const exposes = typeof definition.exposes === "function" ? definition.exposes({isDummyDevice: true}, {}) : definition.exposes;
+            for (const expose of exposes) {
+                if (expose.name === "action" && (expose as Enum).actionEvents) {
+                    validateActionEvents((expose as Enum).values, (expose as Enum).actionEvents);
+                    derived++;
+                }
+            }
+        }
+
+        expect(derived).toBeGreaterThan(400);
     });
 
     it("accepts multi press, doorbell and motion action events", () => {

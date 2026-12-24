@@ -3,6 +3,7 @@ import {Zcl} from "zigbee-herdsman";
 import type {TFoundationPayload} from "zigbee-herdsman/dist/zspec/zcl/definition/clusters-types";
 import * as fromZigbee from "./converters/fromZigbee";
 import * as toZigbee from "./converters/toZigbee";
+import {deriveActionEvents} from "./lib/actionEvents";
 import * as exposesLib from "./lib/exposes";
 import {
     access,
@@ -428,8 +429,28 @@ function processExtensions(definition: DefinitionWithExtend): Definition {
     return {version: "0.0.0", ...definition};
 }
 
+// An explicit mapping from `m.actionEvents()` takes precedence over the derived one
+function addDerivedActionEvents(exposes: Expose[]): Expose[] {
+    for (const expose of exposes) {
+        if (expose instanceof EnumClass && expose.name === "action" && !expose.actionEvents) {
+            const actionEvents = deriveActionEvents(expose.values);
+            if (actionEvents) {
+                expose.withActionEvents(actionEvents);
+            }
+        }
+    }
+    return exposes;
+}
+
 export function prepareDefinition(definition: DefinitionWithExtend): Definition {
     const finalDefinition = processExtensions(definition);
+
+    if (Array.isArray(finalDefinition.exposes)) {
+        addDerivedActionEvents(finalDefinition.exposes);
+    } else {
+        const exposes = finalDefinition.exposes;
+        finalDefinition.exposes = (device, options) => addDerivedActionEvents(exposes(device, options));
+    }
 
     finalDefinition.toZigbee = [
         toZigbee.scene_store,
