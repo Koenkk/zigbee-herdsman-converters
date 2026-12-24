@@ -38,18 +38,19 @@ const AIR_KEYS: AirKey[] = ["freq", "trith", "absence_timeout", "radar_enable", 
 
 const AIR_DEFAULTS: Record<AirKey, number | boolean> = {
     freq: 0,
-    trith: 1,
-    absence_timeout: 30,
+    trith: 3,
+    absence_timeout: 180,
     radar_enable: true,
-    lx_interval: 10,
-    sht_interval: 30,
-    lx_thread1: 0,
-    lx_thread2: 1,
+    lx_interval: 30,
+    sht_interval: 60,
+    lx_thread1: 10,
+    lx_thread2: 100,
 };
 
 interface LinknlinkButtonAction {
     attributes: Record<string, never>;
-    commands: {
+    commands: Record<string, never>;
+    commandResponses: {
         buttonAction: {
             // biome-ignore lint/style/useNamingConvention: ZCL payload field
             action_id: number;
@@ -57,7 +58,6 @@ interface LinknlinkButtonAction {
             action_str: string;
         };
     };
-    commandResponses: never;
 }
 
 type LinknlinkAirConfigPayload = {
@@ -439,7 +439,12 @@ const tzLocal = {
             return {state: {[airKey]: next}};
         },
         convertGet: async (entity) => {
-            await entity.command<"linknlinkAirConfig", "getConfig", LinknlinkAirConfig>("linknlinkAirConfig", "getConfig", {}, MFC);
+            await entity.command<"linknlinkAirConfig", "getConfig", LinknlinkAirConfig>(
+                "linknlinkAirConfig",
+                "getConfig",
+                {},
+                {...MFC, disableDefaultResponse: true},
+            );
         },
     } satisfies Tz.Converter,
 };
@@ -490,6 +495,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "LinknLink",
         description: "Battery-powered mmWave presence multi-sensor",
         version: "0.0.1",
+        ota: true,
         fromZigbee: [
             fzLocal.legacy_button_toggle,
             fzLocal.legacy_button_on,
@@ -508,7 +514,8 @@ export const definitions: DefinitionWithExtend[] = [
                 ID: 0xfc01,
                 manufacturerCode: MANUFACTURER_CODE,
                 attributes: {},
-                commands: {
+                commands: {},
+                commandsResponse: {
                     buttonAction: {
                         ID: 0x00,
                         name: "buttonAction",
@@ -518,7 +525,6 @@ export const definitions: DefinitionWithExtend[] = [
                         ],
                     },
                 },
-                commandsResponse: {},
             }),
             m.deviceAddCustomCluster("linknlinkAirConfig", {
                 name: "linknlinkAirConfig",
@@ -555,6 +561,7 @@ export const definitions: DefinitionWithExtend[] = [
                     getConfig: {
                         ID: 0x02,
                         name: "getConfig",
+                        response: 0x82,
                         parameters: [],
                     },
                 },
@@ -609,15 +616,21 @@ export const definitions: DefinitionWithExtend[] = [
         configure: async (device) => {
             const ep = device.getEndpoint(1);
             if (!ep) return;
-            // Sleepy end device may answer on next poll / after a key press.
+            // Sleepy end device may answer on next poll / after a key press; do not
+            // stall modernExtend reporting configuration if getConfig misses this window.
             try {
-                await ep.command<"linknlinkAirConfig", "getConfig", LinknlinkAirConfig>("linknlinkAirConfig", "getConfig", {}, MFC);
+                await ep.command<"linknlinkAirConfig", "getConfig", LinknlinkAirConfig>(
+                    "linknlinkAirConfig",
+                    "getConfig",
+                    {},
+                    {...MFC, disableDefaultResponse: true, sendPolicy: "immediate"},
+                );
             } catch {
                 try {
                     await ep.read<"linknlinkAirConfig", LinknlinkAirConfig>(
                         "linknlinkAirConfig",
                         ["freq", "trith", "absenceTimeout", "radarEnable", "lxInterval", "shtInterval", "lxThread1", "lxThread2"],
-                        MFC,
+                        {...MFC, sendPolicy: "immediate"},
                     );
                 } catch {
                     // ignore
@@ -626,10 +639,18 @@ export const definitions: DefinitionWithExtend[] = [
         },
         onEvent: async (event) => {
             if (event.type !== "deviceAnnounce" && event.type !== "start") return;
-            const ep = event.data.device.getEndpoint(1);
+            const device = event.data.device;
+            // During initial join, configure() queries config after interview finishes.
+            if (event.type === "deviceAnnounce" && device.interviewState !== "SUCCESSFUL") return;
+            const ep = device.getEndpoint(1);
             if (!ep) return;
             try {
-                await ep.command<"linknlinkAirConfig", "getConfig", LinknlinkAirConfig>("linknlinkAirConfig", "getConfig", {}, MFC);
+                await ep.command<"linknlinkAirConfig", "getConfig", LinknlinkAirConfig>(
+                    "linknlinkAirConfig",
+                    "getConfig",
+                    {},
+                    {...MFC, disableDefaultResponse: true},
+                );
             } catch {
                 // sleepy devices may NAK until next poll
             }

@@ -293,9 +293,11 @@ const shellySwitchInputEndpoints = (device: Zh.Device | DummyDevice, endpoints: 
 };
 
 const shellySwitchInputExposes = (device: Zh.Device | DummyDevice, endpoints: Record<string, number>): Expose[] =>
-    Object.keys(shellySwitchInputEndpoints(device, endpoints)).map((endpoint) =>
-        e.enum("switch_type", ea.ALL, ["toggle", "momentary"]).withDescription("Switch input type").withCategory("config").withEndpoint(endpoint),
-    );
+    Object.entries(shellySwitchInputEndpoints(device, endpoints))
+        .filter(([, endpoint]) => utils.isDummyDevice(device) || device.getEndpoint(endpoint)?.supportsInputCluster("genOnOffSwitchCfg"))
+        .map(([endpoint]) =>
+            e.enum("switch_type", ea.ALL, ["toggle", "momentary"]).withDescription("Switch input type").withCategory("config").withEndpoint(endpoint),
+        );
 
 const shellyDeviceEndpoints = (endpoints: Record<string, number>): ModernExtend => ({
     meta: {multiEndpoint: true},
@@ -600,13 +602,13 @@ function calculateHeatStress(
     Rh: number | undefined,
     lux: number | undefined,
     windMs: number | undefined,
-    precipitation: number | undefined,
+    rainStatus: boolean | undefined,
 ): number | null {
     if (T === undefined) return null;
     const solar = (lux || 0) / 100;
     const base = T + solar / 100 + (Rh || 0) / 10;
     const cooled = base - (windMs || 0) / 2;
-    const adjusted = cooled - ((precipitation || 0) > 0 ? 3 : 0);
+    const adjusted = cooled - (rainStatus === true ? 3 : 0);
     const scaled = (adjusted - 18) / (42 - 18);
     const sigmoid = 1 / (1 + Math.E ** (-4 * (scaled - 0.5)));
     return Math.max(Math.round(sigmoid * 100), 0);
@@ -667,7 +669,7 @@ function calculatePressureTrend(meta: WS90Meta, pressure: number | undefined): n
     const now = Date.now();
     const history = meta.pressureHistory;
 
-    if (!history) {
+    if (!history || history.value < 300) {
         meta.pressureHistory = {value: pressure, time: now};
         return 0;
     }
@@ -787,7 +789,7 @@ function updateWS90CalculatedValues(device: Zh.Device, payload: {[key: string]: 
     const humidity = state.humidity as number | undefined;
     const windSpeed = state.wind_speed as number | undefined;
     const lux = state.illuminance as number | undefined;
-    const precip = state.precipitation as number | undefined;
+    const rainStatus = state.rain_status as boolean | undefined;
     const pressure = state.pressure as number | undefined;
 
     if (temp !== undefined && humidity !== undefined) {
@@ -797,7 +799,7 @@ function updateWS90CalculatedValues(device: Zh.Device, payload: {[key: string]: 
         const humidex = calculateHumidex(temp, humidity);
         if (humidex !== null) result.humidex = humidex;
 
-        const heatStress = calculateHeatStress(temp, humidity, lux, windSpeed, precip);
+        const heatStress = calculateHeatStress(temp, humidity, lux, windSpeed, rainStatus);
         if (heatStress !== null) result.heat_stress = heatStress;
     }
 
@@ -959,14 +961,35 @@ const shellyModernExtend = {
         const featureDev = features.includes("Dev");
         const featurePowerstripUI = features.includes("PowerstripUI");
         const featurePowerstripPowerOnBehavior = features.includes("PowerstripPowerOnBehavior");
-        // The two 2PM variants put their switch inputs on different endpoints: the cover on 2 and 3,
-        // the switch-mode device on 3 and 4, because there 1 and 2 are its two relays. A single
-        // shared mapping cannot serve both - it would read the second relay as the first input.
-        const twoPMInputEndpoints = features.includes("2PMCoverInputMode")
-            ? {sw1: 2, sw2: 3}
+        const featureTwoLPowerOnBehavior = features.includes("2LPowerOnBehavior");
+        // The two 2PM variants and the 2L put their switch inputs on different endpoints (cover on
+        // 2 and 3, switch-mode 2PM and 2L on 3 and 4 because 1 and 2 are the two relays) and the
+        // 2L rejects "cycle" in Switch.SetConfig.
+        const twoInputModeConfig = features.includes("2PMCoverInputMode")
+            ? {
+                  endpoints: {sw1: 2, sw2: 3},
+                  inModeValues: ["momentary", "follow", "flip", "detached", "cycle", "activate"],
+                  validateSwitchType: false,
+                  invertInput: false,
+                  descriptionPrefix: "Switch input mode.",
+              }
             : features.includes("2PMSwitchInputMode")
-              ? {sw1: 3, sw2: 4}
-              : undefined;
+              ? {
+                    endpoints: {sw1: 3, sw2: 4},
+                    inModeValues: ["momentary", "follow", "flip", "detached", "cycle", "activate"],
+                    validateSwitchType: false,
+                    invertInput: false,
+                    descriptionPrefix: "Switch input mode.",
+                }
+              : features.includes("2LInputMode")
+                ? {
+                      endpoints: {sw1: 3, sw2: 4},
+                      inModeValues: ["momentary", "follow", "flip", "detached", "activate"],
+                      validateSwitchType: true,
+                      invertInput: true,
+                      descriptionPrefix: "Switch input mode ('detached', 'flip', and 'momentary' require power_on_behavior != 'match_input').",
+                  }
+                : undefined;
         const featureOnePMInputMode = features.includes("1PMInputMode");
         const featureOneLInputMode = features.includes("1LInputMode");
         const featureCoverTiltAuto = features.includes("CoverTiltAuto");
@@ -1323,30 +1346,98 @@ const shellyModernExtend = {
                 },
             });
         }
+        if (featureTwoLPowerOnBehavior) {
+            const powerOnBehaviorValues = ["off", "on", "previous", "match_input"];
+            for (const channel of ["l1", "l2"]) {
+                exposes.push(
+                    e
+                        .enum("power_on_behavior", ea.STATE_SET, powerOnBehaviorValues)
+                        .withDescription(
+                            `Behavior of the relay after a power outage ('match_input' requires switch_type 'toggle' and switch_mode 'follow' or 'activate'). 'previous' restores the last known state. ${WRITE_ONLY}`,
+                        )
+                        .withCategory("config")
+                        .withEndpoint(channel),
+                );
+            }
+            toZigbee.push({
+                key: ["power_on_behavior"],
+                convertSet: async (entity, key, value, meta) => {
+                    utils.assertString(value, key);
+                    utils.assertString(meta.endpoint_name, "endpoint_name");
+                    utils.assertEndpoint(entity);
+                    const switchId = meta.endpoint_name === "l1" ? 0 : 1;
+                    if (value === "match_input") {
+                        const inputEp = entity.getDevice().getEndpoint(switchId === 0 ? 3 : 4);
+                        if (inputEp?.supportsInputCluster("genOnOffSwitchCfg")) {
+                            const result = await inputEp.read("genOnOffSwitchCfg", ["switchType"]);
+                            if (result?.switchType === 1) {
+                                throw new Error("Power-on behavior 'match_input' requires switch_type to be 'toggle'");
+                            }
+                        }
+                    }
+                    const ep = getRPCEndpoint(entity);
+                    const shellyValue = value === "previous" ? "restore_last" : value;
+                    await rpcSend(ep, "Switch.SetConfig", {id: switchId, config: {initial_state: shellyValue}});
+                    return {state: {power_on_behavior: value}};
+                },
+            });
+        }
         // switch_mode travels over the RPC cluster, which the firmware cannot answer over Zigbee
         // (see SHELLY_RPC_CAN_READ): no convertGet - a device query walks every converter that has
         // one regardless of the access flags - and the exposes say so instead of announcing GET.
-        if (twoPMInputEndpoints) {
-            const inModeValues = ["momentary", "follow", "flip", "detached", "cycle", "activate"];
+        if (twoInputModeConfig) {
             exposes.push((device: Zh.Device | DummyDevice, _options: KeyValue) => {
                 if (utils.isDummyDevice(device) || !device.getEndpoint(SHELLY_ENDPOINT_ID)) return [];
-                return Object.keys(shellySwitchInputEndpoints(device, twoPMInputEndpoints)).map((endpoint) =>
+                return Object.keys(shellySwitchInputEndpoints(device, twoInputModeConfig.endpoints)).flatMap((endpoint) => [
                     e
-                        .enum("switch_mode", ea.STATE_SET, inModeValues)
-                        .withDescription(`Switch input mode. ${WRITE_ONLY}`)
+                        .enum("switch_mode", ea.STATE_SET, twoInputModeConfig.inModeValues)
+                        .withDescription(`${twoInputModeConfig.descriptionPrefix} ${WRITE_ONLY}`)
                         .withCategory("config")
                         .withEndpoint(endpoint),
-                );
+                    ...(twoInputModeConfig.invertInput
+                        ? [
+                              e
+                                  .binary("invert_input", ea.STATE_SET, true, false)
+                                  .withDescription(`Invert the switch input state. ${WRITE_ONLY}`)
+                                  .withCategory("config")
+                                  .withEndpoint(endpoint),
+                          ]
+                        : []),
+                ]);
             });
             toZigbee.push({
                 key: ["switch_mode"],
                 convertSet: async (entity, key, value, meta) => {
                     const switchId = meta.endpoint_name === "sw1" ? 0 : 1;
+                    if (twoInputModeConfig.validateSwitchType) {
+                        utils.assertString(value, key);
+                        utils.assertEndpoint(entity);
+                        if (entity.supportsInputCluster("genOnOffSwitchCfg")) {
+                            const result = await entity.read("genOnOffSwitchCfg", ["switchType"]);
+                            if (value === "momentary" && result?.switchType === 0) {
+                                throw new Error("Switch mode 'momentary' requires switch_type to be 'momentary'");
+                            }
+                            if ((value === "follow" || value === "flip") && result?.switchType === 1) {
+                                throw new Error(`Switch mode '${value}' requires switch_type to be 'toggle'`);
+                            }
+                        }
+                    }
                     const ep = getRPCEndpoint(entity);
                     await rpcSend(ep, "Switch.SetConfig", {id: switchId, config: {in_mode: value}});
                     return {state: {switch_mode: value}};
                 },
             });
+            if (twoInputModeConfig.invertInput) {
+                toZigbee.push({
+                    key: ["invert_input"],
+                    convertSet: async (entity, key, value, meta) => {
+                        const switchId = meta.endpoint_name === "sw1" ? 0 : 1;
+                        const ep = getRPCEndpoint(entity);
+                        await rpcSend(ep, "Input.SetConfig", {id: switchId, config: {invert: value === true}});
+                        return {state: {invert_input: value === true}};
+                    },
+                });
+            }
         }
         if (featureOnePMInputMode) {
             const inModeValues = ["momentary", "follow", "flip", "detached", "cycle", "activate"];
@@ -1886,7 +1977,7 @@ const shellyModernExtend = {
                 type: ["attributeReport", "readResponse"],
                 convert: (model, msg, publish, options, meta) => {
                     if (msg.data.measuredValue !== undefined) {
-                        const pressure = msg.data.measuredValue / 10;
+                        const pressure = msg.data.measuredValue;
                         const calculated = updateWS90CalculatedValues(msg.device, {pressure});
                         return calculated; // Only calculated values; m.pressure() handles base pressure
                     }
@@ -1942,7 +2033,8 @@ const shellyModernExtend = {
                     // Calculate rain_rate (it's a calculated value, not a base sensor value)
                     const ws90Meta = getWS90Meta(msg.device);
                     const rainRate = calculateRainRate(ws90Meta, payload.precipitation as number | undefined);
-                    const rain_rate = rainRate !== null ? rainRate : 0;
+                    const prevRainRate = typeof ws90Meta.state?.rain_rate === "number" ? (ws90Meta.state.rain_rate as number) : 0;
+                    const rain_rate = rainRate !== null ? rainRate : prevRainRate;
 
                     // Update state with precipitation and rain_rate
                     const stateUpdate = {...payload, rain_rate};
@@ -3143,6 +3235,61 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
+        fingerprint: [{modelID: "2L", manufacturerName: "Shelly"}],
+        model: "S4SW-0A2X4EUL",
+        vendor: "Shelly",
+        description: "2L Gen4",
+        ota: true,
+        fromZigbee: [fzLocal.switch_inputs_events, fzLocal.switch_inputs_scene_events, fzLocal.momentary_toggle_binding, fzLocal.switch_input_type],
+        toZigbee: [tzLocal.momentary_toggle_binding, tzLocal.switch_input_type],
+        exposes: (device) => [
+            e.action([
+                "input_1_on",
+                "input_1_off",
+                "input_1_toggle",
+                "input_1_single",
+                "input_1_double",
+                "input_1_triple",
+                "input_1_hold",
+                "input_2_on",
+                "input_2_off",
+                "input_2_toggle",
+                "input_2_single",
+                "input_2_double",
+                "input_2_triple",
+                "input_2_hold",
+            ]),
+            ...shellySwitchInputExposes(device, {sw1: 3, sw2: 4}),
+            ...Object.entries(shellySwitchInputEndpoints(device, {sw1: 3, sw2: 4}))
+                .filter(([, endpoint]) => utils.isDummyDevice(device) || device.getEndpoint(endpoint)?.supportsInputCluster("genOnOffSwitchCfg"))
+                .map(([endpoint]) =>
+                    e
+                        .binary("momentary_toggle_binding", ea.ALL, "ON", "OFF")
+                        .withEndpoint(endpoint)
+                        .withDescription("Enable or disable toggle commands for a direct group binding with a momentary input")
+                        .withCategory("config"),
+                ),
+        ],
+        extend: [
+            shellyDeviceEndpoints({l1: 1, l2: 2, sw1: 3, sw2: 4}),
+            m.onOff({powerOnBehavior: false, endpointNames: ["l1", "l2"]}),
+            ...shellyModernExtend.shellyCustomClusters(),
+            shellyModernExtend.shellyRPCSetup(["2LInputMode", "2LPowerOnBehavior"]),
+            shellyModernExtend.shellyWiFiSetup(),
+            m.identify(),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            for (const epID of [3, 4]) {
+                const ep = device.getEndpoint(epID);
+                if (ep?.supportsInputCluster("genOnOffSwitchCfg")) {
+                    await ep.bind("genOnOff", coordinatorEndpoint);
+                    await ep.bind("genScenes", coordinatorEndpoint);
+                    await ep.read("genOnOffSwitchCfg", ["switchType", "switchActions"]);
+                }
+            }
+        },
+    },
+    {
         zigbeeModel: ["Mini1", "1 Mini"],
         fingerprint: [{modelID: "1", manufacturerName: "Shelly"}],
         model: "S4SW-001X8EU",
@@ -3375,6 +3522,20 @@ export const definitions: DefinitionWithExtend[] = [
                     {ID: 242, profileID: 41440, deviceID: 97, inputClusters: [], outputClusters: [33]},
                 ],
             },
+            {
+                type: "Router",
+                manufacturerName: "Shelly",
+                modelID: "2PM",
+                endpoints: [
+                    {ID: 1, profileID: 260, deviceID: 266, inputClusters: [0, 3, 4, 5, 6, 2820, 1794], outputClusters: [25]},
+                    {ID: 2, profileID: 260, deviceID: 266, inputClusters: [4, 5, 6, 2820, 1794], outputClusters: []},
+                    {ID: 3, inputClusters: [7], outputClusters: [3, 4, 5, 6]},
+                    {ID: 4, profileID: 260, deviceID: 266, inputClusters: [4, 5, 6, 2820, 1794], outputClusters: []},
+                    {ID: 5, inputClusters: [], outputClusters: [3, 4, 6, 8, 258]},
+                    {ID: 239, profileID: 49153, deviceID: 8193, inputClusters: [64513, 64514], outputClusters: []},
+                    {ID: 242, profileID: 41440, deviceID: 97, inputClusters: [], outputClusters: [33]},
+                ],
+            },
         ],
         model: "S4SW-002P16EU-SWITCH",
         vendor: "Shelly",
@@ -3417,7 +3578,7 @@ export const definitions: DefinitionWithExtend[] = [
         configure: async (device, coordinatorEndpoint) => {
             for (const epID of [3, 4]) {
                 const ep = device.getEndpoint(epID);
-                if (ep) {
+                if (ep?.supportsInputCluster("genOnOffSwitchCfg")) {
                     await ep.bind("genOnOff", coordinatorEndpoint);
                     await ep.bind("genScenes", coordinatorEndpoint);
                     await ep.read("genOnOffSwitchCfg", ["switchType"]);
@@ -3534,11 +3695,22 @@ export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: [{modelID: "Ecowitt WS90", manufacturerName: "Shelly"}],
         model: "WS90",
-        version: "0.0.1",
+        version: "0.0.2",
         vendor: "Shelly",
         description: "Weather station",
         extend: [
             m.battery({voltage: true}),
+            m.numeric({
+                name: "battery_voltage",
+                cluster: "genPowerCfg",
+                attribute: "batteryVoltage",
+                fzConvert: (model, msg) => ws90Scaled("battery_voltage", msg.data.batteryVoltage, 0xff),
+                description: "Battery voltage",
+                unit: "V",
+                reporting: false,
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
+            }),
             m.numeric({
                 name: "capacitor_voltage",
                 cluster: "genPowerCfg",
@@ -4050,5 +4222,12 @@ export const definitions: DefinitionWithExtend[] = [
                 await endpoint.read("ssIasZone", ["currentZoneSensitivityLevel"]);
             }
         },
+    },
+    {
+        fingerprint: [{modelID: "BLU Inkbird - IAM-T1", manufacturerName: "Shelly"}],
+        model: "BLU Inkbird - IAM-T1",
+        vendor: "Shelly",
+        description: "BLU Inkbird IAM-T1",
+        extend: [m.battery(), m.temperature(), m.humidity(), m.pressure(), m.co2(), m.identify({isSleepy: true})],
     },
 ];

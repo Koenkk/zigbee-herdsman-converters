@@ -19,7 +19,7 @@ const terncyManufacturerOptions = {manufacturerCode: XIAOYAN_MANUFACTURER_CODE};
 interface AduroSmart {
     attributes: {
         terncyRotation: number;
-        cfgSwPureInput: boolean;
+        cfgSwPureInput: boolean | number;
         cfgButtonLedPolarity: number;
         cfgButtonLedStatus: number;
         cfgDisabledRelayStatus: number;
@@ -151,9 +151,11 @@ function ws01EndpointName(msg: Fz.Message<typeof ADURO_SMART_CLUSTER, AduroSmart
     return Object.entries(WS01_ENDPOINTS).find(([, Id]) => Id === msg.endpoint.ID)?.[0];
 }
 
-function ws01EndpointActions(): string[] {
+function ws01EndpointActions(relayCount: number): string[] {
     const baseActions = [...Object.values(WS07_CLICK_ACTIONS), "hold", "release"];
-    return Object.keys(WS01_ENDPOINTS).flatMap((ep) => baseActions.map((action) => `${action}_${ep}`));
+    return Object.keys(WS01_ENDPOINTS)
+        .slice(0, relayCount)
+        .flatMap((ep) => baseActions.map((action) => `${action}_${ep}`));
 }
 
 async function sendWs07SwitchConfig(entity: Zh.Endpoint | Zh.Group, command: "enablePureInput" | "setButtonLedStatus", value: number): Promise<void> {
@@ -207,6 +209,40 @@ async function sendDim003ColorTempRange(
     );
 }
 
+// Keep DIM003's existing behavior unchanged while strictly validating the new profile.
+function strictDim004Numeric(converter: Tz.Converter): Tz.Converter {
+    return {
+        ...converter,
+        convertSet: async (entity, key, value, meta) => {
+            if (typeof value !== "number" || !Number.isInteger(value)) {
+                throw new Error(`${key} must be an integer number`);
+            }
+            if (key.startsWith("color_temperature_range_")) {
+                const minKey = "color_temperature_range_min_kelvin";
+                const maxKey = "color_temperature_range_max_kelvin";
+                const min = key === minKey ? value : meta.state?.[minKey] === undefined ? DIM003_DEFAULT_MIN_KELVIN : meta.state[minKey];
+                const max = key === maxKey ? value : meta.state?.[maxKey] === undefined ? DIM003_DEFAULT_MAX_KELVIN : meta.state[maxKey];
+                if (
+                    typeof min !== "number" ||
+                    typeof max !== "number" ||
+                    !Number.isInteger(min) ||
+                    !Number.isInteger(max) ||
+                    min < 1000 ||
+                    min > 10000 ||
+                    max < 1000 ||
+                    max > 10000
+                ) {
+                    throw new Error("Color temperature limits must be integer numbers from 1000 to 10000 K");
+                }
+                if (min >= max || kelvinToMired(max) >= kelvinToMired(min)) {
+                    throw new Error("Color temperature limits must remain distinct and ordered after conversion to mired");
+                }
+            }
+            return await converter.convertSet(entity, key, value, meta);
+        },
+    };
+}
+
 const terncyExtend = {
     addClusterAduroSmart: () =>
         m.deviceAddCustomCluster("manuSpecificClusterAduroSmart", {
@@ -252,13 +288,15 @@ const terncyExtend = {
             },
             commandsResponse: {},
         }),
-    addDimmerLightEffectCluster: () =>
+    // DIM002 firmware 267 reports 0xFCCD/0x0002 as uint32 (value 1221). DIM003 and DIM004 keep uint16:
+    // those definitions never read or write this attribute, and the uint32 result was not checked on them.
+    addDimmerLightEffectCluster: (pwmLowFrequencyType: Zcl.DataType = Zcl.DataType.UINT16) =>
         m.deviceAddCustomCluster(TERNCY_DIMMER_LIGHT_EFFECT_CLUSTER, {
             name: TERNCY_DIMMER_LIGHT_EFFECT_CLUSTER,
             ID: 0xfccd,
             manufacturerCode: XIAOYAN_MANUFACTURER_CODE,
             attributes: {
-                xyPwmLowFrequency: {name: "xyPwmLowFrequency", ID: 0x0002, type: Zcl.DataType.UINT16},
+                xyPwmLowFrequency: {name: "xyPwmLowFrequency", ID: 0x0002, type: pwmLowFrequencyType},
                 xyRevertColorTempGpio: {name: "xyRevertColorTempGpio", ID: 0x0005, type: Zcl.DataType.BOOLEAN, write: true},
                 xyLightUpCurve: {name: "xyLightUpCurve", ID: 0x0007, type: Zcl.DataType.UINT8, write: true},
                 mappedXyLevel: {name: "mappedXyLevel", ID: 0x0009, type: Zcl.DataType.UINT16},
@@ -391,14 +429,14 @@ const fzLocal = {
                 return;
             }
 
-            if (data[4] === 0x00) {
+            if (data[4] === 0x00 && data.length >= 7) {
                 const clickAction = WS07_CLICK_ACTIONS[data[6]];
                 if (clickAction) {
                     return {action: `${clickAction}_${ep}`};
                 }
             }
 
-            if (data[4] === 0x29 && (data[5] === 0x02 || data[5] === 0x08)) {
+            if (data[4] === 0x29 && data.length >= 9 && (data[5] === 0x02 || data[5] === 0x08)) {
                 return {
                     action: `${data[5] === 0x02 ? "hold" : "release"}_${ep}`,
                     action_duration: data[7] + (data[8] << 8),
@@ -442,8 +480,12 @@ const fzLocal = {
             }
 
             const state: Record<string, string> = {};
-            if (typeof msg.data.cfgSwPureInput === "boolean") {
-                state[`operation_mode_${ep}`] = msg.data.cfgSwPureInput ? "wireless" : "control_relay";
+            // BOOLEAN attributes are decoded as 0/1. Accept both that and a real boolean.
+            const pureInput = msg.data.cfgSwPureInput;
+            if (pureInput === true || pureInput === 1) {
+                state[`operation_mode_${ep}`] = "wireless";
+            } else if (pureInput === false || pureInput === 0) {
+                state[`operation_mode_${ep}`] = "control_relay";
             }
 
             const ledStatus = Object.entries(WS07_WIRELESS_LED_STATUS).find(([, value]) => value === msg.data.cfgButtonLedStatus)?.[0];
@@ -542,6 +584,22 @@ const tzLocal = {
             return {state: {[key]: current}};
         },
     } satisfies Tz.Converter,
+    dim004_rated_max_current: {
+        key: ["rated_max_current_ma"],
+        convertSet: async (entity, key, value, meta) => {
+            // Official app SetMaxCurrentPage range, not a wattage-ratio calculation.
+            // The connected LED load may require a lower limit than the driver's maximum.
+            if (typeof value !== "number" || !Number.isInteger(value) || value < 100 || value > 1000 || value % 10 !== 0) {
+                throw new Error(`${key} must be 100–1000 mA in 10 mA steps and match the LED load rating`);
+            }
+            await sendDim003PowerCommand(entity, {
+                mode: DIM003_POWER_CALIBRATION_MODE_RATED_MAX_CURRENT,
+                current: value,
+                reserved: 0,
+            });
+            return {state: {[key]: value}};
+        },
+    } satisfies Tz.Converter,
     dim003_startup_depth_calibration: {
         key: ["startup_depth_calibration"],
         convertSet: async (entity, key, value, meta) => {
@@ -606,6 +664,70 @@ const tzLocal = {
     } satisfies Tz.Converter,
 };
 
+function xiaoyanColorTempDimmerExtend(pwmLowFrequencyType?: Zcl.DataType) {
+    return [
+        terncyExtend.addDimmerPowerCluster(),
+        terncyExtend.addDimmerLightEffectCluster(pwmLowFrequencyType),
+        m.light({
+            colorTemp: {range: [142, 625], startup: false},
+            configureReporting: true,
+            effect: false,
+            powerOnBehavior: false,
+        }),
+    ];
+}
+
+function xiaoyanColorTempDimmerControls() {
+    return {
+        fromZigbee: [fzLocal.dim003_light_effect_attributes],
+        toZigbee: [
+            tzLocal.dim003_rated_max_current,
+            tzLocal.dim003_startup_depth_calibration,
+            tzLocal.dim003_color_temperature_range,
+            tzLocal.dim003_color_temperature_io_reversed,
+            tzLocal.dim003_light_up_curve,
+        ],
+        exposes: [
+            e
+                .numeric("rated_max_current_ma", ea.STATE_SET)
+                .withUnit("mA")
+                .withDescription("Rated maximum current limit; setting may apply after a short delay")
+                .withValueMin(120)
+                .withValueMax(4950)
+                .withValueStep(1)
+                .withCategory("config"),
+            e
+                .numeric("startup_depth_calibration", ea.STATE_SET)
+                .withDescription("Xiaoyan startup depth calibration")
+                .withValueMin(0)
+                .withValueMax(5000)
+                .withValueStep(1)
+                .withCategory("config"),
+            e
+                .numeric("color_temperature_range_min_kelvin", ea.STATE_SET)
+                .withUnit("K")
+                .withDescription("Warmest color temperature limit")
+                .withValueMin(1000)
+                .withValueMax(10000)
+                .withValueStep(1)
+                .withCategory("config"),
+            e
+                .numeric("color_temperature_range_max_kelvin", ea.STATE_SET)
+                .withUnit("K")
+                .withDescription("Coolest color temperature limit")
+                .withValueMin(1000)
+                .withValueMax(10000)
+                .withValueStep(1)
+                .withCategory("config"),
+            e
+                .binary("color_temperature_io_reversed", ea.STATE_SET, true, false)
+                .withDescription("Reverse the cool and warm white output IO mapping")
+                .withCategory("config"),
+            exposes.enum("light_up_curve", ea.STATE_SET, Object.keys(DIM003_LIGHT_UP_CURVE)).withDescription("Light-up curve").withCategory("config"),
+        ],
+    };
+}
+
 function ws01Exposes(relayCount: number) {
     const relayEndpointNames = Object.keys(WS01_ENDPOINTS).slice(0, relayCount);
     return [
@@ -626,7 +748,7 @@ function ws01Exposes(relayCount: number) {
                 .withDescription("Relay-mode LED feedback relation")
                 .withCategory("config"),
         ]),
-        e.action(ws01EndpointActions()),
+        e.action(ws01EndpointActions(relayCount)),
         e.action_duration(),
     ];
 }
@@ -736,15 +858,44 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.light({colorTemp: {range: [156, 476]}})],
     },
     {
+        // Sibling of DIM003 (device id 0x010C, endpoint 1, firmware 267 seen).
+        // Verified on this unit, then restored: light_up_curve, color_temperature_io_reversed,
+        // and setColorTempRange (1700 K set colorTempPhysicalMax to 588 mired; restored to 142/625).
+        // Not sent: rated_max_current_ma (powerCalibration) and startup_depth_calibration (adjustStartLevel).
+        // Read on firmware 267 with manufacturer code 0x1228 and left unmapped (meaning unknown):
+        // 0xFCCE 0x0000 uint8 0, 0x0001 uint8 30 (cluster revision 1; other ids unsupported);
+        // 0xFCCD 0x0000 uint32 100000, 0x0001 uint32 100000, 0x0003 uint32 65, 0x0004 uint16 600;
+        // 0xFCCC 0x0000 uint8 0, 0x0019 uint8 1, 0x0030 uint32 100000, 0x0031 uint16 19.
+        // Reads that match the shared cluster: 0xFCCD 0x0005 bool, 0x0007 uint8, 0x0009 uint16.
+        fingerprint: [{modelID: "DIM002", manufacturerName: "Xiaoyan"}],
+        model: "DIM002",
+        vendor: "TERNCY",
+        description: "Color temperature dimmer",
+        ...xiaoyanColorTempDimmerControls(),
+        extend: xiaoyanColorTempDimmerExtend(Zcl.DataType.UINT32),
+    },
+    {
         fingerprint: [{modelID: "DIM003", manufacturerName: "Xiaoyan"}],
         model: "DIM003",
         vendor: "TERNCY",
         description: "Color temperature dimmer",
+        ...xiaoyanColorTempDimmerControls(),
+        extend: xiaoyanColorTempDimmerExtend(),
+    },
+    {
+        // Review profile: confirm the fingerprint and DIM003-derived color temperature range on DIM004 hardware before submission.
+        fingerprint: [{modelID: "DIM004", manufacturerName: "Xiaoyan"}],
+        model: "DIM004",
+        vendor: "TERNCY",
+        description: "24W Jingwei color temperature dimmer",
+        // Experimental DIM003-compatible controls; hardware validation is still required.
+        // Never scale current by 24/100: output voltage and DIM004 driver limits are unknown.
+        // Current uses the official app range; configure sends no proprietary commands.
         fromZigbee: [fzLocal.dim003_light_effect_attributes],
         toZigbee: [
-            tzLocal.dim003_rated_max_current,
-            tzLocal.dim003_startup_depth_calibration,
-            tzLocal.dim003_color_temperature_range,
+            tzLocal.dim004_rated_max_current,
+            strictDim004Numeric(tzLocal.dim003_startup_depth_calibration),
+            strictDim004Numeric(tzLocal.dim003_color_temperature_range),
             tzLocal.dim003_color_temperature_io_reversed,
             tzLocal.dim003_light_up_curve,
         ],
@@ -752,10 +903,10 @@ export const definitions: DefinitionWithExtend[] = [
             e
                 .numeric("rated_max_current_ma", ea.STATE_SET)
                 .withUnit("mA")
-                .withDescription("Rated maximum current limit; setting may apply after a short delay")
-                .withValueMin(120)
-                .withValueMax(4950)
-                .withValueStep(1)
+                .withDescription("Maximum current limit from the DIM004 app range; must match the LED load rating, not just its power")
+                .withValueMin(100)
+                .withValueMax(1000)
+                .withValueStep(10)
                 .withCategory("config"),
             e
                 .numeric("startup_depth_calibration", ea.STATE_SET)
@@ -784,18 +935,12 @@ export const definitions: DefinitionWithExtend[] = [
                 .binary("color_temperature_io_reversed", ea.STATE_SET, true, false)
                 .withDescription("Reverse the cool and warm white output IO mapping")
                 .withCategory("config"),
-            exposes.enum("light_up_curve", ea.STATE_SET, Object.keys(DIM003_LIGHT_UP_CURVE)).withDescription("Light-up curve").withCategory("config"),
+            exposes
+                .enum("light_up_curve", ea.STATE_SET, Object.keys(DIM003_LIGHT_UP_CURVE))
+                .withDescription("Light-up curve; requires DIM004 firmware version 208 or newer")
+                .withCategory("config"),
         ],
-        extend: [
-            terncyExtend.addDimmerPowerCluster(),
-            terncyExtend.addDimmerLightEffectCluster(),
-            m.light({
-                colorTemp: {range: [142, 625], startup: false},
-                configureReporting: true,
-                effect: false,
-                powerOnBehavior: false,
-            }),
-        ],
+        extend: xiaoyanColorTempDimmerExtend(),
     },
     {
         zigbeeModel: ["TERNCY-DC01"],
@@ -825,12 +970,11 @@ export const definitions: DefinitionWithExtend[] = [
         model: "TERNCY-SD01",
         vendor: "TERNCY",
         description: "Knob smart dimmer",
-        fromZigbee: [fzLocal.terncy_raw, fzLocal.terncy_knob, fz.battery],
+        fromZigbee: [fzLocal.terncy_raw, fzLocal.terncy_knob],
         toZigbee: [],
-        extend: [terncyExtend.addClusterAduroSmart()],
+        extend: [terncyExtend.addClusterAduroSmart(), m.battery({dontDividePercentage: true})],
         ota: true,
-        meta: {battery: {dontDividePercentage: true}},
-        exposes: [e.battery(), e.action(["single", "double", "triple", "quadruple", "rotate"]), e.text("direction", ea.STATE)],
+        exposes: [e.action(["single", "double", "triple", "quadruple", "rotate"])],
     },
     {
         zigbeeModel: ["TERNCY-LS01"],
@@ -844,6 +988,7 @@ export const definitions: DefinitionWithExtend[] = [
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff"]);
+            await reporting.onOff(endpoint);
         },
     },
     {
@@ -851,7 +996,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "TERNCY-WS07-D3",
         vendor: "TERNCY",
         description: "3-gang neutral wall switch",
-        fromZigbee: [fzLocal.ws07_action],
+        fromZigbee: [fzLocal.ws07_action, fzLocal.ws01_switch_config],
         toZigbee: [tzLocal.ws07_operation_mode, tzLocal.ws07_wireless_led_status, tzLocal.ws07_led_feedback_mode],
         exposes: [
             exposes

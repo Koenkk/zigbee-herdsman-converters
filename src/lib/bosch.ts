@@ -3058,9 +3058,9 @@ export const boschSmokeAlarmExtend = {
                         utils.assertEndpoint(entity);
 
                         if (value === "off") {
-                            const existingAlarmTimer = globalStore.getValue("boschSmokeAlarm", "alarmTimer");
+                            const existingAlarmTimer = globalStore.getValue(entity, "alarmTimer");
                             clearTimeout(existingAlarmTimer);
-                            globalStore.clearValue("boschSmokeAlarm", "alarmTimer");
+                            globalStore.clearValue(entity, "alarmTimer");
 
                             const activeAlarm = meta.state?.alarm_control;
                             const alarmModesToStop =
@@ -3072,9 +3072,9 @@ export const boschSmokeAlarmExtend = {
                                 await sendAlarmControlMessage(entity, broadcastAlarm, alarmMode, 0);
                             }
                         } else {
-                            const existingAlarmTimer = globalStore.getValue("boschSmokeAlarm", "alarmTimer");
+                            const existingAlarmTimer = globalStore.getValue(entity, "alarmTimer");
                             clearTimeout(existingAlarmTimer);
-                            globalStore.clearValue("boschSmokeAlarm", "alarmTimer");
+                            globalStore.clearValue(entity, "alarmTimer");
 
                             const alarmMode = utils.getFromLookup(value, alarmModeLookup);
                             const timeoutInSeconds = 0xf0;
@@ -3084,7 +3084,7 @@ export const boschSmokeAlarmExtend = {
                                 async () => await sendAlarmControlMessage(entity, broadcastAlarm, alarmMode, timeoutInSeconds),
                                 (timeoutInSeconds - 60) * 1000,
                             ).unref();
-                            globalStore.putValue("boschSmokeAlarm", "alarmTimer", alarmTimer);
+                            globalStore.putValue(entity, "alarmTimer", alarmTimer);
                         }
 
                         return {state: {alarm_control: value}};

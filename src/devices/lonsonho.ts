@@ -1,3 +1,4 @@
+import {Zcl} from "zigbee-herdsman";
 import * as fz from "../converters/fromZigbee";
 import * as tz from "../converters/toZigbee";
 import * as exposes from "../lib/exposes";
@@ -17,7 +18,17 @@ const ea = exposes.access;
 // The QS-Zigbee-C03 (_TZ3210_ol1uhvza) ignores an intermediate target when its current position attribute is stale
 // and restores the old position after reporting STOP. Prime the start position before moving and write back the target once stopped.
 // https://github.com/Koenkk/zigbee-herdsman-converters/pull/13286
+// currentPositionLiftPercentage is read-only in the ZCL spec, so zigbee-herdsman rejects writes by name before sending them.
+// Write it by attribute ID instead. https://github.com/Koenkk/zigbee2mqtt/issues/33911
 const qsZigbeeC03PositionKey = "qs_zigbee_c03_position";
+const qsZigbeeC03PositionUnwritableKey = "qs_zigbee_c03_position_unwritable";
+
+const qsZigbeeC03WritePosition = async (endpoint: Zh.Endpoint, position: number, options: ReturnType<typeof utils.getOptions>) =>
+    await endpoint.write(
+        "closuresWindowCovering",
+        {[Zcl.Clusters.closuresWindowCovering.attributes.currentPositionLiftPercentage.ID]: {value: position, type: Zcl.DataType.UINT8}},
+        options,
+    );
 
 const qsZigbeeC03ClearPosition = (entity: Zh.Endpoint | Zh.Group) => {
     for (const endpoint of utils.isGroup(entity) ? entity.members : [entity]) {
@@ -54,8 +65,16 @@ const qsZigbeeC03Tz = {
                     ? !meta.options.invert_cover
                     : meta.options.invert_cover);
                 const raw = (position: number) => (invert ? 100 - position : position);
-                await entity.write("closuresWindowCovering", {currentPositionLiftPercentage: raw(start)}, utils.getOptions(meta.mapped, entity));
-                globalStore.putValue(entity, qsZigbeeC03PositionKey, {target: raw(value), moved: false});
+                if (!globalStore.getValue(entity, qsZigbeeC03PositionUnwritableKey)) {
+                    try {
+                        await qsZigbeeC03WritePosition(entity, raw(start), utils.getOptions(meta.mapped, entity));
+                        globalStore.putValue(entity, qsZigbeeC03PositionKey, {target: raw(value), moved: false});
+                    } catch (error) {
+                        // Priming is only a workaround, it must never block the move itself.
+                        if (error instanceof Zcl.StatusError) globalStore.putValue(entity, qsZigbeeC03PositionUnwritableKey, true);
+                        logger.debug(`Failed to prime position, moving without it: ${error}`, NS);
+                    }
+                }
             }
             try {
                 return await tz.cover_position_tilt.convertSet(entity, key, value, meta);
@@ -78,9 +97,9 @@ const qsZigbeeC03Fz = {
             } else if (pending?.moved && moving === 1 && !pending.timer) {
                 pending.timer = setTimeout(() => {
                     qsZigbeeC03ClearPosition(msg.endpoint);
-                    msg.endpoint
-                        .write("closuresWindowCovering", {currentPositionLiftPercentage: pending.target}, utils.getOptions(model, msg.endpoint))
-                        .catch((error) => logger.warning(`Failed to correct position: ${error}`, NS));
+                    qsZigbeeC03WritePosition(msg.endpoint, pending.target, utils.getOptions(model, msg.endpoint)).catch((error) =>
+                        logger.warning(`Failed to correct position: ${error}`, NS),
+                    );
                 }, 1000);
             }
             return fz.cover_position_tilt.convert(model, msg, publish, options, meta);

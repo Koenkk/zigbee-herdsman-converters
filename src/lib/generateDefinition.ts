@@ -10,7 +10,7 @@ import {logger} from "./logger";
 import * as m from "./modernExtend";
 import * as philips from "./philips";
 import type {DefinitionWithExtend, ModernExtend, Zh} from "./types";
-import {getClusterAttributeValue, resolutionToDecimalPrecision} from "./utils";
+import {discoverAttributes, getClusterAttributeValue, resolutionToDecimalPrecision} from "./utils";
 
 const NS = "zhc:gendef";
 
@@ -70,7 +70,7 @@ const INPUT_EXTENDERS: Extender[] = [
     [["msPressureMeasurement"], async (d, eps) => [new ExtendGenerator({extend: m.pressure, args: maybeEndpointArgs(d, eps), source: "pressure"})]],
     [["msRelativeHumidity"], async (d, eps) => [new ExtendGenerator({extend: m.humidity, args: maybeEndpointArgs(d, eps), source: "humidity"})]],
     [["msCO2"], async (d, eps) => [new ExtendGenerator({extend: m.co2, args: maybeEndpointArgs(d, eps), source: "co2"})]],
-    [["genPowerCfg"], async (d, eps) => [new ExtendGenerator({extend: m.battery, source: "battery"})]],
+    [["genPowerCfg"], extenderPowerCfg],
     [["genOnOff", "genLevelCtrl", "lightingColorCtrl"], extenderOnOffLight],
     [["seMetering", "haElectricalMeasurement"], extenderElectricityMeter],
     [["closuresDoorLock"], extenderLock],
@@ -362,6 +362,33 @@ function maybeEndpointArgs<T>(device: Zh.Device, endpoints: Zh.Endpoint[], toExt
     return {endpointNames: stringifyEps(endpoints), ...toExtend};
 }
 
+async function extenderPowerCfg(device: Zh.Device, endpoints: Zh.Endpoint[]): Promise<GeneratedExtend[]> {
+    if (endpoints.length > 1) {
+        logger.warning("extenderPowerCfg can accept only one endpoint", NS);
+    }
+
+    const args: m.BatteryArgs = {};
+    const endpoint = endpoints[0];
+    const attrs = await discoverAttributes(endpoint, "genPowerCfg", true, device);
+
+    // keep defaults
+    if (attrs) {
+        // keep percentage by default
+        args.percentage = attrs.batteryPercentageRemaining !== undefined;
+        args.percentageReporting = args.percentage ? ((attrs.batteryPercentageRemaining?.access ?? 0x04) & 0x04) !== 0 : false;
+
+        args.voltage = attrs.batteryVoltage !== undefined;
+        args.voltageReporting = ((attrs.batteryVoltage?.access ?? 0) & 0x04) !== 0;
+
+        if (!args.percentage && !args.voltage) {
+            // genPowerCfg cluster but no battery attributes
+            return [];
+        }
+    }
+
+    return [new ExtendGenerator({extend: m.battery, args, source: "battery"})];
+}
+
 async function extenderLock(device: Zh.Device, endpoints: Zh.Endpoint[]): Promise<GeneratedExtend[]> {
     // TODO: Support multiple endpoints
     if (endpoints.length > 1) {
@@ -636,6 +663,7 @@ async function extenderBinaryInput(device: Zh.Device, endpoints: Zh.Endpoint[]):
     }
 
     for (const endpoint of endpoints) {
+        await discoverAttributes(endpoint, "genBinaryInput");
         const label = await getClusterAttributeValue(endpoint, "genBinaryInput", "description", undefined);
 
         let labelHomeAssistant: HomeAssistant | undefined;
@@ -676,6 +704,7 @@ async function extenderBinaryOutput(device: Zh.Device, endpoints: Zh.Endpoint[])
     }
 
     for (const endpoint of endpoints) {
+        await discoverAttributes(endpoint, "genBinaryOutput");
         const label = await getClusterAttributeValue(endpoint, "genBinaryOutput", "description", undefined);
 
         let labelHomeAssistant: HomeAssistant | undefined;
@@ -721,6 +750,7 @@ async function extenderAnalogInput(device: Zh.Device, endpoints: Zh.Endpoint[]):
     }
 
     for (const endpoint of endpoints) {
+        await discoverAttributes(endpoint, "genAnalogInput");
         const label = await getClusterAttributeValue(endpoint, "genAnalogInput", "description", undefined);
 
         let labelHomeAssistant: HomeAssistant | undefined;
@@ -808,6 +838,7 @@ async function extenderAnalogOutput(device: Zh.Device, endpoints: Zh.Endpoint[])
     }
 
     for (const endpoint of endpoints) {
+        await discoverAttributes(endpoint, "genAnalogOutput");
         const label = await getClusterAttributeValue(endpoint, "genAnalogOutput", "description", undefined);
 
         let labelHomeAssistant: HomeAssistant | undefined;

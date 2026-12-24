@@ -202,6 +202,7 @@ interface SonoffTrvzb {
         temporaryModeTime: number;
         temporaryModeTemp: number;
         smartTempControl: number;
+        screenDirection: number;
     };
     commands: never;
     commandResponses: never;
@@ -211,6 +212,7 @@ interface SonoffTrvzbt {
     attributes: {
         childLock: number;
         faultCode: number;
+        deviceWorkMode: number;
         openWindow: number;
         frostProtectionTemperature: number;
         idleSteps: number;
@@ -235,6 +237,12 @@ interface SonoffTrvzbt {
         heatPercentageHour: number;
         motorTravelCalibration: number;
         motorTravelCalibrationStatus: number;
+        screenNightModeEnable: number;
+        screenNightModePeriod: SonoffStructValue;
+        holidayEnable: number;
+        holidaySchedule: SonoffStructValue;
+        valveOpeningRatio: number;
+        valveDirectControl: number[];
     };
     commands: {
         readTemperatureControlHistory: {data: number[]};
@@ -440,6 +448,7 @@ interface SonoffTpWgzba {
         radarSensitivityLevel: number;
         radarDoNotDisturbEnable: number;
         radarDoNotDisturbPeriod: SonoffStructValue;
+        defaultDisplayPage: number;
         screenWorkingBrightness: number;
         screenStandbyBrightness: number;
         screenNightStandbyBrightness: number;
@@ -451,6 +460,10 @@ interface SonoffTpWgzba {
         overheatProtectionTemperature: number;
         overheatProtectionEnable: number;
         radarEnable: number;
+        antiStuckEnable: number;
+        antiStuckSchedule: SonoffStructValue;
+        holidayEnable: number;
+        holidaySchedule: SonoffStructValue;
     };
     commands: {
         setTemporaryMode: {data: number[]};
@@ -1337,6 +1350,10 @@ const parseSonoffTpWgzbaTimePeriod = (value: unknown, key: string): [number, num
         throw new Error(`Invalid ${key}: expected HH:mm-HH:mm`);
     }
 
+    if (parts[0] === parts[1]) {
+        throw new Error(`Invalid ${key}: start time and end time must be different`);
+    }
+
     return [parseSonoffTpWgzbaTimeValue(parts[0], `${key} start`), parseSonoffTpWgzbaTimeValue(parts[1], `${key} end`)];
 };
 
@@ -1452,10 +1469,13 @@ const parseSonoffTrvzbtRemoteTemperatureLinkage = (value: unknown): KeyValueAny 
         const remoteTemperatureLinkage: SonoffTrvzbtRemoteTemperatureLinkage = status === 0x01 || status === 0x03 ? "ON" : "OFF";
         const remoteSetpointTemperature = Buffer.from(data.slice(1, 3)).readInt16LE(0) / sonoffTrvzbtRemoteSetpointTemperatureScale;
 
-        return {
+        const result: KeyValueAny = {
             remote_temperature_linkage: remoteTemperatureLinkage,
-            remote_setpoint_temperature: remoteSetpointTemperature,
         };
+        if (isSonoffTrvzbtRemoteSetpointTemperature(remoteSetpointTemperature)) {
+            result.remote_setpoint_temperature = remoteSetpointTemperature;
+        }
+        return result;
     }
 };
 
@@ -1538,19 +1558,31 @@ const featureGates = {
     // Unknown firmware retains the legacy display controls, matching the original firmwareAtLeast fallback.
     snzb02dr2_legacy_remote_source: (device: Zh.Device): boolean => !featureGates.snzb02dr2_support_remote_source(device),
     snzb02dr2_support_remote_source: firmwareSupportFeaturesVersion("1.0.5", "higher"),
+    trvzbt_support_valve_opening: firmwareSupportFeaturesVersion("1.1.6", "higher"),
+    // Gate multiple remote temperature inputs, valve direct control, night mode, and holiday mode.
+    trvzbl_support_iteration: firmwareSupportFeaturesVersion("1.0.5", "higher", {modelID: "TRV-ZBL"}),
+    // Expose the legacy single remote temperature input below the same firmware threshold.
+    trvzbl_support_single_temperature: firmwareSupportFeaturesVersion("1.0.5", "lower", {modelID: "TRV-ZBL"}),
+    // Expose anti-stuck scheduling, holiday mode, radar occupancy and its timeout, and screen temperature selection.
+    tpwgzba_support_iteration: firmwareSupportFeaturesVersion("1.0.6", "higher", {modelID: "TP-WGZBA"}),
     zbminir2_external_switch_actions: firmwareSupportFeaturesVersion("1.1.0", "higher", {modelID: "ZBMINIR2"}),
     zbminil2_external_switch_trigger_mode: firmwareSupportFeaturesVersion("1.0.19", "higher", {modelID: "ZBMINIL2"}),
+    // Added in MINI-ZBRBS firmware 1.1.0 (0xFC11/0x5002).
+    zbrbs_upper_limit_compensation: firmwareSupportFeaturesVersion("1.1.0", "higher", {modelID: "MINI-ZBRBS"}),
     zbrbs_single_switch_mode: firmwareSupportFeaturesVersion("1.2.0", "higher", {modelID: "MINI-ZBRBS"}),
     mini_zb2gs_external_switch_actions: firmwareSupportFeaturesVersion("1.1.2", "higher", {modelID: "MINI-ZB2GS"}),
     mini_zb2gsl_external_switch_actions: firmwareSupportFeaturesVersion("1.0.5", "higher", {modelID: "MINI-ZB2GS-L"}),
     snzb09p_support_chime: firmwareSupportFeaturesVersion("1.1.9", "higher", {modelID: "SNZB-09P"}),
     snzb09p_support_alarm_status: firmwareSupportFeaturesVersion("1.1.9", "higher", {modelID: "SNZB-09P"}),
+    trvzb_support_screen_orientation: firmwareSupportFeaturesVersion("1.4.0", "higher", {modelID: "TRVZB"}),
+    s60zbtp_support_child_lock: firmwareSupportFeaturesVersion("2.1.4", "higher"),
     // Single-channel SWV-ZF* supports unified units from 1.1.0; dual-channel SWV-ZF2 supports them from 1.0.9.
     swvzne_supports_unified_imperial_gallon: (device?: Zh.Device): boolean => {
         if (!device) return false;
         const minVersion = device.modelID === "SWV-ZF2" ? "1.0.9" : "1.1.0";
         return firmwareSupportFeaturesVersion(minVersion, "higher")(device);
     },
+    zbm5_external_switch_actions: firmwareSupportFeaturesVersion("1.0.9", "higher"),
 } satisfies Record<string, FirmwareFeatureGate>;
 
 const basicZB1GSPConfigureReadAttributes = [
@@ -1758,6 +1790,7 @@ type ExternalInchingAgs = {
 
 export interface SonoffEwelink {
     attributes: {
+        childLock: number;
         networkLed: number;
         backLight: number;
         faultCode: number;
@@ -1770,7 +1803,9 @@ export interface SonoffEwelink {
         deviceWorkMode: number;
         detachRelayMode2: number;
         detachRelayActionEvent: number;
+        pulseFastClickEnableBitmap: number;
         motorTravelCalibrationAction: number;
+        upperLimitCompensation: number[] | string;
         lackWaterCloseValveTimeout: number;
         motorTravelCalibrationStatus: number;
         motorRunStatus: number;
@@ -1930,15 +1965,294 @@ const parseSonoffSnzb02dr2RemoteSourceElements = (elements: number[] | undefined
 };
 
 const sonoffExtend = {
-    externalSwitchActions: (args: {endpointNames?: string[]; gate: FirmwareFeatureGate}): ModernExtend => {
+    valveControl: (): ModernExtend => {
+        const clusterName = "customSonoffTrvzbt";
+        const enableKey = "direct_control_enable";
+        const targetKey = "valve_direct_control_target";
+        const durationKey = "duration_time";
+        const defaultTarget = 50;
+        const defaultDuration = 0;
+        const controlType = 0x00;
+        const controlLength = 0x06;
+        const exposes = [
+            e
+                .binary(enableKey, ea.ALL, true, false)
+                .withLabel("Valve direct control")
+                .withCategory("config")
+                .withDescription("Enable or disable direct valve control. The default opening is 50% and duration is permanent."),
+            e
+                .numeric(durationKey, ea.ALL)
+                .withLabel("Valve direct control duration")
+                .withCategory("config")
+                .withValueMin(0)
+                .withValueMax(1439)
+                .withValueStep(1)
+                .withUnit("min")
+                .withDescription(
+                    "Direct control duration in minutes: 0 means permanent (default), or set 1 to 1440. Changes are saved while off and sent immediately while on.",
+                ),
+            e
+                .numeric(targetKey, ea.ALL)
+                .withLabel("Valve direct control opening")
+                .withCategory("config")
+                .withValueMin(0)
+                .withValueMax(100)
+                .withValueStep(1)
+                .withUnit("%")
+                .withDescription(
+                    "Target valve opening. Changes are saved while direct control is off and sent immediately while it is on. Default: 50%.",
+                ),
+        ];
+        const fromZigbee: Fz.Converter<typeof clusterName, SonoffTrvzbt, ["attributeReport", "readResponse"]>[] = [
+            {
+                cluster: clusterName,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const bytes = zclArrayValueToBytes(msg.data.valveDirectControl);
+                    if (bytes?.length !== 2 + controlLength || bytes[0] !== controlType || bytes[1] !== controlLength) {
+                        return;
+                    }
+
+                    const enabled = bytes[2];
+                    if (enabled === 0x00) {
+                        return {[enableKey]: false};
+                    }
+
+                    const targetPercent = bytes[3];
+                    const durationSeconds = Buffer.from(bytes).readUInt32LE(4);
+                    const validDuration = durationSeconds === 0 || (durationSeconds >= 60 && durationSeconds <= 86400);
+                    if (enabled !== 0x01 || targetPercent > 100 || !validDuration) {
+                        return;
+                    }
+
+                    return {[enableKey]: true, [targetKey]: targetPercent, [durationKey]: durationSeconds / 60};
+                },
+            },
+        ];
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: [enableKey, targetKey, durationKey],
+                convertGet: async (entity) => {
+                    await entity.read<typeof clusterName, SonoffTrvzbt>(clusterName, ["valveDirectControl"]);
+                },
+                convertSet: async (entity, key, value, meta) => {
+                    const currentState = meta.state ?? {};
+                    const enabled = key === enableKey ? value : currentState[enableKey];
+                    const targetPercent = (key === targetKey ? value : (currentState[targetKey] ?? defaultTarget)) as number;
+                    const durationMinutes = (key === durationKey ? value : (currentState[durationKey] ?? defaultDuration)) as number;
+                    const changingSettingsWhileDisabled = key !== enableKey && enabled !== true;
+                    if (changingSettingsWhileDisabled) {
+                        return {state: {[key]: value}};
+                    }
+
+                    const payload = Buffer.alloc(2 + controlLength);
+                    payload[0] = controlType;
+                    payload[1] = controlLength;
+                    const state: KeyValueAny = {[enableKey]: enabled};
+                    if (enabled === true) {
+                        const durationSeconds = durationMinutes * 60;
+                        payload[2] = 0x01; //enable
+                        payload[3] = targetPercent;
+                        payload.writeUInt32LE(durationSeconds, 4);
+                        state[targetKey] = targetPercent;
+                        state[durationKey] = durationSeconds / 60;
+                    }
+
+                    await entity.write(clusterName, {
+                        [0x6041]: {
+                            type: Zcl.DataType.ARRAY,
+                            value: {elementType: Zcl.DataType.UINT8, elements: payload},
+                        },
+                    });
+                    return {state};
+                },
+            },
+        ];
+        return {exposes, fromZigbee, toZigbee, isModernExtend: true};
+    },
+    holidaySchedule: ({
+        clusterName,
+        canSelectHeatingBehavior,
+    }: {
+        clusterName: "customSonoffTpWgzba" | "customSonoffTrvzbt";
+        canSelectHeatingBehavior: boolean;
+    }): ModernExtend => {
+        const property = "holiday_schedule";
+        const startKey = "holiday_start_time";
+        const endKey = "holiday_end_time";
+        const modeKey = "holiday_mode";
+        const temperatureKey = "holiday_target_temperature";
+        const scheduleKeys = [startKey, endKey];
+        const dateTimeFormat = "YYYY-MM-DDTHH:mm";
+        const targetTemperatureMode = "target_temperature";
+        const offMode = "off";
+        const holidayModes = [targetTemperatureMode, offMode];
+        const invalidTargetTemperature = 0xffff;
+        const {min, max, step} = sonoffTrvzbtTargetTemperatureRange;
+
+        // Use UTC formatting to preserve the device's local clock fields.
+        const formatScheduleTime = (localSecondsSince2000: number): string => {
+            const calendarTimeMs = (YEAR_2000_IN_UTC + localSecondsSince2000) * 1000;
+            return new Date(calendarTimeMs).toISOString().slice(0, dateTimeFormat.length);
+        };
+        const parseScheduleTime = (value: unknown): number | undefined => {
+            if (!utils.isString(value)) {
+                return;
+            }
+
+            const calendarSeconds = parseIsoWithOffsetToUtcSeconds(`${value}Z`);
+            if (calendarSeconds === undefined) {
+                return;
+            }
+
+            const deviceSeconds = calendarSeconds - YEAR_2000_IN_UTC;
+            const fitsUint32 = deviceSeconds >= 0 && deviceSeconds <= 0xffffffff;
+            if (!fitsUint32 || formatScheduleTime(deviceSeconds) !== value) {
+                return;
+            }
+            return deviceSeconds;
+        };
+
+        const exposes: Expose[] = [
+            e
+                .text(startKey, ea.ALL)
+                .withLabel("Holiday begin time")
+                .withCategory("config")
+                .withDescription(`Enter the local date and time when Holiday mode starts (${dateTimeFormat}).`),
+            e
+                .text(endKey, ea.ALL)
+                .withLabel("Holiday end time")
+                .withCategory("config")
+                .withDescription(
+                    `Enter the local date and time when Holiday mode ends (${dateTimeFormat}). The end time must be after the start time.`,
+                ),
+        ];
+        if (canSelectHeatingBehavior) {
+            holidayModes.push("open");
+            scheduleKeys.push(modeKey);
+            exposes.push(
+                e
+                    .enum(modeKey, ea.ALL, holidayModes)
+                    .withLabel("Holiday mode heating behavior")
+                    .withCategory("config")
+                    .withDescription("Heating behavior during the holiday."),
+            );
+        }
+        scheduleKeys.push(temperatureKey);
+        exposes.push(
+            e
+                .numeric(temperatureKey, ea.ALL)
+                .withLabel("Holiday mode target temperature")
+                .withCategory("config")
+                .withUnit("°C")
+                .withValueMin(min)
+                .withValueMax(max)
+                .withValueStep(step)
+                .withDescription("Set the temperature to maintain during the holiday"),
+        );
+
+        const scheduleState = (startTime: string, endTime: string, holidayMode: string, targetTemperature: number | undefined): KeyValueAny => {
+            const schedule: KeyValueAny = {start_time: startTime, end_time: endTime};
+            const state: KeyValueAny = {[property]: schedule, [startKey]: startTime, [endKey]: endTime};
+            if (canSelectHeatingBehavior) {
+                schedule.holiday_mode = holidayMode;
+                state[modeKey] = holidayMode;
+            }
+            if (targetTemperature !== undefined) {
+                if (!canSelectHeatingBehavior || holidayMode === targetTemperatureMode) {
+                    schedule.target_temp = targetTemperature;
+                }
+                state[temperatureKey] = targetTemperature;
+            }
+            return state;
+        };
+
+        const fromZigbee: Fz.Converter<typeof clusterName, SonoffTrvzbt, ["attributeReport", "readResponse"]>[] = [
+            {
+                cluster: clusterName,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const schedule = msg.data.holidaySchedule;
+                    if (schedule === undefined) {
+                        return;
+                    }
+
+                    const start = getSonoffStructNumber(schedule, 0, Zcl.DataType.UINT32);
+                    const end = getSonoffStructNumber(schedule, 1, Zcl.DataType.UINT32);
+                    if (start === 0 && end === 0) {
+                        return {[property]: null, [startKey]: "", [endKey]: ""};
+                    }
+
+                    const mode = getSonoffStructNumber(schedule, 2, Zcl.DataType.UINT8);
+                    const temperature = getSonoffStructNumber(schedule, 3, Zcl.DataType.UINT16);
+                    const holidayMode = holidayModes[mode];
+                    if (start === undefined || end === undefined || temperature === undefined || holidayMode === undefined) {
+                        return;
+                    }
+
+                    const targetTemperature = temperature === invalidTargetTemperature ? undefined : temperature / 100;
+                    return scheduleState(formatScheduleTime(start), formatScheduleTime(end), holidayMode, targetTemperature);
+                },
+            },
+        ];
+
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: scheduleKeys,
+                convertSet: async (entity, key, value, meta) => {
+                    const update = {[key]: value};
+                    const settings = {...meta.state, ...update};
+                    const startTime = settings[startKey] as string | undefined;
+                    const endTime = settings[endKey] as string | undefined;
+                    const holidayMode = canSelectHeatingBehavior ? (settings[modeKey] as string | undefined) : targetTemperatureMode;
+                    const targetTemperature = settings[temperatureKey] as number | undefined;
+                    const start = parseScheduleTime(startTime);
+                    const end = parseScheduleTime(endTime);
+                    const invalidTimeEdit = (key === startKey && start === undefined) || (key === endKey && end === undefined);
+                    if (invalidTimeEdit) {
+                        logger.error(`Invalid ${key}: expected local date and time (${dateTimeFormat})`, NS);
+                        return;
+                    }
+
+                    const usesTargetTemperature = holidayMode === targetTemperatureMode;
+                    const scheduleIsIncomplete = start === undefined || end === undefined || holidayMode === undefined;
+                    const needsTemperatureDraft = usesTargetTemperature ? targetTemperature === undefined : key === temperatureKey;
+                    if (scheduleIsIncomplete || needsTemperatureDraft) {
+                        return {state: update};
+                    }
+                    if (end <= start) {
+                        logger.error(`Invalid ${key}: holiday end time must be after the start`, NS);
+                        return;
+                    }
+
+                    const encodedTemperature = usesTargetTemperature ? Math.round(targetTemperature * 100) : invalidTargetTemperature;
+                    const holidaySchedule: SonoffStructValue = [
+                        {elmType: Zcl.DataType.UINT32, elmVal: start},
+                        {elmType: Zcl.DataType.UINT32, elmVal: end},
+                        {elmType: Zcl.DataType.UINT8, elmVal: holidayModes.indexOf(holidayMode)},
+                        {elmType: Zcl.DataType.UINT16, elmVal: encodedTemperature},
+                    ];
+                    await entity.write<typeof clusterName, SonoffTrvzbt>(clusterName, {holidaySchedule});
+
+                    const savedTargetTemperature = usesTargetTemperature ? encodedTemperature / 100 : targetTemperature;
+                    return {state: scheduleState(startTime, endTime, holidayMode, savedTargetTemperature)};
+                },
+                convertGet: async (entity) => {
+                    await entity.read<typeof clusterName, SonoffTrvzbt>(clusterName, ["holidaySchedule"]);
+                },
+            },
+        ];
+
+        return {exposes, fromZigbee, toZigbee, isModernExtend: true};
+    },
+    externalSwitchActions: (args: {endpointNames?: string[]; gate: FirmwareFeatureGate; withSwitchOnOff?: boolean}): ModernExtend => {
         const clusterName = "customClusterEwelink" as const;
+        const {endpointNames = undefined, gate, withSwitchOnOff = true} = args;
         const actionLookup: Record<number, string> = {
             2: "double_click",
             3: "long_press",
-            4: "switch_on",
-            5: "switch_off",
+            ...(withSwitchOnOff ? {4: "switch_on", 5: "switch_off"} : {}),
         };
-        const {endpointNames = undefined, gate} = args;
         const getActions = (device: Zh.Device | DummyDevice): string[] => {
             const actions = ["toggle"];
             if (utils.isDummyDevice(device) || gate(device)) {
@@ -2269,6 +2583,7 @@ const sonoffExtend = {
             name: "customClusterEwelink",
             ID: 0xfc11,
             attributes: {
+                childLock: {name: "childLock", ID: 0x0000, type: Zcl.DataType.BOOLEAN, write: true},
                 networkLed: {name: "networkLed", ID: 0x0001, type: Zcl.DataType.BOOLEAN, write: true},
                 backLight: {name: "backLight", ID: 0x0002, type: Zcl.DataType.BOOLEAN, write: true},
                 faultCode: {name: "faultCode", ID: 0x0010, type: Zcl.DataType.INT32, write: true, min: -2147483648},
@@ -2289,6 +2604,7 @@ const sonoffExtend = {
                 deviceWorkMode: {name: "deviceWorkMode", ID: 0x0018, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 detachRelayMode2: {name: "detachRelayMode2", ID: 0x0019, type: Zcl.DataType.BITMAP8, write: true},
                 motorTravelCalibrationAction: {name: "motorTravelCalibrationAction", ID: 0x5001, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                upperLimitCompensation: {name: "upperLimitCompensation", ID: 0x5002, type: Zcl.DataType.CHAR_STR, write: true},
                 lackWaterCloseValveTimeout: {name: "lackWaterCloseValveTimeout", ID: 0x5011, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
                 motorTravelCalibrationStatus: {name: "motorTravelCalibrationStatus", ID: 0x5012, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 motorRunStatus: {name: "motorRunStatus", ID: 0x5013, type: Zcl.DataType.UINT8, write: true, max: 0xff},
@@ -2310,6 +2626,7 @@ const sonoffExtend = {
                 levelForCalibration: {name: "levelForCalibration", ID: 0x4006, type: Zcl.DataType.UINT8},
                 programmableStepperSequence: {name: "programmableStepperSequence", ID: 0x0022, type: Zcl.DataType.ARRAY, write: true},
                 detachRelayActionEvent: {name: "detachRelayActionEvent", ID: 0x0028, type: Zcl.DataType.UINT8},
+                pulseFastClickEnableBitmap: {name: "pulseFastClickEnableBitmap", ID: 0x002b, type: Zcl.DataType.BITMAP8, write: true},
             },
             commands: {
                 protocolData: {name: "protocolData", ID: 0x01, parameters: [{name: "data", type: Zcl.BuffaloZclDataType.LIST_UINT8}]},
@@ -2706,7 +3023,13 @@ const sonoffExtend = {
                         .withValueStep(0.5),
                 )
                 .withFeature(
-                    e.binary("inching_mode", ea.SET, "ON", "OFF").withDescription("Set inching off or inching on mode.").withValueToggle("ON"),
+                    e
+                        .binary("inching_mode", ea.SET, "ON", "OFF")
+                        .withDescription(
+                            "Set inching off or inching on mode. OFF: turn off automatically after each turn on. " +
+                                "ON: turn on automatically after each turn off. Defaults to ON when omitted.",
+                        )
+                        .withValueToggle("ON"),
                 ),
             endpointNames,
         );
@@ -2725,7 +3048,15 @@ const sonoffExtend = {
                         inchingMode = `inching_mode_${meta.endpoint_name}`;
                     }
 
-                    const tmpTime = Number(Math.round(Number((value[inchingTime as keyof typeof value] * 2).toFixed(1))).toFixed(1));
+                    utils.assertObject<Record<string, unknown>>(value, key);
+                    const control = value[inchingControl];
+                    // Only the exact expose values are accepted: previously any value other than "DISABLE"
+                    // (e.g. "ON" or "OFF") silently enabled inching.
+                    utils.validateValue(control, ["ENABLE", "DISABLE"]);
+                    const mode = value[inchingMode] ?? "ON";
+                    utils.validateValue(mode, ["ON", "OFF"]);
+
+                    const tmpTime = Number(Math.round(Number(((value[inchingTime] as number) * 2).toFixed(1))).toFixed(1));
 
                     const payloadValue: number[] = [];
                     payloadValue[0] = 0x01; // Cmd
@@ -2734,10 +3065,10 @@ const sonoffExtend = {
                     payloadValue[3] = 0x80; // SeqNum
 
                     payloadValue[4] = 0x00; // Mode
-                    if (value[inchingControl as keyof typeof value] !== "DISABLE") {
+                    if (control === "ENABLE") {
                         payloadValue[4] |= 0x80;
                     }
-                    if (value[inchingMode as keyof typeof value] !== "OFF") {
+                    if (mode === "ON") {
                         payloadValue[4] |= 0x01;
                     }
 
@@ -2764,7 +3095,7 @@ const sonoffExtend = {
                         {data: payloadValue},
                         {manufacturerCode: Zcl.ManufacturerCode.SHENZHEN_COOLKIT_TECHNOLOGY_CO_LTD},
                     );
-                    return {state: {[key]: value}};
+                    return {state: {[key]: {...value, [inchingControl]: control, [inchingMode]: mode}}};
                 },
             },
         ];
@@ -2990,10 +3321,12 @@ const sonoffExtend = {
         const exposes = [
             e
                 .enum(activeGroupKey, ea.ALL, Object.keys(sonoffTrvzbtScheduleGroupLookup))
+                .withLabel("Weekly schedule active group")
                 .withCategory("config")
                 .withDescription("The schedule group currently used in Auto mode."),
             e
                 .enum(selectedGroupKey, ea.ALL, Object.keys(sonoffTrvzbtScheduleGroupLookup))
+                .withLabel("Weekly schedule edit group")
                 .withCategory("config")
                 .withDescription("Select the schedule group to view or edit its weekly schedule settings."),
             ...sonoffTrvzbtScheduleDays.map((day) =>
@@ -3047,13 +3380,19 @@ const sonoffExtend = {
             } satisfies Fz.Converter<typeof clusterName, SonoffTrvzbt, ["attributeReport", "readResponse"]>,
             {
                 cluster: clusterName,
-                type: ["raw"],
+                type: ["commandScheduleGroup", "raw"],
                 convert: (model, msg, publish, options, meta) => {
-                    if (!(msg.data instanceof Buffer)) return;
-                    const parsedRawCommand = parseSWVZFRawZclCommand(msg.data);
-                    if (parsedRawCommand?.commandId !== 0x13) return;
+                    let payload: Buffer;
+                    if (msg.data instanceof Buffer) {
+                        const parsedRawCommand = parseSWVZFRawZclCommand(msg.data);
+                        if (parsedRawCommand?.commandId !== 0x13) return;
+                        payload = parsedRawCommand.payload;
+                    } else if ("data" in msg.data) {
+                        payload = Buffer.from(msg.data.data);
+                    } else {
+                        return;
+                    }
 
-                    const payload = parsedRawCommand.payload;
                     logger.info(`TRV-ZBT received scheduleGroup payload=${formatSonoffTrvzbtPayload(payload)}`, NS);
                     if (payload.length < 4 || payload[0] !== 0x01) return;
                     const readOrWrite = payload[1];
@@ -3117,7 +3456,7 @@ const sonoffExtend = {
                     }
                     return result;
                 },
-            } satisfies Fz.Converter<typeof clusterName, SonoffTrvzbt, ["raw"]>,
+            } satisfies Fz.Converter<typeof clusterName, SonoffTrvzbt, ["commandScheduleGroup", "raw"]>,
         ];
 
         const toZigbee: Tz.Converter[] = [
@@ -3335,6 +3674,27 @@ const sonoffExtend = {
 
         return {exposes, fromZigbee, toZigbee, isModernExtend: true};
     },
+    trvValveOpening: (): ModernExtend =>
+        m.numeric<"customSonoffTrvzbt", SonoffTrvzbt>({
+            name: "valve_opening",
+            cluster: "customSonoffTrvzbt",
+            attribute: "valveOpeningRatio",
+            entityCategory: "diagnostic",
+            description: "Current valve opening percentage.",
+            valueMin: 0,
+            valueMax: 100,
+            unit: "%",
+            access: "STATE_GET",
+            fzConvert: (model, msg) => {
+                const opening = msg.data.valveOpeningRatio;
+                // Herdsman decodes the reserved UINT8 value 0xff as NaN.
+                if (typeof opening !== "number" || Number.isNaN(opening) || opening < 0 || opening > 100) {
+                    return;
+                }
+
+                return {valve_opening: opening};
+            },
+        }),
     motorTravelCalibrationStatus: (): ModernExtend => {
         const clusterName = "customSonoffTrvzbt";
         const key = "motor_travel_calibration_status";
@@ -4126,6 +4486,158 @@ const sonoffExtend = {
 
         return {configure, isModernExtend: true};
     },
+    remoteTemperatureSources: (sourceCount: number): ModernExtend => {
+        const clusterName = "customSonoffTrvzbt";
+        const temperatureScale = 100;
+        const {min: minTemperature, max: maxTemperature, step: temperatureStep} = sonoffTpWgzbaExternalTemperatureInputRange;
+        const sensorStates = {unbound: 0x00, online: 0x01, offline: 0x02, restored: 0x03} as const;
+        const slots: {temperatureKey: string; stateKey: string; sensorId: number}[] = [];
+        for (let sensorId = 1; sensorId <= sourceCount; sensorId++) {
+            const temperatureKey = `external_temperature_input_${sensorId}`;
+            const stateKey = `${temperatureKey}_state`;
+            slots.push({temperatureKey, stateKey, sensorId});
+        }
+        const exposes = slots.flatMap(({temperatureKey, stateKey, sensorId}) => [
+            e
+                .numeric(temperatureKey, ea.ALL)
+                .withLabel(`External temperature input ${sensorId}`)
+                .withDescription(
+                    "The value of an external temperature sensor. Note: synchronisation of this value with the external temperature sensor needs to happen outside of Zigbee2MQTT.",
+                )
+                .withCategory("config")
+                .withUnit("°C")
+                .withValueMin(minTemperature)
+                .withValueMax(maxTemperature)
+                .withValueStep(temperatureStep),
+            e
+                .enum(stateKey, ea.ALL, Object.keys(sensorStates))
+                .withLabel(`External temperature input ${sensorId} state`)
+                .withDescription(
+                    "Select the temperature source state used for control. " +
+                        "unbound: The external sensor is not bound. " +
+                        "online: Uses the external temperature sensor. " +
+                        "offline: The external sensor is offline. " +
+                        "restored: The external sensor has reconnected.",
+                )
+                .withCategory("config"),
+        ]);
+
+        const fromZigbee: Fz.Converter<typeof clusterName, SonoffTrvzbt, ["attributeReport", "readResponse"]>[] = [
+            {
+                cluster: clusterName,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const elements = zclArrayValueToBytes(msg.data.remoteAttributeLinkage);
+                    if (!elements || elements.length < 3 || elements[1] !== 0x01 || elements[2] !== 0x00) {
+                        return;
+                    }
+
+                    const data = Buffer.from(elements);
+                    const updates: Record<string, number | string | null> = {};
+                    let offset = 3;
+                    for (let index = 0; index < data[0]; index++) {
+                        if (offset + 2 > data.length) {
+                            return;
+                        }
+                        const type = data[offset];
+                        const start = offset + 2;
+                        const end = start + data[offset + 1];
+                        if (end > data.length) {
+                            return;
+                        }
+                        offset = end;
+                        if (type !== 0x03) {
+                            continue;
+                        }
+                        if (start === end) {
+                            return;
+                        }
+
+                        let itemOffset = start + 1;
+                        for (let sensorIndex = 0; sensorIndex < data[start]; sensorIndex++) {
+                            const valueOffset = itemOffset + 4;
+                            if (valueOffset > end) {
+                                return;
+                            }
+                            const sensorType = data[itemOffset];
+                            const slot = slots[data[itemOffset + 1] - 1];
+                            const sensorState = data[itemOffset + 2];
+                            const valueLength = data[itemOffset + 3];
+                            itemOffset = valueOffset + valueLength;
+                            if (itemOffset > end) {
+                                return;
+                            }
+                            if (sensorType !== 0x00 || !slot) {
+                                continue;
+                            }
+                            if (sensorState > 0x03 || (valueLength !== 0 && valueLength !== 2)) {
+                                return;
+                            }
+
+                            // A report can update a subset of the slots.
+                            updates[slot.stateKey] = utils.getFromLookupByValue(sensorState, sensorStates);
+                            if (sensorState === sensorStates.unbound || sensorState === sensorStates.offline) {
+                                updates[slot.temperatureKey] = null;
+                            } else if (valueLength === 2) {
+                                updates[slot.temperatureKey] = data.readInt16LE(valueOffset) / temperatureScale;
+                            }
+                        }
+                        if (itemOffset !== end) {
+                            return;
+                        }
+                    }
+                    if (offset === data.length && Object.keys(updates).length > 0) {
+                        return updates;
+                    }
+                },
+            },
+        ];
+
+        const toZigbee: Tz.Converter[] = slots.map(({temperatureKey, stateKey, sensorId}) => ({
+            key: [temperatureKey, stateKey],
+            convertSet: async (entity, key, value, meta) => {
+                // Z2M calls this converter once per slot, using either key from the message.
+                const temperature = (key === temperatureKey ? value : meta?.message?.[temperatureKey]) as number | null | undefined;
+                const requestedState = key === stateKey ? value : meta?.message?.[stateKey];
+                const defaultState = temperature === null ? "unbound" : "online";
+                const state = requestedState === undefined ? defaultState : requestedState;
+                const sensorState = sensorStates[state as keyof typeof sensorStates];
+
+                const clearsTemperature = sensorState === sensorStates.unbound || sensorState === sensorStates.offline;
+                if (!clearsTemperature && temperature === null) {
+                    logger.error(`Invalid ${temperatureKey}: null requires an unbound or offline state`, NS);
+                    return;
+                }
+
+                // One temperature sensor item per write, with its fixed slot ID.
+                const item = [0x00, sensorId, sensorState, 0x00];
+                const updatedState: Record<string, number | string | null> = {[stateKey]: utils.getFromLookupByValue(sensorState, sensorStates)};
+                if (clearsTemperature) {
+                    updatedState[temperatureKey] = null;
+                } else if (temperature !== undefined) {
+                    const encoded = Buffer.alloc(2);
+                    const rawTemperature = Math.round(temperature * temperatureScale);
+                    encoded.writeInt16LE(rawTemperature);
+                    item[3] = encoded.length;
+                    item.push(...encoded);
+                    updatedState[temperatureKey] = rawTemperature / temperatureScale;
+                }
+                const elements = [0x01, 0x01, 0x00, 0x03, 1 + item.length, 0x01, ...item];
+                await entity.write(clusterName, {
+                    [0x601e]: {
+                        type: Zcl.DataType.ARRAY,
+                        value: {elementType: Zcl.DataType.UINT8, elements},
+                    },
+                });
+                return {state: updatedState};
+            },
+            convertGet: async (entity) => {
+                await entity.read<typeof clusterName, SonoffTrvzbt>(clusterName, ["remoteAttributeLinkage"]);
+            },
+        }));
+
+        return {exposes, fromZigbee, toZigbee, isModernExtend: true};
+    },
     remoteTemperatureSource: (clusterName: "customSonoffTpWgzba" | "customSonoffTrvzbt"): ModernExtend => {
         const temperatureSensorSelectKey = "temperature_sensor_select";
         const externalTemperatureInputKey = "external_temperature_input";
@@ -4271,18 +4783,18 @@ const sonoffExtend = {
                 .withCategory("config"),
             e
                 .numeric("remote_temperature", ea.STATE_SET)
-                .withValueMin(-20)
+                .withValueMin(-50)
                 .withValueMax(60)
                 .withUnit("°C")
                 .withValueStep(0.1)
                 .withDescription(
-                    "Remote temperature value displayed on the E-ink screen. Note: wake up the device by pressing the button on the back before changing this value.",
+                    "Remote temperature value displayed on the E-ink screen. Note: Wake up the device by pressing the button on the back before changing this value. The configurable range is -50°C to 60°C. Please ensure the selected value is within the remote sensor's recommended operating temperature range.",
                 )
                 .withCategory("config"),
             e
                 .numeric("remote_humidity", ea.STATE_SET)
-                .withValueMin(5)
-                .withValueMax(95)
+                .withValueMin(1)
+                .withValueMax(99)
                 .withUnit("%")
                 .withDescription(
                     "Remote humidity value displayed on the E-ink screen. Note: wake up the device by pressing the button on the back before changing this value.",
@@ -4539,14 +5051,116 @@ const sonoffExtend = {
 
         return {exposes, fromZigbee, toZigbee, isModernExtend: true};
     },
+    tpWgzbaAntiStuck: (): ModernExtend => {
+        const clusterName = "customSonoffTpWgzba";
+        const dayKey = "anti_stuck_day";
+        const timeKey = "anti_stuck_time";
+        const durationKey = "anti_stuck_duration";
+        const scheduleKeys = [dayKey, timeKey, durationKey];
+        const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+        const minDuration = 1;
+        const maxDuration = 30;
+        const antiStuckSwitch = m.binary<typeof clusterName, SonoffTpWgzba>({
+            name: "anti_stuck",
+            label: "Valve anti-sticking",
+            cluster: clusterName,
+            attribute: "antiStuckEnable",
+            entityCategory: "config",
+            description:
+                "Helps prevent the valve from sticking after long periods of inactivity. When enabled, the thermostat turns on its 3 A powered relay output once a week for the set duration. Use this feature only if a thermal actuator is connected to this output.",
+            valueOn: ["ON", 0x01],
+            valueOff: ["OFF", 0x00],
+        });
+        const scheduleExposes = [
+            e
+                .enum(dayKey, ea.ALL, days)
+                .withLabel("Valve anti-sticking day")
+                .withCategory("config")
+                .withDescription("Choose the day of the week for the cycle."),
+            e
+                .text(timeKey, ea.ALL)
+                .withLabel("Valve anti-sticking start time")
+                .withCategory("config")
+                .withDescription("Set the start time in 24-hour format (HH:mm)."),
+            e
+                .numeric(durationKey, ea.ALL)
+                .withLabel("Valve anti-sticking duration")
+                .withCategory("config")
+                .withValueMin(minDuration)
+                .withValueMax(maxDuration)
+                .withValueStep(1)
+                .withUnit("min")
+                .withDescription("Set how long the relay output stays on, in minutes."),
+        ];
+        const scheduleState = (day: string, time: string, duration: number): KeyValueAny => ({
+            [dayKey]: day,
+            [timeKey]: time,
+            [durationKey]: duration,
+        });
+        const fromZigbee: Fz.Converter<typeof clusterName, SonoffTpWgzba, ["attributeReport", "readResponse"]>[] = [
+            {
+                cluster: clusterName,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const schedule = msg.data.antiStuckSchedule;
+                    if (schedule === undefined) {
+                        return;
+                    }
+                    const dayIndex = getSonoffStructNumber(schedule, 0, Zcl.DataType.UINT8);
+                    const startMinutes = getSonoffStructNumber(schedule, 1, Zcl.DataType.UINT16);
+                    const duration = getSonoffStructNumber(schedule, 2, Zcl.DataType.UINT8);
+                    const day = days[dayIndex];
+                    if (day === undefined || startMinutes === undefined || duration === undefined) {
+                        return;
+                    }
+                    return scheduleState(day, formatSonoffTpWgzbaTimeValue(startMinutes), duration);
+                },
+            },
+        ];
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: scheduleKeys,
+                convertSet: async (entity, key, value, meta) => {
+                    const update = {[key]: value};
+                    const settings = {...meta.state, ...update};
+                    const day = settings[dayKey] as string | undefined;
+                    const time = settings[timeKey] as string | undefined;
+                    const duration = settings[durationKey] as number | undefined;
+                    const startMinutes = time === undefined ? undefined : parseSonoffTpWgzbaTimeValue(time, timeKey);
+
+                    // The device accepts a complete schedule. Cache individual edits until all fields are set.
+                    const scheduleIsIncomplete = day === undefined || startMinutes === undefined || duration === undefined;
+                    if (scheduleIsIncomplete) {
+                        return {state: update};
+                    }
+                    const dayIndex = days.indexOf(day);
+                    const antiStuckSchedule: SonoffStructValue = [
+                        {elmType: Zcl.DataType.UINT8, elmVal: dayIndex},
+                        {elmType: Zcl.DataType.UINT16, elmVal: startMinutes},
+                        {elmType: Zcl.DataType.UINT8, elmVal: duration},
+                    ];
+                    await entity.write<typeof clusterName, SonoffTpWgzba>(clusterName, {antiStuckSchedule});
+                    return {state: scheduleState(day, time, duration)};
+                },
+                convertGet: async (entity) => {
+                    await entity.read<typeof clusterName, SonoffTpWgzba>(clusterName, ["antiStuckSchedule"]);
+                },
+            },
+        ];
+        return {
+            exposes: [...antiStuckSwitch.exposes, ...scheduleExposes],
+            fromZigbee: [...antiStuckSwitch.fromZigbee, ...fromZigbee],
+            toZigbee: [...antiStuckSwitch.toZigbee, ...toZigbee],
+            isModernExtend: true,
+        };
+    },
     tpWgzbaTimePeriod: (
+        clusterName: "customSonoffTpWgzba" | "customSonoffTrvzbt",
         key: "radar_do_not_disturb_period" | "night_mode_period",
         attribute: "radarDoNotDisturbPeriod" | "screenNightModePeriod",
         description: string,
     ): ModernExtend => {
-        const clusterName = "customSonoffTpWgzba";
         const exposes = [e.text(key, ea.ALL).withCategory("config").withDescription(`${description} Format: HH:mm-HH:mm, e.g. 00:00-06:00.`)];
-
         const fromZigbee: Fz.Converter<typeof clusterName, SonoffTpWgzba, ["attributeReport", "readResponse"]>[] = [
             {
                 cluster: clusterName,
@@ -5124,6 +5738,268 @@ const sonoffExtend = {
             isModernExtend: true,
         };
     },
+    // Bitmap on endpoint 1 with one bit per channel; when set, the channel only reports single presses.
+    singlePressOnly: (args: {endpointNames?: string[]; gate: FirmwareFeatureGate}): ModernExtend => {
+        const clusterName = "customClusterEwelink";
+        const {endpointNames, gate} = args;
+        const keys = endpointNames ? endpointNames.map((name) => `single_press_only_${name}`) : ["single_press_only"];
+        const exposes = keys.map((key) =>
+            e
+                .binary(key, ea.ALL, "ON", "OFF")
+                .withCategory("config")
+                .withDescription("Respond faster to a single press, double and long press actions are disabled"),
+        );
+        const fromZigbee = [
+            {
+                cluster: clusterName,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const value = msg.data.pulseFastClickEnableBitmap;
+                    if (value === undefined) return;
+                    return Object.fromEntries(keys.map((key, i) => [key, value & (1 << i) ? "ON" : "OFF"]));
+                },
+            } satisfies Fz.Converter<typeof clusterName, SonoffEwelink, ["attributeReport", "readResponse"]>,
+        ];
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: ["single_press_only"],
+                convertSet: async (entity, key, value, meta) => {
+                    const fullKey = endpointNames ? `${key}_${meta.endpoint_name}` : key;
+                    const bitmap = keys.reduce((acc, k, i) => ((k === fullKey ? value : meta.state[k]) === "ON" ? acc | (1 << i) : acc), 0);
+                    await meta.device
+                        .getEndpoint(1)
+                        .write<typeof clusterName, SonoffEwelink>(clusterName, {pulseFastClickEnableBitmap: bitmap}, defaultResponseOptions);
+                    return {state: {[key]: value}};
+                },
+                convertGet: async (entity, key, meta) => {
+                    await meta.device.getEndpoint(1).read<typeof clusterName, SonoffEwelink>(clusterName, ["pulseFastClickEnableBitmap"]);
+                },
+            },
+        ];
+        const configure: Configure[] = [
+            async (device) => {
+                if (gate(device)) await device.getEndpoint(1).read<typeof clusterName, SonoffEwelink>(clusterName, ["pulseFastClickEnableBitmap"]);
+            },
+        ];
+        return withConditionalExpose({exposes, fromZigbee, toZigbee, configure, isModernExtend: true}, gate);
+    },
+    // 0xFC11/0x5002 CHAR_STR TLV: [0x03, enable(0|1), 0x01, halfSeconds(0..240 => 0..120s)].
+    zbrbsUpperLimitCompensation: (gate: FirmwareFeatureGate): ModernExtend => {
+        const clusterName = "customClusterEwelink";
+        const attributeName = "upperLimitCompensation";
+        const enableKey = "manual_calibration_compensation";
+        const timeKey = "manual_calibration_compensation_time";
+        const defaultTimeSeconds = 10;
+        const maxTimeSeconds = 120;
+        const stepSeconds = 0.5;
+        const maxTimeRaw = maxTimeSeconds / stepSeconds;
+        // readResponse inserts 1-byte status (0x00) before CHAR_STR (0x42).
+        const readResponsePattern = Buffer.from([0x02, 0x50, 0x00, Zcl.DataType.CHAR_STR]);
+        const attributeReportPattern = Buffer.from([0x02, 0x50, Zcl.DataType.CHAR_STR]);
+
+        const decodeCompensationTlv = (
+            enableByte: number,
+            valueLen: number,
+            timeRaw: number,
+        ): {enabled: boolean; timeSeconds: number} | undefined => {
+            if (valueLen !== 0x01 || (enableByte !== 0x00 && enableByte !== 0x01) || timeRaw > maxTimeRaw) return;
+            return {enabled: enableByte === 0x01, timeSeconds: timeRaw * stepSeconds};
+        };
+
+        // Read raw bytes because CHAR_STR UTF-8 decoding corrupts >= 64s (0x80..0xF0).
+        const parseRawPayload = (rawData: Buffer, type: "attributeReport" | "readResponse"): {enabled: boolean; timeSeconds: number} | undefined => {
+            if (rawData.length < 7) return;
+            const headerLen = (rawData[0] & 0x04) !== 0 ? 5 : 3;
+            const pattern = type === "readResponse" ? readResponsePattern : attributeReportPattern;
+            const payloadIndex = rawData.indexOf(pattern, headerLen);
+            if (payloadIndex === -1) return;
+
+            const lenIndex = payloadIndex + pattern.length;
+            if (rawData.length < lenIndex + 4 || rawData[lenIndex] < 3) return;
+            return decodeCompensationTlv(rawData[lenIndex + 1], rawData[lenIndex + 2], rawData[lenIndex + 3]);
+        };
+
+        const parseCompensationSeconds = (raw: unknown): number => {
+            utils.assertNumber(raw, timeKey);
+            if (!Number.isFinite(raw) || raw < 0 || raw > maxTimeSeconds) {
+                throw new Error(`${timeKey} must be between 0 and ${maxTimeSeconds} seconds`);
+            }
+            if (Math.abs(raw / stepSeconds - Math.round(raw / stepSeconds)) > 1e-6) {
+                throw new Error(`${timeKey} must be a multiple of ${stepSeconds} seconds`);
+            }
+            return Math.round(raw / stepSeconds) * stepSeconds;
+        };
+
+        const exposes = [
+            e
+                .binary(enableKey, ea.ALL, "ON", "OFF")
+                .withCategory("config")
+                .withDescription("Enable Extra Time in manual calibration mode to add additional runtime when fully opening/closing the blind"),
+            e
+                .numeric(timeKey, ea.ALL)
+                .withValueMin(0)
+                .withValueMax(maxTimeSeconds)
+                .withValueStep(stepSeconds)
+                .withUnit("s")
+                .withCategory("config")
+                .withDescription(
+                    "Position accuracy with manual calibration may drift slightly over long-term use. Extra Time adds additional runtime to keep the blind opening/closing as expected. When enabled: Actual travel time = Calibrated travel time + Extra time",
+                ),
+        ];
+
+        const fromZigbee = [
+            {
+                cluster: clusterName,
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    const attrValue = msg.data[attributeName];
+                    if (attrValue === undefined) return;
+
+                    let parsed: {enabled: boolean; timeSeconds: number} | undefined;
+                    if (Buffer.isBuffer(msg.meta?.rawData)) {
+                        parsed = parseRawPayload(msg.meta.rawData, msg.type);
+                    }
+                    // Fallback when rawData is absent (ASCII < 0x80 only).
+                    if (!parsed && typeof attrValue === "string" && attrValue.length >= 3) {
+                        parsed = decodeCompensationTlv(attrValue.charCodeAt(0), attrValue.charCodeAt(1), attrValue.charCodeAt(2));
+                    }
+                    if (!parsed) return;
+
+                    return {
+                        [enableKey]: parsed.enabled ? "ON" : "OFF",
+                        [timeKey]: parsed.timeSeconds,
+                    };
+                },
+            } satisfies Fz.Converter<typeof clusterName, SonoffEwelink, ["attributeReport", "readResponse"]>,
+        ];
+
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: [enableKey, timeKey],
+                convertSet: async (entity, key, value, meta) => {
+                    const message = meta.message ?? {};
+                    // Normalize both keys from (key, value) and meta.message to avoid key-order drift.
+                    const enableRaw = key === enableKey ? value : message[enableKey];
+                    const timeRaw = key === timeKey ? value : message[timeKey];
+
+                    let enabled: boolean;
+                    if (enableRaw !== undefined) {
+                        utils.assertString(enableRaw, enableKey);
+                        const upper = enableRaw.toUpperCase();
+                        if (upper !== "ON" && upper !== "OFF") {
+                            throw new Error(`Invalid value '${enableRaw}' for '${enableKey}', expected 'ON' or 'OFF'`);
+                        }
+                        enabled = upper === "ON";
+                    } else {
+                        const cachedEnable = meta.state[enableKey];
+                        enabled = typeof cachedEnable === "string" ? cachedEnable.toUpperCase() === "ON" : cachedEnable === true;
+                    }
+
+                    // Preserve explicit time when provided; otherwise 0s on disable, cached/default 10s on enable.
+                    let timeSeconds: number;
+                    if (timeRaw !== undefined) {
+                        timeSeconds = parseCompensationSeconds(timeRaw);
+                    } else if (!enabled) {
+                        timeSeconds = 0;
+                    } else if (typeof meta.state[timeKey] === "number" && meta.state[timeKey] > 0 && meta.state[timeKey] <= maxTimeSeconds) {
+                        timeSeconds = parseCompensationSeconds(meta.state[timeKey]);
+                    } else {
+                        timeSeconds = defaultTimeSeconds;
+                    }
+
+                    // writeCharStr sends arrays verbatim, so include the leading 0x03 length byte.
+                    const rawTime = Math.round(timeSeconds / stepSeconds);
+                    const payload = [0x03, enabled ? 0x01 : 0x00, 0x01, rawTime];
+                    await entity.write<typeof clusterName, SonoffEwelink>(clusterName, {[attributeName]: payload}, defaultResponseOptions);
+
+                    return {
+                        state: {
+                            [enableKey]: enabled ? "ON" : "OFF",
+                            [timeKey]: timeSeconds,
+                        },
+                    };
+                },
+                convertGet: async (entity) => {
+                    await entity.read<typeof clusterName, SonoffEwelink>(clusterName, [attributeName], defaultResponseOptions);
+                },
+            },
+        ];
+
+        const configure: Configure[] = [
+            async (device) => {
+                if (!gate(device)) return;
+                await readAttributesInBatches<typeof clusterName, SonoffEwelink>(
+                    clusterName,
+                    [attributeName],
+                    device.getEndpoint(1),
+                    defaultResponseOptions,
+                );
+            },
+        ];
+
+        return withConditionalExpose({exposes, fromZigbee, toZigbee, configure, isModernExtend: true}, gate);
+    },
+    // Expose only windowCoveringMode (0x0017) bit0; avoid coverMode: true exposing unused bits.
+    zbrbsMotorReversal: (): ModernExtend => {
+        const key = "motor_reversal";
+        const exposes = [
+            e
+                .binary(key, ea.ALL, "ON", "OFF")
+                .withCategory("config")
+                .withDescription("Reverse the motor direction for both Zigbee commands and external switch controls."),
+        ];
+
+        const fromZigbee = [
+            {
+                cluster: "closuresWindowCovering",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg) => {
+                    if (msg.data.windowCoveringMode !== undefined) {
+                        return {[key]: (msg.data.windowCoveringMode & 0x01) !== 0 ? "ON" : "OFF"};
+                    }
+                },
+            } satisfies Fz.Converter<"closuresWindowCovering", undefined, ["attributeReport", "readResponse"]>,
+        ];
+
+        const toZigbee: Tz.Converter[] = [
+            {
+                key: [key],
+                convertSet: async (entity, _key, value, meta) => {
+                    utils.assertString(value, _key);
+                    const upper = value.toUpperCase();
+                    if (upper !== "ON" && upper !== "OFF") {
+                        throw new Error(`Invalid value '${value}' for '${_key}', expected 'ON' or 'OFF'`);
+                    }
+                    const reversed = upper === "ON";
+
+                    // Read-modify-write bit0 to preserve higher bits (e.g. LED feedback).
+                    let currentMode: unknown = utils.isEndpoint(entity)
+                        ? entity.getClusterAttributeValue("closuresWindowCovering", "windowCoveringMode")
+                        : undefined;
+                    if (typeof currentMode !== "number" && utils.isEndpoint(entity)) {
+                        const readResult = await entity.read("closuresWindowCovering", ["windowCoveringMode"]);
+                        currentMode = readResult.windowCoveringMode;
+                    }
+
+                    const baseMode = typeof currentMode === "number" ? currentMode : 0;
+                    const windowCoveringMode = reversed ? baseMode | 0x01 : baseMode & ~0x01;
+                    await entity.write("closuresWindowCovering", {windowCoveringMode}, utils.getOptions(meta.mapped, entity));
+                    return {state: {[key]: reversed ? "ON" : "OFF"}};
+                },
+                convertGet: async (entity) => {
+                    await entity.read("closuresWindowCovering", ["windowCoveringMode"]);
+                },
+            },
+        ];
+
+        const configure: Configure[] = [
+            async (device) => {
+                await readAttributesInBatches("closuresWindowCovering", ["windowCoveringMode"], device.getEndpoint(1));
+            },
+        ];
+
+        return {exposes, fromZigbee, toZigbee, configure, isModernExtend: true};
+    },
     detachRelayModeControl: (relayCount: number): ModernExtend => {
         const clusterName = "customClusterEwelink";
         const attributeName = "detachRelayMode2";
@@ -5493,12 +6369,12 @@ const sonoffExtend = {
                                 enable_min_current: enableMinCurrentBuffer,
                                 enable_min_power: enableMinPowerBuffer,
                                 enable_min_voltage: enableMinVoltageBuffer,
-                                max_current: maxCurrent,
-                                max_power: maxActPower,
-                                max_voltage: maxVoltage,
-                                min_current: minCurrent,
-                                min_power: minActPower,
-                                min_voltage: minVoltage,
+                                ...(enableMaxCurrentBuffer === "ENABLE" ? {max_current: maxCurrent} : {}),
+                                ...(enableMaxPowerBuffer === "ENABLE" ? {max_power: maxActPower} : {}),
+                                ...(enableMaxVoltageBuffer === "ENABLE" ? {max_voltage: maxVoltage} : {}),
+                                ...(enableMinCurrentBuffer === "ENABLE" ? {min_current: minCurrent} : {}),
+                                ...(enableMinPowerBuffer === "ENABLE" ? {min_power: minActPower} : {}),
+                                ...(enableMinVoltageBuffer === "ENABLE" ? {min_voltage: minVoltage} : {}),
                             },
                         };
                     }
@@ -9013,9 +9889,10 @@ const sonoffExtend = {
     }),
 };
 
-// Filter out 0 value for timer_mode_target_temp, as 0 indicates "no timer target temperature set"
-// and would be outside the valid range of 4-35°C, causing Home Assistant validation errors.
-// See: https://github.com/Koenkk/zigbee-herdsman-converters/issues/12847
+// Convert 0 (or non-finite) temporaryModeTemp to null for timer_mode_target_temp, as 0 indicates
+// "no timer target temperature set" and would be outside the valid range of 4-35°C, causing Home Assistant
+// validation errors. Returning null (instead of undefined) also clears any stale 0 in Z2M's cached state.
+// See: https://github.com/Koenkk/zigbee-herdsman-converters/issues/12847 and #14068
 const trvzbTimerModeTempFzConvert: Fz.Converter<"customSonoffTrvzb", SonoffTrvzb, ["attributeReport", "readResponse"]>["convert"] = (
     model,
     msg,
@@ -9024,8 +9901,12 @@ const trvzbTimerModeTempFzConvert: Fz.Converter<"customSonoffTrvzb", SonoffTrvzb
     meta,
 ) => {
     const value = msg.data["temporaryModeTemp"];
-    if (value !== undefined && value !== 0) {
-        return {timer_mode_target_temp: value / 100};
+    if (value !== undefined) {
+        const numericValue = Number(value);
+        if (!Number.isFinite(numericValue) || numericValue === 0) {
+            return {timer_mode_target_temp: null};
+        }
+        return {timer_mode_target_temp: numericValue / 100};
     }
     return undefined;
 };
@@ -10232,6 +11113,7 @@ export const definitions: DefinitionWithExtend[] = [
                         max: 0xff,
                     },
                     smartTempControl: {name: "smartTempControl", ID: 0x6017, type: Zcl.DataType.BITMAP8, write: true},
+                    screenDirection: {name: "screenDirection", ID: 0x0021, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
@@ -10443,6 +11325,18 @@ export const definitions: DefinitionWithExtend[] = [
                 valueOn: [true, 0x02],
                 valueOff: [false, 0x00],
             }),
+            withConditionalExpose(
+                m.enumLookup<"customSonoffTrvzb", SonoffTrvzb>({
+                    name: "screen_orientation",
+                    label: "Screen orientation",
+                    lookup: {standard: 2, flipped: 0},
+                    cluster: "customSonoffTrvzb",
+                    attribute: "screenDirection",
+                    entityCategory: "config",
+                    description: "Select the display orientation.",
+                }),
+                featureGates.trvzb_support_screen_orientation,
+            ),
         ],
         ota: true,
         configure: async (device, coordinatorEndpoint) => {
@@ -10488,7 +11382,7 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         version: "0.0.1",
         extend: [
-            m.battery(),
+            m.battery({voltage: true, voltageReporting: true}),
             m.customLocalTemperatureCalibrationRange({
                 min: sonoffTrvzbtLocalTemperatureCalibrationRange.min,
                 max: sonoffTrvzbtLocalTemperatureCalibrationRange.max,
@@ -10529,6 +11423,7 @@ export const definitions: DefinitionWithExtend[] = [
                     heatPercentageHour: {name: "heatPercentageHour", ID: 0x6033, type: Zcl.DataType.UINT8, max: 0xff},
                     motorTravelCalibration: {name: "motorTravelCalibration", ID: 0x6036, type: Zcl.DataType.BOOLEAN, write: true},
                     motorTravelCalibrationStatus: {name: "motorTravelCalibrationStatus", ID: 0x6037, type: Zcl.DataType.UINT8, max: 0xff},
+                    valveOpeningRatio: {name: "valveOpeningRatio", ID: 0x6040, type: Zcl.DataType.UINT8},
                 },
                 commands: {
                     readTemperatureControlHistory: {
@@ -10739,6 +11634,7 @@ export const definitions: DefinitionWithExtend[] = [
                 entityCategory: "config",
                 description: "Calibrates the valve travel range to ensure accurate opening and closing control.",
             }),
+            withConditionalExpose(sonoffExtend.trvValveOpening(), featureGates.trvzbt_support_valve_opening),
             sonoffExtend.motorTravelCalibrationStatus(),
             sonoffExtend.trvzbtBluetoothPairing(),
             sonoffExtend.trvzbtTemperatureControlHistory(),
@@ -10810,6 +11706,7 @@ export const definitions: DefinitionWithExtend[] = [
                 attributes: {
                     childLock: {name: "childLock", ID: 0x0000, type: Zcl.DataType.BOOLEAN, write: true},
                     btPairingBroadcastReq: {name: "btPairingBroadcastReq", ID: 0x0029, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                    defaultDisplayPage: {name: "defaultDisplayPage", ID: 0x002a, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                     openWindow: {name: "openWindow", ID: 0x6000, type: Zcl.DataType.BOOLEAN, write: true},
                     frostProtectionTemperature: {name: "frostProtectionTemperature", ID: 0x6002, type: Zcl.DataType.INT16, write: true, min: -32768},
                     temporaryMode: {name: "temporaryMode", ID: 0x6014, type: Zcl.DataType.UINT8, write: true, max: 0xff},
@@ -10833,6 +11730,10 @@ export const definitions: DefinitionWithExtend[] = [
                     screenNightModeEnable: {name: "screenNightModeEnable", ID: 0x6026, type: Zcl.DataType.BOOLEAN, write: true},
                     screenNightModePeriod: {name: "screenNightModePeriod", ID: 0x6027, type: Zcl.DataType.STRUCT, write: true},
                     relayOutputType: {name: "relayOutputType", ID: 0x6028, type: Zcl.DataType.BITMAP8, write: true, max: 0xff},
+                    holidayEnable: {name: "holidayEnable", ID: 0x602b, type: Zcl.DataType.BOOLEAN, write: true},
+                    holidaySchedule: {name: "holidaySchedule", ID: 0x602c, type: Zcl.DataType.STRUCT, write: true},
+                    antiStuckEnable: {name: "antiStuckEnable", ID: 0x602d, type: Zcl.DataType.BOOLEAN, write: true},
+                    antiStuckSchedule: {name: "antiStuckSchedule", ID: 0x602e, type: Zcl.DataType.STRUCT, write: true},
                     remoteAttributeLinkage: {name: "remoteAttributeLinkage", ID: 0x601e, type: Zcl.DataType.ARRAY, write: true},
                     currentNtcTemperature: {name: "currentNtcTemperature", ID: 0x6031, type: Zcl.DataType.INT16, min: -32768},
                     overheatProtectionTemperature: {
@@ -10892,6 +11793,28 @@ export const definitions: DefinitionWithExtend[] = [
             sonoffExtend.tpWgzbaTemporaryMode(),
             sonoffExtend.remoteTemperatureSource("customSonoffTpWgzba"),
             sonoffExtend.tpWgzbaTemperatureHysteresis(),
+            withConditionalExpose(sonoffExtend.tpWgzbaAntiStuck(), featureGates.tpwgzba_support_iteration),
+            withConditionalExpose(
+                {
+                    ...m.binary<"customSonoffTpWgzba", SonoffTpWgzba>({
+                        name: "holiday_enabled",
+                        label: "Holiday mode",
+                        cluster: "customSonoffTpWgzba",
+                        attribute: "holidayEnable",
+                        entityCategory: "config",
+                        description:
+                            "When enabled, the thermostat applies your holiday heating settings at the scheduled start time and resumes normal heating control at the scheduled end time. The thermostat screen displays HO while holiday mode is active.",
+                        valueOn: [true, 0x01],
+                        valueOff: [false, 0x00],
+                    }),
+                    configure: [],
+                },
+                featureGates.tpwgzba_support_iteration,
+            ),
+            withConditionalExpose(
+                sonoffExtend.holidaySchedule({clusterName: "customSonoffTpWgzba", canSelectHeatingBehavior: false}),
+                featureGates.tpwgzba_support_iteration,
+            ),
             sonoffExtend.tpWgzbaRelayOutput(),
             sonoffExtend.tpWgzbaNtcTemperature(),
             m.binary<"customSonoffTpWgzba", SonoffTpWgzba>({
@@ -10919,6 +11842,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.binary<"customSonoffTpWgzba", SonoffTpWgzba>({
                 name: "radar_detection",
+                label: "Radar detection switch",
                 cluster: "customSonoffTpWgzba",
                 attribute: "radarEnable",
                 entityCategory: "config",
@@ -10926,6 +11850,24 @@ export const definitions: DefinitionWithExtend[] = [
                 valueOn: ["enable", 0x01],
                 valueOff: ["disable", 0x00],
             }),
+            withConditionalExpose(
+                {
+                    ...m.numeric({
+                        name: "occupancy_timeout",
+                        label: "Occupancy hold time",
+                        cluster: "msOccupancySensing",
+                        attribute: "ultrasonicOToUDelay",
+                        entityCategory: "config",
+                        description:
+                            "Set how many seconds the status stays Occupied after the radar stops detecting anyone. If you turn off radar detection while the status is Occupied, it changes to Clear once the hold time expires.",
+                        valueMin: 10,
+                        valueMax: 3600,
+                        unit: "s",
+                    }),
+                    configure: [],
+                },
+                featureGates.tpwgzba_support_iteration,
+            ),
             m.enumLookup<"customSonoffTpWgzba", SonoffTpWgzba>({
                 name: "radar_sensitivity",
                 lookup: {low: 0, medium: 1, high: 2},
@@ -10939,14 +11881,38 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "customSonoffTpWgzba",
                 attribute: "radarDoNotDisturbEnable",
                 entityCategory: "config",
-                description: "Do not wake the screen automatically when presence is detected during the configured period.",
+                description: "Prevent radar detection from waking the screen automatically during the do-not-disturb period.",
                 valueOn: ["enable", 0x01],
                 valueOff: ["disable", 0x00],
             }),
             sonoffExtend.tpWgzbaTimePeriod(
+                "customSonoffTpWgzba",
                 "radar_do_not_disturb_period",
                 "radarDoNotDisturbPeriod",
-                "During the scheduled period, presence detection will not wake the screen automatically.",
+                "Period when radar detection does not wake the screen automatically.",
+            ),
+            withConditionalExpose(
+                m.occupancy({
+                    reporting: false,
+                    description:
+                        "Shows Occupied when the thermostat’s radar detects someone within range. Presence detection is paused when radar detection is disabled or Radar Do Not Disturb is active.",
+                }),
+                featureGates.tpwgzba_support_iteration,
+            ),
+            withConditionalExpose(
+                {
+                    ...m.enumLookup<"customSonoffTpWgzba", SonoffTpWgzba>({
+                        name: "screen_temperature_display",
+                        lookup: {ambient_temperature: 0x00, target_temperature: 0x01},
+                        cluster: "customSonoffTpWgzba",
+                        attribute: "defaultDisplayPage",
+                        entityCategory: "config",
+                        description:
+                            "Choose whether the screen shows the room temperature or the set temperature. The screen shows the room temperature by default. Press the thermostat button twice to switch between the two.",
+                    }),
+                    configure: [],
+                },
+                featureGates.tpwgzba_support_iteration,
             ),
             m.numeric<"customSonoffTpWgzba", SonoffTpWgzba>({
                 name: "standby_brightness",
@@ -10977,7 +11943,12 @@ export const definitions: DefinitionWithExtend[] = [
                 valueOn: ["enable", 0x01],
                 valueOff: ["disable", 0x00],
             }),
-            sonoffExtend.tpWgzbaTimePeriod("night_mode_period", "screenNightModePeriod", "Period during which night mode brightness is used."),
+            sonoffExtend.tpWgzbaTimePeriod(
+                "customSonoffTpWgzba",
+                "night_mode_period",
+                "screenNightModePeriod",
+                "Period during which night mode brightness is used.",
+            ),
             m.numeric<"customSonoffTpWgzba", SonoffTpWgzba>({
                 name: "night_brightness",
                 cluster: "customSonoffTpWgzba",
@@ -11006,11 +11977,36 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.bind(endpoint, coordinatorEndpoint, ["hvacThermostat"]);
             // await reporting.thermostatTemperature(endpoint);
             await endpoint.read("hvacThermostat", ["localTemperatureCalibration"]);
-            const customAttributes = [
-                0x0000, 0x0029, 0x6000, 0x6002, 0x6014, 0x6015, 0x6016, 0x601d, 0x601f, 0x6020, 0x6021, 0x6022, 0x6023, 0x6024, 0x6025, 0x6026,
-                0x6027, 0x6028, 0x601e, 0x6031, 0x6032, 0x6034, 0x6035,
+            const customAttributes: (keyof SonoffTpWgzba["attributes"])[] = [
+                "childLock",
+                "btPairingBroadcastReq",
+                "openWindow",
+                "frostProtectionTemperature",
+                "temporaryMode",
+                "temporaryModeTime",
+                "temporaryModeTemp",
+                "weeklyScheduleActiveNum",
+                "temperatureControlThreshold",
+                "radarSensitivityLevel",
+                "radarDoNotDisturbEnable",
+                "radarDoNotDisturbPeriod",
+                "screenWorkingBrightness",
+                "screenStandbyBrightness",
+                "screenNightStandbyBrightness",
+                "screenNightModeEnable",
+                "screenNightModePeriod",
+                "relayOutputType",
+                "remoteAttributeLinkage",
+                "currentNtcTemperature",
+                "overheatProtectionTemperature",
+                "overheatProtectionEnable",
+                "radarEnable",
             ];
-            await readAttributesInBatches(0xfc11, customAttributes, endpoint);
+            if (featureGates.tpwgzba_support_iteration(device)) {
+                customAttributes.push("antiStuckEnable", "antiStuckSchedule", "holidayEnable", "holidaySchedule", "defaultDisplayPage");
+                await readAttributesInBatches("msOccupancySensing", ["ultrasonicOToUDelay"], endpoint);
+            }
+            await readAttributesInBatches<"customSonoffTpWgzba", SonoffTpWgzba>("customSonoffTpWgzba", customAttributes, endpoint);
         },
     },
     {
@@ -11074,11 +12070,20 @@ export const definitions: DefinitionWithExtend[] = [
                     heatPercentageHour: {name: "heatPercentageHour", ID: 0x6033, type: Zcl.DataType.UINT8, max: 0xff},
                     motorTravelCalibration: {name: "motorTravelCalibration", ID: 0x6036, type: Zcl.DataType.BOOLEAN, write: true},
                     motorTravelCalibrationStatus: {name: "motorTravelCalibrationStatus", ID: 0x6037, type: Zcl.DataType.UINT8, max: 0xff},
+                    screenNightModeEnable: {name: "screenNightModeEnable", ID: 0x6026, type: Zcl.DataType.BOOLEAN, write: true},
+                    screenNightModePeriod: {name: "screenNightModePeriod", ID: 0x6027, type: Zcl.DataType.STRUCT, write: true},
+                    holidayEnable: {name: "holidayEnable", ID: 0x602b, type: Zcl.DataType.BOOLEAN, write: true},
+                    holidaySchedule: {name: "holidaySchedule", ID: 0x602c, type: Zcl.DataType.STRUCT, write: true},
+                    valveOpeningRatio: {name: "valveOpeningRatio", ID: 0x6040, type: Zcl.DataType.UINT8},
+                    valveDirectControl: {name: "valveDirectControl", ID: 0x6041, type: Zcl.DataType.ARRAY, write: true},
+                    deviceWorkMode: {name: "deviceWorkMode", ID: 0x0018, type: Zcl.DataType.UINT8},
                 },
                 commands: {
                     scheduleGroup: {name: "scheduleGroup", ID: 0x13, parameters: [{name: "data", type: Zcl.BuffaloZclDataType.LIST_UINT8}]},
                 },
-                commandsResponse: {},
+                commandsResponse: {
+                    scheduleGroup: {name: "scheduleGroup", ID: 0x13, parameters: [{name: "data", type: Zcl.BuffaloZclDataType.BUFFER}]},
+                },
             }),
             sonoffExtend.trvzbtFaultCode(),
             m.enumLookup<"customSonoffTrvzbt", SonoffTrvzbt>({
@@ -11120,7 +12125,24 @@ export const definitions: DefinitionWithExtend[] = [
                 unit: "°C",
                 scale: 100,
             }),
-            sonoffExtend.remoteTemperatureSource("customSonoffTrvzbt"),
+            withConditionalExpose(sonoffExtend.remoteTemperatureSource("customSonoffTrvzbt"), featureGates.trvzbl_support_single_temperature),
+            withConditionalExpose(sonoffExtend.remoteTemperatureSources(5), featureGates.trvzbl_support_iteration),
+            m.enumLookup<"customSonoffTrvzbt", SonoffTrvzbt>({
+                name: "device_work_mode",
+                lookup: {
+                    frost_protection: 0x02,
+                    manual: 0x03,
+                    schedule: 0x04,
+                    temporary_manual: 0x05,
+                    holiday: 0x06,
+                    direct_control: 0x07,
+                },
+                cluster: "customSonoffTrvzbt",
+                attribute: "deviceWorkMode",
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
+                description: "Operating mode reported by the device.",
+            }),
             m.numeric<"customSonoffTrvzbt", SonoffTrvzbt>({
                 name: "idle_steps",
                 cluster: "customSonoffTrvzbt",
@@ -11245,19 +12267,90 @@ export const definitions: DefinitionWithExtend[] = [
                 lookup: {calibrate: 0x01},
                 cluster: "customSonoffTrvzbt",
                 attribute: "motorTravelCalibration",
+                access: "SET",
                 entityCategory: "config",
                 description: "Calibrates the valve travel range to ensure accurate opening and closing control.",
             }),
+            sonoffExtend.trvValveOpening(),
+            // The device configure function reads these switches only on supported firmware.
+            withConditionalExpose(
+                {
+                    ...m.binary<"customSonoffTrvzbt", SonoffTrvzbt>({
+                        name: "night_mode",
+                        cluster: "customSonoffTrvzbt",
+                        attribute: "screenNightModeEnable",
+                        entityCategory: "config",
+                        description: "Reduce screen brightness during the scheduled period.",
+                        valueOn: ["enable", 0x01],
+                        valueOff: ["disable", 0x00],
+                    }),
+                    configure: [],
+                },
+                featureGates.trvzbl_support_iteration,
+            ),
+            withConditionalExpose(
+                sonoffExtend.tpWgzbaTimePeriod(
+                    "customSonoffTrvzbt",
+                    "night_mode_period",
+                    "screenNightModePeriod",
+                    "Period during which night mode brightness is used.",
+                ),
+                featureGates.trvzbl_support_iteration,
+            ),
+            withConditionalExpose(
+                {
+                    ...m.binary<"customSonoffTrvzbt", SonoffTrvzbt>({
+                        name: "holiday_enabled",
+                        label: "Holiday mode",
+                        cluster: "customSonoffTrvzbt",
+                        attribute: "holidayEnable",
+                        entityCategory: "config",
+                        description:
+                            "When enabled, the thermostat applies your holiday heating settings at the scheduled start time and resumes normal heating control at the scheduled end time. The thermostat screen displays HO while holiday mode is active.",
+                        valueOn: [true, 0x01],
+                        valueOff: [false, 0x00],
+                    }),
+                    configure: [],
+                },
+                featureGates.trvzbl_support_iteration,
+            ),
+            withConditionalExpose(
+                sonoffExtend.holidaySchedule({clusterName: "customSonoffTrvzbt", canSelectHeatingBehavior: true}),
+                featureGates.trvzbl_support_iteration,
+            ),
+            withConditionalExpose(sonoffExtend.valveControl(), featureGates.trvzbl_support_iteration),
             sonoffExtend.motorTravelCalibrationStatus(),
         ],
         ota: true,
         configure: async (device) => {
             const endpoint = device.getEndpoint(1);
-            const customAttributes = [
-                0x0000, 0x0010, 0x0021, 0x6000, 0x6002, 0x6003, 0x6004, 0x6005, 0x6006, 0x6007, 0x600b, 0x600c, 0x6011, 0x6013, 0x6014, 0x6016,
-                0x601c, 0x601d, 0x601e, 0x6033, 0x6037,
+            const customAttributes: (keyof SonoffTrvzbt["attributes"])[] = [
+                "childLock",
+                "faultCode",
+                "screenDirection",
+                "openWindow",
+                "frostProtectionTemperature",
+                "idleSteps",
+                "closingSteps",
+                "valveOpeningLimitVoltage",
+                "valveClosingLimitVoltage",
+                "valveMotorRunningVoltage",
+                "valveOpeningDegree",
+                "valveClosingDegree",
+                "temperatureTriggerOfValveOpening",
+                "temperatureControlMode",
+                "temporaryMode",
+                "temporaryModeTemp",
+                "lowBatteryValveState",
+                "weeklyScheduleActiveNum",
+                "remoteAttributeLinkage",
+                "heatPercentageHour",
+                "motorTravelCalibrationStatus",
             ];
-            await readAttributesInBatches(0xfc11, customAttributes, endpoint);
+            if (featureGates.trvzbl_support_iteration(device)) {
+                customAttributes.push("screenNightModePeriod", "holidayEnable", "holidaySchedule", "valveDirectControl", "screenNightModeEnable");
+            }
+            await readAttributesInBatches<"customSonoffTrvzbt", SonoffTrvzbt>("customSonoffTrvzbt", customAttributes, endpoint);
         },
     },
     {
@@ -11275,6 +12368,18 @@ export const definitions: DefinitionWithExtend[] = [
                 configureReporting: true,
             }),
             sonoffExtend.addCustomClusterEwelink(),
+            withConditionalExpose(
+                m.binary<"customClusterEwelink", SonoffEwelink>({
+                    name: "child_lock",
+                    cluster: "customClusterEwelink",
+                    attribute: "childLock",
+                    entityCategory: "config",
+                    description: "Enables/disables physical input on the device",
+                    valueOn: ["LOCK", 0x01],
+                    valueOff: ["UNLOCK", 0x00],
+                }),
+                featureGates.s60zbtp_support_child_lock,
+            ),
             m.binary<"customClusterEwelink", SonoffEwelink>({
                 name: "network_indicator",
                 cluster: "customClusterEwelink",
@@ -11406,6 +12511,18 @@ export const definitions: DefinitionWithExtend[] = [
                 configureReporting: true,
             }),
             sonoffExtend.addCustomClusterEwelink(),
+            withConditionalExpose(
+                m.binary<"customClusterEwelink", SonoffEwelink>({
+                    name: "child_lock",
+                    cluster: "customClusterEwelink",
+                    attribute: "childLock",
+                    entityCategory: "config",
+                    description: "Enables/disables physical input on the device",
+                    valueOn: ["LOCK", 0x01],
+                    valueOff: ["UNLOCK", 0x00],
+                }),
+                featureGates.s60zbtp_support_child_lock,
+            ),
             m.binary<"customClusterEwelink", SonoffEwelink>({
                 name: "network_indicator",
                 cluster: "customClusterEwelink",
@@ -11734,7 +12851,8 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Zigbee Smart one-channel wall switch (type 120)",
         ota: true,
         extend: [
-            m.commandsOnOff({commands: ["toggle"], bind: false}),
+            sonoffExtend.externalSwitchActions({gate: featureGates.zbm5_external_switch_actions, withSwitchOnOff: false}),
+            sonoffExtend.singlePressOnly({gate: featureGates.zbm5_external_switch_actions}),
             m.onOff(),
             sonoffExtend.addCustomClusterEwelink(),
             m.enumLookup<"customClusterEwelink", SonoffEwelink>({
@@ -11783,7 +12901,12 @@ export const definitions: DefinitionWithExtend[] = [
         ota: true,
         extend: [
             m.deviceEndpoints({endpoints: {l1: 1, l2: 2}}),
-            m.commandsOnOff({commands: ["toggle"], endpointNames: ["l1", "l2"], bind: false}),
+            sonoffExtend.externalSwitchActions({
+                endpointNames: ["l1", "l2"],
+                gate: featureGates.zbm5_external_switch_actions,
+                withSwitchOnOff: false,
+            }),
+            sonoffExtend.singlePressOnly({endpointNames: ["l1", "l2"], gate: featureGates.zbm5_external_switch_actions}),
             m.onOff({endpointNames: ["l1", "l2"]}),
             sonoffExtend.addCustomClusterEwelink(),
             m.enumLookup<"customClusterEwelink", SonoffEwelink>({
@@ -11837,7 +12960,12 @@ export const definitions: DefinitionWithExtend[] = [
         ota: true,
         extend: [
             m.deviceEndpoints({endpoints: {l1: 1, l2: 2, l3: 3}}),
-            m.commandsOnOff({commands: ["toggle"], endpointNames: ["l1", "l2", "l3"], bind: false}),
+            sonoffExtend.externalSwitchActions({
+                endpointNames: ["l1", "l2", "l3"],
+                gate: featureGates.zbm5_external_switch_actions,
+                withSwitchOnOff: false,
+            }),
+            sonoffExtend.singlePressOnly({endpointNames: ["l1", "l2", "l3"], gate: featureGates.zbm5_external_switch_actions}),
             m.onOff({endpointNames: ["l1", "l2", "l3"]}),
             sonoffExtend.addCustomClusterEwelink(),
             m.enumLookup<"customClusterEwelink", SonoffEwelink>({
@@ -11918,7 +13046,10 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "The motor's current operating status, such as forward rotation, reverse rotation, and stop.",
                 access: "STATE_GET",
             }),
-            sonoffExtend.externalSwitchTriggerMode(),
+            // Firmware only supports edge and pulse (no following modes).
+            sonoffExtend.externalSwitchTriggerMode({values: ["edge", "pulse"]}),
+            sonoffExtend.zbrbsMotorReversal(),
+            sonoffExtend.zbrbsUpperLimitCompensation(featureGates.zbrbs_upper_limit_compensation),
             withConditionalExpose(
                 m.binary<"customClusterEwelink", SonoffEwelink>({
                     name: "single_switch_mode",
@@ -11933,7 +13064,7 @@ export const definitions: DefinitionWithExtend[] = [
                 featureGates.zbrbs_single_switch_mode,
             ),
         ],
-        version: "0.0.1",
+        version: "0.0.2",
         ota: {
             // imageType is duplicated with SWV-ZFE/ZNE, so modelId is added to prevent OTA firmware error detection
             modelId: "MINI-ZBRBS",
@@ -12448,7 +13579,6 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Shared measured water flow across both outlets",
                 unit: "m³/h",
                 access: "STATE",
-                reporting: {min: 10, max: 3600, change: 1},
                 fzConvert: (_model, msg) => {
                     if (msg.endpoint.ID !== 1 || !Object.hasOwn(msg.data, "measuredValue")) return;
                     // Null reports interleave with measured values; do not turn unknown flow into zero.
@@ -12593,6 +13723,16 @@ export const definitions: DefinitionWithExtend[] = [
 
             const endpoint = device.getEndpoint(1);
             if (endpoint) {
+                if (endpoint.supportsInputCluster("msFlowMeasurement")) {
+                    try {
+                        await reporting.bind(endpoint, coordinatorEndpoint, ["msFlowMeasurement"]);
+                        await endpoint.configureReporting("msFlowMeasurement", [
+                            {attribute: "measuredValue", minimumReportInterval: 10, maximumReportInterval: 3600, reportableChange: 1},
+                        ]);
+                    } catch (error) {
+                        logger.warning(`SWV-ZF2 msFlowMeasurement bind/reporting failed: ${error}`, NS);
+                    }
+                }
                 await endpoint.read("customClusterEwelink", [0x500c]).catch((error) => {
                     logger.warning(`SWV-ZF2 read customClusterEwelink(valveAbnormalState) failed: ${error}`, NS);
                 });
@@ -13952,7 +15092,7 @@ export const definitions: DefinitionWithExtend[] = [
                     },
                 },
             }),
-            m.battery(),
+            m.battery({voltage: true, voltageReporting: true}),
             m.temperature({reporting: {min: 5, max: 1800, change: 20}}),
             m.humidity({reporting: {min: 5, max: 1800, change: 100}}),
             sonoffExtend.temperatureHumidityCalculatedValues(),

@@ -1516,3 +1516,139 @@ describe("Shelly RPC hygiene", () => {
         await pendingA;
     });
 });
+
+describe("Shelly WS90 calculated sensors", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    const mockWS90 = () =>
+        mockDevice({
+            modelID: "Ecowitt WS90",
+            manufacturerName: "Shelly",
+            endpoints: [{ID: 1, profileID: 260, deviceID: 12, inputClusterIDs: [0, 1, 3, 0x400, 0x402, 0x403, 0x405], outputClusterIDs: []}],
+        });
+
+    it("uses hPa for pressure_trend and ignores stale kPa history", async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-07-22T10:00:00Z"));
+        const device = mockWS90();
+        device.meta.ws90 = {pressureHistory: {value: 100.1, time: Date.now() - 3600 * 1000}};
+        const definition = await findByDevice(device);
+        const pressureConverters = definition.fromZigbee.filter((c) => c.cluster === "msPressureMeasurement");
+        const meta = {device, state: {}, deviceExposesChanged: () => {}} as never;
+
+        const result = Object.assign(
+            {},
+            ...pressureConverters.map(
+                (c) =>
+                    (c as Fz.Converter).convert(
+                        definition,
+                        {data: {measuredValue: 1013}, endpoint: device.getEndpoint(1), device, type: "attributeReport"} as never,
+                        vi.fn(),
+                        {},
+                        meta,
+                    ) ?? {},
+            ),
+        ) as Record<string, unknown>;
+
+        expect(result.pressure_trend).toBe(0);
+    });
+
+    it("uses rain_status for heat_stress and preserves rain_rate on status-only reports", async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-07-22T10:00:00Z"));
+        const device = mockWS90();
+        const definition = await findByDevice(device);
+        const meta = {device, state: {}, deviceExposesChanged: () => {}} as never;
+        const send = (cluster: string, data: Record<string, unknown>) =>
+            Object.assign(
+                {},
+                ...definition.fromZigbee
+                    .filter((c) => c.cluster === cluster)
+                    .map(
+                        (c) =>
+                            (c as Fz.Converter).convert(
+                                definition,
+                                {data, endpoint: device.getEndpoint(1), device, type: "attributeReport"} as never,
+                                vi.fn(),
+                                {},
+                                meta,
+                            ) ?? {},
+                    ),
+            ) as Record<string, unknown>;
+
+        send("msRelativeHumidity", {measuredValue: 8900});
+        send("msIlluminanceMeasurement", {measuredValue: Math.round(10000 * Math.log10(18785) + 1)});
+        send("shellyWS90Wind", {windSpeed: 5});
+        send("shellyWS90Rain", {precipitation: 100, rainStatus: 0});
+        const dry = send("msTemperatureMeasurement", {measuredValue: 1770});
+        expect(dry.heat_stress).toBe(43);
+
+        vi.setSystemTime(new Date("2026-07-22T10:02:00Z"));
+        const rain = send("shellyWS90Rain", {precipitation: 120, rainStatus: 1});
+        expect(rain.rain_rate).toBe(60);
+        expect(rain.heat_stress).toBe(31);
+
+        vi.setSystemTime(new Date("2026-07-22T10:02:10Z"));
+        const statusOnly = send("shellyWS90Rain", {rainStatus: 1});
+        expect(statusOnly.rain_rate).toBe(60);
+    });
+});
+
+describe("Shelly 2PM Gen4 firmware 2.2.1", () => {
+    it("matches Shelly 2PM Gen4 switch mode on firmware 2.2.1 and skips genOnOffSwitchCfg on ep 4", async () => {
+        const meterAttrs = {
+            haElectricalMeasurement: {
+                acVoltageMultiplier: 1,
+                acVoltageDivisor: 100,
+                acCurrentMultiplier: 1,
+                acCurrentDivisor: 1000,
+                acPowerMultiplier: 1,
+                acPowerDivisor: 1,
+            },
+            seMetering: {multiplier: 1, divisor: 1000},
+        };
+        const device = mockDevice({
+            type: "Router",
+            manufacturerName: "Shelly",
+            modelID: "2PM",
+            powerSource: "Mains (single phase)",
+            endpoints: [
+                {ID: 1, profileID: 260, deviceID: 266, inputClusters: [0, 3, 4, 5, 6, 2820, 1794], outputClusters: [25], attributes: meterAttrs},
+                {ID: 2, profileID: 260, deviceID: 266, inputClusters: [4, 5, 6, 2820, 1794], outputClusters: [], attributes: meterAttrs},
+                {ID: 3, inputClusters: [7], outputClusters: [3, 4, 5, 6]},
+                {ID: 4, profileID: 260, deviceID: 266, inputClusters: [4, 5, 6, 2820, 1794], outputClusters: []},
+                {ID: 5, inputClusters: [], outputClusters: [3, 4, 6, 8, 258]},
+                {ID: 239, profileID: 49153, deviceID: 8193, inputClusters: [64513, 64514], outputClusters: []},
+                {ID: 242, profileID: 41440, deviceID: 97, inputClusters: [], outputClusters: [33]},
+            ],
+        });
+        const definition = await findByDevice(device);
+        expect(definition.model).toBe("S4SW-002P16EU-SWITCH");
+
+        for (const epID of [1, 2, 4]) {
+            const ep = device.getEndpoint(epID);
+            vi.spyOn(ep, "getClusterAttributeValue").mockReturnValue(1);
+            (ep.read as ReturnType<typeof vi.fn>).mockResolvedValue({
+                acVoltageMultiplier: 1,
+                acVoltageDivisor: 100,
+                acCurrentMultiplier: 1,
+                acCurrentDivisor: 1000,
+                acPowerMultiplier: 1,
+                acPowerDivisor: 1,
+                multiplier: 1,
+                divisor: 1000,
+            });
+        }
+
+        const exposes = typeof definition.exposes === "function" ? definition.exposes(device, {}) : definition.exposes;
+        const switchTypeEndpoints = exposes.filter((ex) => ex.name === "switch_type").map((ex) => ex.endpoint);
+        expect(switchTypeEndpoints).toEqual(["sw1"]);
+
+        const coordinatorEndpoint = mockDevice({modelID: "coordinator", endpoints: [{ID: 1}]}).getEndpoint(1);
+        await definition.configure(device, coordinatorEndpoint, definition);
+        expect(device.getEndpoint(3).read).toHaveBeenCalledWith("genOnOffSwitchCfg", ["switchType"]);
+        expect(device.getEndpoint(4).read).not.toHaveBeenCalledWith("genOnOffSwitchCfg", expect.anything());
+    });
+});

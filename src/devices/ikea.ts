@@ -472,7 +472,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "L2207",
         vendor: "IKEA",
         description: "JETSTROM ceiling light panel, white spectrum, 60x60 cm",
-        extend: [addCustomClusterManuSpecificIkeaUnknown(), ikeaLight({colorTemp: true}), m.identify()],
+        extend: [addCustomClusterManuSpecificIkeaUnknown(), ikeaLight({colorTemp: {range: [200, 454]}}), m.identify()],
     },
     {
         zigbeeModel: ["JETSTROM 3030 wall", "JETSTROM 3030 NA wall"],
@@ -596,7 +596,7 @@ export const definitions: DefinitionWithExtend[] = [
                 fingerprint: [{modelID: "KAJPLATS E14 CWS globe 806lm"}],
             },
             {
-                model: "LED2410R5/LED2410R5NA",
+                model: "LED2410R5/LED2410R5NA/LED2410R5JP",
                 description: "KAJPLATS GU10 bulb, color/white spectrum, 470/575 lm (Matter)",
                 fingerprint: [{modelID: "KAJPLATS GU10 CWS 575lm"}],
             },

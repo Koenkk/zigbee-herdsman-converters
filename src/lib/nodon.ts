@@ -10,7 +10,6 @@ const e = exposes.presets;
 const NS = "zhc:nodon";
 
 const PILOT_WIRE_CLUSTER = "customClusterNodOnPilotWire";
-const manufacturerOptions = {manufacturerCode: Zcl.ManufacturerCode.NODON};
 
 interface NodonPilotWire {
     attributes: {
@@ -22,24 +21,25 @@ interface NodonPilotWire {
     commandResponses: never;
 }
 
-const pilotWireCluster = deviceAddCustomCluster(PILOT_WIRE_CLUSTER, {
-    name: "customClusterNodOnPilotWire",
-    ID: 0xfc00,
-    manufacturerCode: Zcl.ManufacturerCode.NODON,
-    attributes: {
-        mode: {name: "mode", ID: 0x0000, type: Zcl.DataType.UINT8, write: true, max: 0xff},
-    },
-    commands: {
-        setMode: {
-            name: "setMode",
-            ID: 0x0000,
-            parameters: [{name: "mode", type: Zcl.DataType.UINT8, max: 0xff}],
+const pilotWireCluster = (manufacturerCode: number) =>
+    deviceAddCustomCluster(PILOT_WIRE_CLUSTER, {
+        name: "customClusterNodOnPilotWire",
+        ID: 0xfc00,
+        manufacturerCode,
+        attributes: {
+            mode: {name: "mode", ID: 0x0000, type: Zcl.DataType.UINT8, write: true, max: 0xff},
         },
-    },
-    commandsResponse: {},
-});
+        commands: {
+            setMode: {
+                name: "setMode",
+                ID: 0x0000,
+                parameters: [{name: "mode", type: Zcl.DataType.UINT8, max: 0xff}],
+            },
+        },
+        commandsResponse: {},
+    });
 
-const pilotWireConfig = (configureReporting: boolean): ModernExtend => {
+const pilotWireConfig = (configureReporting: boolean, manufacturerCode: number): ModernExtend => {
     return {
         exposes: [e.pilot_wire_mode()],
         fromZigbee: [
@@ -81,7 +81,7 @@ const pilotWireConfig = (configureReporting: boolean): ModernExtend => {
                     return {state: {pilot_wire_mode: value}};
                 },
                 convertGet: async (entity, key, meta) => {
-                    await entity.read<typeof PILOT_WIRE_CLUSTER, NodonPilotWire>(PILOT_WIRE_CLUSTER, [0x0000], manufacturerOptions);
+                    await entity.read<typeof PILOT_WIRE_CLUSTER, NodonPilotWire>(PILOT_WIRE_CLUSTER, [0x0000], {manufacturerCode});
                 },
             },
         ],
@@ -101,4 +101,8 @@ const pilotWireConfig = (configureReporting: boolean): ModernExtend => {
     };
 };
 
-export const nodonPilotWire = (configureReporting: boolean): ModernExtend[] => [pilotWireCluster, pilotWireConfig(configureReporting)];
+// OEM variants (e.g. VAV) expose the same cluster under their own manufacturer code
+export const nodonPilotWire = (configureReporting: boolean, manufacturerCode: number = Zcl.ManufacturerCode.NODON): ModernExtend[] => [
+    pilotWireCluster(manufacturerCode),
+    pilotWireConfig(configureReporting, manufacturerCode),
+];

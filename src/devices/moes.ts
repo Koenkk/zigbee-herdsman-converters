@@ -1224,7 +1224,7 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_dq8bu0pt", "_TZE200_hmabvy81", "_TZE200_9dhenr94"]),
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_dq8bu0pt", "_TZE200_hmabvy81", "_TZE200_9dhenr94", "_TZE284_dq8bu0pt"]),
         model: "SFL02-Z-4",
         vendor: "Moes",
         description: "Star feather smart switch 4 gangs",
@@ -1528,6 +1528,35 @@ export const definitions: DefinitionWithExtend[] = [
             const heatingStepSize = device.manufacturerName === "_TZE204_5toc8efa" ? 0.5 : 1;
             const runningStates: ThermostatRunningState[] =
                 device.manufacturerName === "_TZE200_aoclfnxz" ? ["idle", "heat"] : ["idle", "heat", "cool"];
+            if (device.manufacturerName === "_TZE284_ye5jkfsb") {
+                // Floor heating variant (ME81H.16): DP 101 is the floor probe temperature, not the schedule,
+                // and the max temperature limit (DP 18) is not acknowledged by the device.
+                const climate = e
+                    .climate()
+                    .withLocalTemperature(ea.STATE, "Temperature of the controlling sensor: air in IN and OU, floor in AL")
+                    .withSetpoint("current_heating_setpoint", 5, 90, 1, ea.STATE_SET)
+                    .withLocalTemperatureCalibration(-30, 30, 0.1, ea.STATE_SET)
+                    .withSystemMode(["off", "heat"], ea.STATE_SET)
+                    .withRunningState(runningStates, ea.STATE)
+                    .withPreset(["hold", "program"]);
+                climate.features
+                    .find((f) => f.name === "current_heating_setpoint")
+                    ?.withDescription("Target for the controlling sensor: air temperature in IN and OU, floor temperature in AL");
+                return [
+                    e.child_lock(),
+                    e.deadzone_temperature(),
+                    e.min_temperature_limit().withValueMax(10),
+                    // Temperatures grouped together: floor, local, setpoint
+                    e.numeric("floor_temperature", ea.STATE).withUnit("°C").withDescription("Floor probe temperature"),
+                    climate,
+                    e
+                        .temperature_sensor_select(["IN", "AL", "OU"])
+                        // Wide spaces separate the options, the frontend collapses line breaks
+                        .withDescription(
+                            "IN: control by air, local temperature = air\u2003\u2003\u2003AL: control by floor, local temperature = floor\u2003\u2003\u2003OU: control by air, local temperature = air",
+                        ),
+                ];
+            }
             return [
                 e.child_lock(),
                 e.deadzone_temperature(),
@@ -2261,13 +2290,23 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Roller Shade Blinds Motor for 38mm Tube",
         extend: [tuya.modernExtend.tuyaBase({dp: true})],
         whiteLabel: [tuya.whitelabel("Tuya", "GM35TEQ-TYZ-2/25", "Roller Shade Blinds Motor for 38mm Tube", ["_TZE284_8whfphjv"])],
-        exposes: [te.coverPosition(), te.motorDirection()],
+        exposes: [
+            te.coverPosition(),
+            te.motorDirection(),
+            e
+                .binary("calibration", ea.STATE_SET, "ON", "OFF")
+                .withDescription("Limit setting mode (requires cleared limits and correct motor_direction; see device docs)")
+                .withCategory("config"),
+            te.fault(),
+        ],
         meta: {
             tuyaDatapoints: [
                 [1, "state", tuya.valueConverter.coverAction],
                 [9, "position", tuya.valueConverter.coverPositionInverted],
                 [8, "position", tuya.valueConverter.coverPositionInverted],
+                [10, "fault", tuya.valueConverter.fault],
                 [11, "motor_direction", tuya.valueConverter.tubularMotorDirection],
+                [101, "calibration", tuya.valueConverter.onOff],
             ],
         },
     },

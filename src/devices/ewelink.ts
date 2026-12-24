@@ -275,7 +275,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "SNZB-05",
         vendor: "eWeLink",
         description: "Zigbee water sensor",
-        extend: [m.battery(), m.iasZoneAlarm({zoneType: "water_leak", zoneAttributes: ["alarm_1", "battery_low"]})],
+        extend: [m.battery({voltage: true}), m.iasZoneAlarm({zoneType: "water_leak", zoneAttributes: ["alarm_1", "battery_low"]})],
         whiteLabel: [
             {
                 vendor: "eWeLink",

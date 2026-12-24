@@ -2722,6 +2722,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "WDE002960",
         vendor: "Schneider Electric",
         description: "Push button dimmer",
+        whiteLabel: [{vendor: "Schneider Electric", model: "545D6104", description: "LK FUGA Wiser multi-wire LED push-button dimmer"}],
         ota: true,
         extend: [schneiderElectricExtend.addSchneiderLightingBallastCfgCluster()],
         fromZigbee: [fz.on_off, fz.brightness, fz.level_config, fzLocal.wiser_lighting_ballast_configuration],
@@ -2950,6 +2951,26 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Odace connectable relay switch 10A",
         ota: true,
         extend: [m.onOff({powerOnBehavior: false}), m.commandsOnOff()],
+    },
+    {
+        fingerprint: [
+            {
+                modelID: "NHPB/SWITCH/1",
+                manufacturerName: "Schneider Electric",
+                endpoints: [{ID: 1}, {ID: 21}, {ID: 242}],
+            },
+        ],
+        model: "545D6615",
+        vendor: "Schneider Electric",
+        description: "LK FUGA Wiser wireless single relay",
+        ota: true,
+        extend: [
+            schneiderElectricExtend.addSchneiderLightSwitchConfigurationCluster(),
+            m.deviceEndpoints({endpoints: {l1: 1, s1: 21}}),
+            m.onOff({endpointNames: ["l1"], powerOnBehavior: false}),
+            m.commandsOnOff({endpointNames: ["s1"]}),
+            switchActions("s1"),
+        ],
     },
     {
         zigbeeModel: ["U202SRY2KWZB"],
@@ -3274,7 +3295,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .climate()
                 .withSetpoint("occupied_heating_setpoint", 4, 30, 0.5)
                 .withLocalTemperature()
-                .withSystemMode(["off", "auto", "heat"])
+                .withSystemMode(["off", "heat"])
                 .withPiHeatingDemand(),
         ],
         configure: async (device, coordinatorEndpoint) => {

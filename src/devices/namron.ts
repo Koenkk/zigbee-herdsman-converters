@@ -139,7 +139,12 @@ const fzLocal = {
             // map running *mode* to *state*, as that's what used
             // in homeAssistant climate ui card (red background)
             if (msg.data.runningMode !== undefined) msg.data.runningState = runningModeStateMap[msg.data.runningMode];
-            return fz.thermostat.convert(model, msg, publish, options, meta); // as KeyValue;
+            const result = fz.thermostat.convert(model, msg, publish, options, meta) as KeyValue;
+            // localTemperatureCalibration is in whole °C, not 0.1 °C
+            if (result && msg.data.localTemperatureCalibration !== undefined) {
+                result.local_temperature_calibration = msg.data.localTemperatureCalibration;
+            }
+            return result;
         },
     } satisfies Fz.Converter<"hvacThermostat", undefined, ["attributeReport", "readResponse"]>,
     namronSimplifyRemote: {
@@ -239,6 +244,19 @@ function parseNamronBytes(msg: Fz.Message<"namronPrivateE004", NamronPrivateE004
 }
 // END SimplifyBryter
 const tzLocal = {
+    namron_thermostat2_local_temperature_calibration: {
+        key: ["local_temperature_calibration"],
+        convertSet: async (entity, key, value, meta) => {
+            utils.assertNumber(value);
+            // localTemperatureCalibration is in whole °C, not 0.1 °C
+            const calibration = Math.round(value);
+            await entity.write("hvacThermostat", {localTemperatureCalibration: calibration});
+            return {state: {local_temperature_calibration: calibration}};
+        },
+        convertGet: async (entity, key, meta) => {
+            await entity.read("hvacThermostat", ["localTemperatureCalibration"]);
+        },
+    } satisfies Tz.Converter,
     namron_panelheater: {
         key: ["display_brightnesss", "display_auto_off", "power_up_status", "window_detection", "hysterersis", "window_open"],
         convertSet: async (entity, key, value, meta) => {
@@ -467,6 +485,32 @@ const tzLocal = {
         },
     } satisfies Tz.Converter,
 };
+
+const localModernExtend = {
+    // systemMode holds the preset, on/off is controlled with genOnOff.
+    simplifyThermostatSystemMode: (): ModernExtend => ({
+        fromZigbee: [
+            {
+                cluster: "genOnOff",
+                type: ["attributeReport", "readResponse"],
+                convert: (model, msg, publish, options, meta) => {
+                    if (msg.data.onOff !== undefined) return {system_mode: msg.data.onOff ? "heat" : "off"};
+                },
+            } satisfies Fz.Converter<"genOnOff", undefined, ["attributeReport", "readResponse"]>,
+        ],
+        toZigbee: [
+            {
+                key: ["system_mode"],
+                convertSet: async (entity, key, value, meta) => {
+                    await entity.command("genOnOff", utils.getFromLookup(value, {off: "off", heat: "on"} as const), {});
+                    return {state: {system_mode: value}};
+                },
+                convertGet: tz.on_off.convertGet,
+            } satisfies Tz.Converter,
+        ],
+        isModernExtend: true,
+    }),
+};
 // Namron Simplify Dimmer (4512791) helpers + toZigbee converters
 type TzConvertSet = NonNullable<Tz.Converter["convertSet"]>;
 type TzEntity = Parameters<TzConvertSet>[0];
@@ -556,7 +600,6 @@ const fzSimplifyThermostat = {
         if (msg.data.localTemp !== undefined) result.local_temperature = utils.precisionRound(msg.data.localTemp / 100, 2);
         if (msg.data.localTemperatureCalibration !== undefined) result.local_temperature_calibration = msg.data.localTemperatureCalibration / 10;
         if (msg.data.occupiedHeatingSetpoint !== undefined) result.occupied_heating_setpoint = msg.data.occupiedHeatingSetpoint / 100;
-        if (msg.data.pIHeatingDemand !== undefined) result.pi_heating_demand = msg.data.pIHeatingDemand;
         if (msg.data.runningState !== undefined) result.running_state = msg.data.runningState === 0 ? "heat" : "idle";
         // The device requests the time by setting 0x800a, answer it by writing the time to 0x800b and clearing the flag.
         if ((msg.data as KeyValue)[0x800a] === 1) {
@@ -661,6 +704,7 @@ const edgeSensorModeValueLookup: KeyValue = {
     floor_percent: 5,
     regulator: 6,
 };
+const EDGE_LAST_SENSOR_MODE_KEY = "namron_edge_lastSensorMode";
 const edgeOnOffLookup: KeyValue = {OFF: 0, ON: 1};
 // Week program (0x8003), mapped on real hardware by changing it on the device.
 // Names follow the device's own labels: "no time off" = every day a work day, "time off" = every day off.
@@ -871,6 +915,9 @@ const fzEdge = {
                         break;
                     case 0x8004:
                         result["sensor_mode"] = edgeSensorModeLookup[String(value as number)] ?? String(value);
+                        if (result["sensor_mode"] !== "regulator") {
+                            store.putValue(meta.device, EDGE_LAST_SENSOR_MODE_KEY, result["sensor_mode"]);
+                        }
                         break;
                     case 0x8005:
                         result["panel_brightness"] = value;
@@ -947,6 +994,11 @@ const fzEdge = {
             if (msg.data.programingOperMode !== undefined) {
                 merged.programming_operation_mode = edgeProgrammingOperationMode(msg.data.programingOperMode as number);
             }
+            if (merged["sensor_mode"] === "regulator" && (msg.data.programingOperMode !== undefined || result["sensor_mode"] !== undefined)) {
+                result["programming_operation_mode"] = "regulator";
+            } else if (result["sensor_mode"] !== undefined && merged["programming_operation_mode"] === "regulator") {
+                result["programming_operation_mode"] = "setpoint";
+            }
             result["thermostat_mode"] = deriveEdgeThermostatMode(
                 merged["frost"] as string,
                 merged["vacation_mode"] as string,
@@ -978,7 +1030,25 @@ const tzEdge = {
     // commands-only custom cluster registration below (edgeThermostatCommands).
     programming_operation_mode: {
         key: ["programming_operation_mode"],
-        convertSet: async (entity, key, value) => {
+        convertSet: async (entity, key, value, meta) => {
+            const state = meta.state as KeyValue;
+            if (value === "regulator") {
+                if (state?.["system_mode"] === "cool") {
+                    throw new Error("Cannot switch to regulator mode while in cooling mode");
+                }
+                await writeThenReadEdgeHvac(entity, 0x8004, 6, Zcl.DataType.ENUM8, [0x8004, 0x801d, 0x8007]);
+                return;
+            }
+            if (state?.["sensor_mode"] === "regulator") {
+                const previous = (store.getValue(meta.device, EDGE_LAST_SENSOR_MODE_KEY) as string | undefined) ?? "floor";
+                await writeThenReadEdgeHvac(
+                    entity,
+                    0x8004,
+                    edgeSensorModeValueLookup[previous] as number,
+                    Zcl.DataType.ENUM8,
+                    [0x8004, 0x801d, 0x8007],
+                );
+            }
             const clearVacationMode = async () => {
                 try {
                     await readThenWriteEdgeHvac(entity, 0x801f, 0, Zcl.DataType.BOOLEAN);
@@ -1218,6 +1288,21 @@ const tzEdge = {
     } satisfies Tz.Converter,
 };
 // ─── Namron Zigbee Edge Thermostat END ───────────────────────────────────────
+
+// Override genDeviceTempCfg to relax currentTemperature min/max constraints
+// for Namron devices (manufacturer ID 0x126A) reporting in 0.01°C units,
+// which exceed the ZCL spec limit of [-200, 200] before converter scaling runs.
+const deviceTempCfgCentiDegreeCluster = () =>
+    m.deviceAddCustomCluster("genDeviceTempCfg", {
+        ID: 0x0002,
+        name: "genDeviceTempCfg",
+        attributes: {
+            currentTemperature: {ID: 0x0000, name: "currentTemperature", type: Zcl.DataType.INT16, min: -20000, max: 20000},
+        },
+        commands: {},
+        commandsResponse: {},
+    });
+
 export const definitions: DefinitionWithExtend[] = [
     {
         zigbeeModel: ["4566702", "4566703", "4512783", "4512784"],
@@ -1418,8 +1503,10 @@ export const definitions: DefinitionWithExtend[] = [
                     "Cooling setpoint. The device has one setpoint on its display: writing this while heating also changes occupied_heating_setpoint. Cooling (system_mode cool) is only accepted with Equipment set to Water on the device; with Electric the device returns to heat.",
                 ),
             e
-                .enum("programming_operation_mode", ea.ALL, ["setpoint", "schedule", "eco"])
-                .withDescription('Run mode. "setpoint" = manual, "schedule" = follow the weekly program, "eco" = ECO mode.'),
+                .enum("programming_operation_mode", ea.ALL, ["setpoint", "schedule", "eco", "regulator"])
+                .withDescription(
+                    'Run mode. "setpoint" = manual, "schedule" = follow the weekly program, "eco" = ECO mode, "regulator" = regulator mode (same as sensor_mode regulator).',
+                ),
             e
                 .enum("thermostat_mode", ea.STATE, ["manual", "schedule", "eco", "regulator", "frost", "holiday", "countdown"])
                 .withDescription("Convenience summary of which special mode is currently active (derived from the other attributes, read-only)."),
@@ -1541,14 +1628,28 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Namron",
         description: "Zigbee smart plug 16A",
         ota: true,
-        extend: [m.onOff(), m.electricityMeter()],
+        extend: [
+            deviceTempCfgCentiDegreeCluster(),
+            m.deviceTemperature({
+                fzConvert: (model, msg, publish, options, meta) => {
+                    const value = msg.data.currentTemperature;
+                    if (value !== undefined) {
+                        utils.assertNumber(value);
+                        // Manufacturer ID 0x126A (4714) reports centi-degrees; older 0x1002 (4098) reports whole degrees.
+                        return {device_temperature: meta.device?.manufacturerID === 0x126a ? value / 100 : value};
+                    }
+                },
+            }),
+            m.onOff(),
+            m.electricityMeter(),
+        ],
     },
     {
         zigbeeModel: ["4512789"],
         model: "4512789",
         vendor: "Namron",
         description: "Zigbee smart plug 16A IP44",
-        extend: [m.deviceTemperature({scale: 100}), m.onOff(), m.electricityMeter()],
+        extend: [deviceTempCfgCentiDegreeCluster(), m.deviceTemperature({scale: 100}), m.onOff(), m.electricityMeter()],
     },
     {
         zigbeeModel: ["1402767"],
@@ -1570,6 +1671,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "4512733",
         vendor: "Namron",
         description: "Zigbee dimmer 2-pol 400W",
+        ota: true,
         extend: [m.light({configureReporting: true})],
     },
     {
@@ -2250,27 +2352,12 @@ export const definitions: DefinitionWithExtend[] = [
         model: "4512735",
         vendor: "Namron",
         description: "Multiprise with 4 AC outlets and 2 USB super charging ports (16A)",
-        fromZigbee: [fz.on_off],
-        toZigbee: [tz.on_off],
-        exposes: [
-            e.switch().withEndpoint("l1"),
-            e.switch().withEndpoint("l2"),
-            e.switch().withEndpoint("l3"),
-            e.switch().withEndpoint("l4"),
-            e.switch().withEndpoint("l5"),
+        ota: true,
+        extend: [
+            m.deviceEndpoints({endpoints: {l1: 1, l2: 2, l3: 3, l4: 4, l5: 5}}),
+            m.onOff({endpointNames: ["l1", "l2", "l3", "l4", "l5"], powerOnBehavior: false}),
+            m.forcePowerSource({powerSource: "Mains (single phase)"}),
         ],
-        endpoint: (device) => {
-            return {l1: 1, l2: 2, l3: 3, l4: 4, l5: 5};
-        },
-        meta: {multiEndpoint: true},
-        configure: async (device, coordinatorEndpoint) => {
-            for (const ID of [1, 2, 3, 4, 5]) {
-                const endpoint = device.getEndpoint(ID);
-                await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff"]);
-            }
-            device.powerSource = "Mains (single phase)";
-            device.save();
-        },
     },
     {
         zigbeeModel: ["5401392", "5401396", "5401393", "5401397", "5401394", "5401398", "5401395", "5401399"],
@@ -2414,7 +2501,7 @@ export const definitions: DefinitionWithExtend[] = [
                         attribute: "windowOpenCheck2",
                         minimumReportInterval: 0,
                         maximumReportInterval: constants.repInterval.HOUR,
-                        reportableChange: null,
+                        reportableChange: 1,
                     },
                 ],
                 sunricherManufacturer,
@@ -2427,7 +2514,7 @@ export const definitions: DefinitionWithExtend[] = [
                         attribute: "hysterersis",
                         minimumReportInterval: 0,
                         maximumReportInterval: constants.repInterval.HOUR,
-                        reportableChange: null,
+                        reportableChange: 1,
                     },
                 ],
                 sunricherManufacturer,
@@ -2671,7 +2758,7 @@ export const definitions: DefinitionWithExtend[] = [
             // tz.thermostat_min_cool_setpoint_limit,
             // tz.thermostat_max_cool_setpoint_limit,
             // tz.thermostat_pi_heating_demand,
-            tz.thermostat_local_temperature_calibration,
+            tzLocal.namron_thermostat2_local_temperature_calibration,
             // tz.thermostat_occupied_cooling_setpoint,
             tz.thermostat_occupied_heating_setpoint,
             tz.thermostat_control_sequence_of_operation,
@@ -2811,48 +2898,32 @@ export const definitions: DefinitionWithExtend[] = [
         model: "4512762",
         vendor: "Namron",
         description: "Zigbee Door Sensor",
-        fromZigbee: [fz.ias_contact_alarm_1, fz.battery, fz.ias_contact_alarm_1_report],
-        toZigbee: [],
-        exposes: [e.contact(), e.battery(), e.battery_voltage()],
-        configure: async (device, coordinatorEndpoint) => {
-            const endpoint = device.getEndpoint(1);
-            await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg"]);
-            await reporting.batteryPercentageRemaining(endpoint);
-            await reporting.batteryVoltage(endpoint);
-        },
+        ota: true,
+        extend: [m.battery({voltage: true, voltageReporting: true}), m.iasZoneAlarm({zoneType: "contact", zoneAttributes: ["alarm_1"]})],
     },
     {
         zigbeeModel: ["4512763"],
         model: "4512763",
         vendor: "Namron",
         description: "Zigbee movement sensor",
-        fromZigbee: [fz.ias_occupancy_alarm_1],
-        toZigbee: [],
-        exposes: [e.occupancy(), e.tamper()],
-        extend: [m.battery({voltage: true, lowStatus: true})],
+        ota: true,
+        extend: [m.battery({voltage: true, lowStatus: true}), m.iasZoneAlarm({zoneType: "occupancy", zoneAttributes: ["alarm_1", "tamper"]})],
     },
     {
         zigbeeModel: ["4512764"],
         model: "4512764",
         vendor: "Namron",
         description: "Zigbee water leak sensor",
-        fromZigbee: [fz.ias_water_leak_alarm_1, fz.battery],
-        toZigbee: [],
-        exposes: [e.battery_low(), e.water_leak(), e.battery()],
-        configure: async (device, coordinatorEndpoint) => {
-            const endpoint = device.getEndpoint(1);
-            await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg"]);
-            await reporting.batteryPercentageRemaining(endpoint);
-        },
+        ota: true,
+        extend: [m.battery(), m.iasZoneAlarm({zoneType: "water_leak", zoneAttributes: ["alarm_1", "battery_low"]})],
     },
     {
         zigbeeModel: ["4512765"],
         model: "4512765",
         vendor: "Namron",
         description: "Zigbee humidity and temperature Sensor",
-        fromZigbee: [fz.battery, fz.temperature, fz.humidity],
-        toZigbee: [],
-        exposes: [e.battery(), e.temperature(), e.humidity()],
+        ota: true,
+        extend: [m.battery(), m.temperature(), m.humidity()],
     },
     {
         zigbeeModel: ["4512750", "4512751"],
@@ -3250,6 +3321,8 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Simplify 1-2p relay (Zigbee / BT)",
         version: "0.0.1",
         extend: [
+            deviceTempCfgCentiDegreeCluster(),
+            m.deviceTemperature({scale: 100}),
             m.onOff(),
             m.electricityMeter({
                 power: {multiplier: 1, divisor: 1}, // W
@@ -3265,6 +3338,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "4512793",
         vendor: "Namron",
         description: "Simplify 6-button remote with battery",
+        ota: true,
         extend: [m.battery(), namron.namronExtend.addCustomClusterNamronPrivateE004()],
         fromZigbee: [fzLocal.namronSimplifyRemote],
         toZigbee: [],
@@ -3427,9 +3501,11 @@ export const definitions: DefinitionWithExtend[] = [
                 localTemperatureCalibration: {values: {min: -10, max: 10, step: 0.5}},
                 setpoints: {values: {occupiedHeatingSetpoint: {min: 5, max: 40, step: 0.5}}},
                 runningState: {values: ["idle", "heat"], configure: {reporting: false}},
-                piHeatingDemand: {values: true},
+                // Converters are in localModernExtend.simplifyThermostatSystemMode
+                systemMode: {values: ["off", "heat"], toZigbee: {skip: true}, configure: {skip: true}},
             }),
             m.onOff({powerOnBehavior: false}),
+            localModernExtend.simplifyThermostatSystemMode(),
             m.identify(),
             m.humidity({reporting: false}),
             // Reporting configuration fails with INSUFFICIENT_SPACE, the device reports by itself.
@@ -3550,6 +3626,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "4512785",
         vendor: "Namron",
         description: "Zigbee 30A relay with NTC temperature sensors and water leak detection",
+        ota: true,
         extend: [
             m.deviceAddCustomCluster("namronPrivate04E0", {
                 ID: 0x04e0,
