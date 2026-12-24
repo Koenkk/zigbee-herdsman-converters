@@ -27769,24 +27769,14 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Tuya",
         description: "Cover motor",
         extend: [tuya.modernExtend.tuyaBase({dp: true})],
-        fromZigbee: [fz.battery],
-        exposes: (device) => [
+        exposes: [
             te.coverPosition(),
             e.enum("dot_mode", ea.STATE_SET, ["single", "multi"]).withDescription("Dot mode"), // DP 104
             e.enum("direction", ea.STATE_SET, ["normal", "reversed"]).withDescription("Motor direction"), // DP 11
             te.coverLimit(),
             e.numeric("speed", ea.STATE_SET).withValueMin(1).withValueMax(5).withDescription("Motor speed"), // DP 103
             te.motorState(),
-            // Some units report the battery through genPowerCfg instead of a datapoint
-            ...(isDummyDevice(device) || device.getEndpoint(1)?.inputClusters.includes(Zcl.Clusters.genPowerCfg.ID) ? [e.battery()] : []),
         ],
-        configure: async (device, coordinatorEndpoint) => {
-            const endpoint = device.getEndpoint(1);
-            if (endpoint?.supportsInputCluster("genPowerCfg")) {
-                await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg"]);
-                await reporting.batteryPercentageRemaining(endpoint);
-            }
-        },
         meta: {
             tuyaDatapoints: [
                 [1, "state", tuya.valueConverter.coverAction],
