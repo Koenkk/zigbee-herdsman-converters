@@ -1,5 +1,20 @@
 # Changelog
 
+## [26.147.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.146.0...v26.147.0) (2026-12-24)
+
+
+### Features
+
+* **add:** HW.V1.WTC, HW.V1.PRC ([#14259](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14259)) ([419aacc](https://github.com/Koenkk/zigbee-herdsman-converters/commit/419aacc0a172717d5ae5a3d503c0f911f9a7e6eb))
+
+
+### Bug Fixes
+
+* **detect:** Detect `_TZE2841000000_r3szw0xr` as Tuya TS0601_cover_11 ([#14012](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14012)) ([9813686](https://github.com/Koenkk/zigbee-herdsman-converters/commit/981368692af35be94a673d5a5f592a818fa99870))
+* **detect:** Detect `3RCB1106Z` as Third Reality 3RCB1106Z ([#14261](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14261)) ([f308ec3](https://github.com/Koenkk/zigbee-herdsman-converters/commit/f308ec3f83fcaf2a97c21881d0003f55cd73e0ef))
+* Moes ZSS-S01-GWM-C-MS: stop reporting tamper status ([#14260](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14260)) ([bfb047f](https://github.com/Koenkk/zigbee-herdsman-converters/commit/bfb047f1084bf81d4e2e219588b27be3e94caff6))
+* support shorthand hex colors and reject invalid ones ([#14262](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14262)) ([d1fc71a](https://github.com/Koenkk/zigbee-herdsman-converters/commit/d1fc71afb487cea85a60131bc4f81560781f2f31))
+
 ## [26.146.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.145.0...v26.146.0) (2026-12-23)
 
 
