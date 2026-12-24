@@ -1768,7 +1768,7 @@ export const definitions: DefinitionWithExtend[] = [
         exposes: [e.occupancy()],
     },
     {
-        zigbeeModel: ["3RCB01057Z", "3RCB02070Z", "3RCB1095Z", "3RCB1097Z"],
+        zigbeeModel: ["3RCB01057Z", "3RCB02070Z", "3RCB1095Z", "3RCB1097Z", "3RCB1106Z"],
         model: "3RCB01057Z",
         vendor: "Third Reality",
         description: "Smart Color Bulb ZL1",
@@ -1776,6 +1776,7 @@ export const definitions: DefinitionWithExtend[] = [
             {vendor: "Third Reality", model: "3RCB02070Z", description: "Smart Color Bulb ZL4", fingerprint: [{modelID: "3RCB02070Z"}]},
             {vendor: "Third Reality", model: "3RCB1095Z", description: "Smart Color Bulb ZL2", fingerprint: [{modelID: "3RCB1095Z"}]},
             {vendor: "Third Reality", model: "3RCB1097Z", description: "Smart Color Bulb LZ12", fingerprint: [{modelID: "3RCB1097Z"}]},
+            {vendor: 'Third Reality', model: '3RCB1106Z', description: 'Smart Color Bulb LZ10', fingerprint: [{modelID: '3RCB1106Z'}]},
         ],
         ota: true,
         extend: [
