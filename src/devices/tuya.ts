@@ -28324,7 +28324,7 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_r3szw0xr"]),
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_r3szw0xr", "_TZE2841000000_r3szw0xr"]),
         model: "TS0601_cover_11",
         vendor: "Tuya",
         description: "Cover motor",
