@@ -58,4 +58,11 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Water leak detector",
         extend: [m.iasZoneAlarm({zoneType: "water_leak", zoneAttributes: ["alarm_1"], invertAlarm: true})],
     },
+    {
+        zigbeeModel: ["LNAPRC1WBS"],
+        model: "HW.V1.PRC",
+        vendor: "Loocam",
+        description: "PIR motion sensor",
+        extend: [m.iasZoneAlarm({zoneType: "occupancy", zoneAttributes: ["alarm_1"], invertAlarm: true})],
+    },
 ];
