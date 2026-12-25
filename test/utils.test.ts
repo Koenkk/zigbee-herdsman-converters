@@ -161,6 +161,13 @@ describe("utils", () => {
             expect(result).toEqual({time: 0, specified: false});
         });
 
+        it("should return the brightness transition (when color_temp is present) if options.ikea_prefer_brightness_transition is set", () => {
+            meta.options = {ikea_prefer_brightness_transition: true};
+            meta.message = {color_temp: 3000, transition: 5};
+
+            expect(getTransition(entity.endpoints[0], key, meta)).toEqual({time: 50, specified: true});
+        });
+
         it("should return {time: 0, specified: false} if options.transition is an empty string", () => {
             meta.options = {
                 transition: "",

@@ -107,14 +107,16 @@ export function ikeaLight(args?: Omit<m.LightArgs, "colorTemp"> & {colorTemp?: t
                         ...orig,
                         options:
                             typeof origOptions === "function"
-                                ? (def) => [...origOptions(def), options.unfreeze_support()]
-                                : [...origOptions, options.unfreeze_support()],
+                                ? (def) => [...origOptions(def), options.unfreeze_support(), options.ikea_prefer_brightness_transition()]
+                                : [...origOptions, options.unfreeze_support(), options.ikea_prefer_brightness_transition()],
                         convertSet: trackFreezing(orig.convertSet),
                     };
                 }
 
                 return orig;
             });
+
+            result.toZigbee = sendColorBeforeBrightness(result.toZigbee);
         }
     }
 
@@ -1195,6 +1197,89 @@ const trackFreezing = (next: Tz.Converter["convertSet"]) => {
     };
 
     return converter;
+};
+
+const BRIGHTNESS_KEYS = ["brightness", "brightness_percent"];
+const COLOR_KEYS = ["color", "color_temp", "color_temp_percent"];
+
+const shouldSendColorFirst = (meta: Tz.Meta): boolean => {
+    const {message} = meta;
+    const state = typeof message.state === "string" ? message.state.toLowerCase() : undefined;
+
+    return (
+        meta.options.ikea_prefer_brightness_transition === true &&
+        state !== "off" &&
+        BRIGHTNESS_KEYS.some((k) => message[k] != null) &&
+        COLOR_KEYS.some((k) => message[k] != null)
+    );
+};
+
+const sendColorBeforeBrightness = (converters: Tz.Converter[]): Tz.Converter[] => {
+    const isColorConverter = (c: Tz.Converter) => c.convertSet != null && c.key?.some((k) => COLOR_KEYS.includes(k));
+    const isBrightnessConverter = (c: Tz.Converter) => c.convertSet != null && c.key?.some((k) => BRIGHTNESS_KEYS.includes(k));
+
+    const colorConverters = converters.filter(isColorConverter);
+
+    return converters.map((orig) => {
+        if (isColorConverter(orig)) {
+            return {
+                ...orig,
+                convertSet: async (entity, key, value, meta) => {
+                    if (shouldSendColorFirst(meta)) {
+                        return; // already sent by the brightness converter
+                    }
+                    return await orig.convertSet(entity, key, value, meta);
+                },
+            };
+        }
+
+        if (isBrightnessConverter(orig)) {
+            return {
+                ...orig,
+                convertSet: async (entity, key, value, meta) => {
+                    if (!shouldSendColorFirst(meta)) {
+                        return await orig.convertSet(entity, key, value, meta);
+                    }
+
+                    const colorMeta: Tz.Meta = {...meta, message: {...meta.message, transition: 0}};
+                    const merged: {state: KeyValue; membersState: {[s: string]: KeyValue}} = {state: {}, membersState: {}};
+                    let colorError: unknown;
+
+                    for (const colorConverter of colorConverters) {
+                        const colorKey = Object.keys(meta.message).find((k) => colorConverter.key.includes(k));
+                        if (colorKey === undefined) {
+                            continue;
+                        }
+
+                        const id = "deviceIeeeAddress" in entity ? entity.deviceIeeeAddress : entity.groupID;
+                        logger.debug(`${id}: sending "${colorKey}" before brightness`, NS);
+                        try {
+                            const colorResult = await colorConverter.convertSet(entity, colorKey, meta.message[colorKey], colorMeta);
+                            if (colorResult) {
+                                Object.assign(merged.state, colorResult.state);
+                                Object.assign(merged.membersState, colorResult.membersState);
+                            }
+                        } catch (error) {
+                            colorError ??= error;
+                        }
+                    }
+
+                    const result = await orig.convertSet(entity, key, value, meta);
+                    if (colorError) {
+                        throw colorError;
+                    }
+
+                    if (result) {
+                        Object.assign(merged.state, result.state);
+                        Object.assign(merged.membersState, result.membersState);
+                    }
+                    return {state: merged.state, membersState: merged.membersState};
+                },
+            };
+        }
+
+        return orig;
+    });
 };
 
 export const ikeaModernExtend = {

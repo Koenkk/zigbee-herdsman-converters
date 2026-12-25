@@ -956,6 +956,10 @@ export const options = {
         new Binary("unfreeze_support", access.SET, true, false).withDescription(
             "Whether to unfreeze IKEA lights (that are known to be frozen) before issuing a command, false: no unfreeze support, true: unfreeze support (default true).",
         ),
+    ikea_prefer_brightness_transition: () =>
+        new Binary("ikea_prefer_brightness_transition", access.SET, true, false).withDescription(
+            "Whether to ignore the transition for a brightness or color/color_temp on IKEA lights, false: transition the color and apply the brightness instantly (default), true: transition the brightness and apply the color instantly.",
+        ),
 };
 
 export const presets = {
