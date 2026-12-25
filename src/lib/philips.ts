@@ -1,4 +1,5 @@
 import {Zcl} from "zigbee-herdsman";
+import type {Cluster} from "zigbee-herdsman/dist/zspec/zcl/definition/tstype";
 import * as fz from "../converters/fromZigbee";
 import * as tz from "../converters/toZigbee";
 import * as reporting from "../lib/reporting";
@@ -26,7 +27,7 @@ const GRADIENT_COLORS_MAX_X = 0.7347;
 const GRADIENT_COLORS_MAX_Y = 0.8264;
 
 const encodeRGBToScaledGradient = (hex: string) => {
-    const xy = ColorRGB.fromHex(hex).toXY();
+    const xy = ColorRGB.fromHex(hex).gammaCorrected().toXY();
     const x = (xy.x * 4095) / GRADIENT_COLORS_MAX_X;
     const y = (xy.y * 4095) / GRADIENT_COLORS_MAX_Y;
     const xx = Math.round(x).toString(16).padStart(3, "0");
@@ -42,7 +43,7 @@ const decodeScaledGradientToRGB = (p: string) => {
     const xx = Number(((Number.parseInt(x, 16) * GRADIENT_COLORS_MAX_X) / 4095).toFixed(4));
     const yy = Number(((Number.parseInt(y, 16) * GRADIENT_COLORS_MAX_Y) / 4095).toFixed(4));
 
-    return new ColorXY(xx, yy).toRGB().toHEX();
+    return new ColorXY(xx, yy).toRGB().gammaUncorrected().toHEX();
 };
 
 const COLOR_MODE_GRADIENT = "4b01";
@@ -79,7 +80,7 @@ const HUE_TAP_LOOKUP: Record<number, string> = {
     101: "release_1_and_2",
 };
 
-interface PhilipsGenBasic {
+export interface PhilipsGenBasic {
     attributes: {
         ledIndication: boolean;
         deviceMode: number;
@@ -184,7 +185,7 @@ export const manuSpecificPhilips2Fz: Fz.Converter<"manuSpecificPhilips2", ManuSp
             }
             if (decoded.gradientColors !== undefined) {
                 // RGB hex for backward compat with z2m frontend and existing automations
-                retval["gradient"] = decoded.gradientColors.colors.map((c: ColorXY) => c.toRGB().toHEX());
+                retval["gradient"] = decoded.gradientColors.colors.map((c: ColorXY) => c.toRGB().gammaUncorrected().toHEX());
                 // Lossless XY coordinates for clients that need device-independent color
                 retval["gradient_xy"] = decoded.gradientColors.colors.map((c: ColorXY) => c.toObject());
                 retval["gradient_style"] = gradientStyleNames[decoded.gradientColors.style] ?? "unknown";
@@ -201,6 +202,19 @@ export const manuSpecificPhilips2Fz: Fz.Converter<"manuSpecificPhilips2", ManuSp
 
 // Keys for Philips2-specific features not handled by standard light converters.
 const philips2Keys = ["effect_speed", "gradient_scale", "gradient_offset", "gradient_style", "effect_color"];
+
+const philips2Cluster: Cluster = {
+    name: "manuSpecificPhilips2",
+    ID: 0xfc03,
+    manufacturerCode: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V,
+    attributes: {
+        state: {name: "state", ID: 0x0002, type: Zcl.DataType.OCTET_STR, write: true},
+    },
+    commands: {
+        multiColor: {name: "multiColor", ID: 0x00, parameters: [{name: "data", type: Zcl.BuffaloZclDataType.BUFFER}]},
+    },
+    commandsResponse: {},
+};
 
 const philipsModernExtend = {
     addPhilipsGenBasicCluster: () =>
@@ -280,19 +294,7 @@ const philipsModernExtend = {
                 },
             },
         }),
-    addManuSpecificPhilips2Cluster: () =>
-        modernExtend.deviceAddCustomCluster("manuSpecificPhilips2", {
-            name: "manuSpecificPhilips2",
-            ID: 0xfc03,
-            manufacturerCode: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V,
-            attributes: {
-                state: {name: "state", ID: 0x0002, type: Zcl.DataType.OCTET_STR, write: true},
-            },
-            commands: {
-                multiColor: {name: "multiColor", ID: 0x00, parameters: [{name: "data", type: Zcl.BuffaloZclDataType.BUFFER}]},
-            },
-            commandsResponse: {},
-        }),
+    addManuSpecificPhilips2Cluster: () => modernExtend.deviceAddCustomCluster("manuSpecificPhilips2", philips2Cluster),
     addManuSpecificPhilips3Cluster: () =>
         modernExtend.deviceAddCustomCluster("manuSpecificPhilips3", {
             name: "manuSpecificPhilips3",
@@ -322,7 +324,12 @@ const philipsModernExtend = {
         // that can be sent atomically via the manuSpecificPhilips2 cluster.
         // Command-only keys (brightness_move, hue_step, etc.) have no Philips2
         // equivalent and are left to their standard converters in the array.
-        const nativeKeys = ["state", "brightness", "brightness_percent", "color", "color_temp", "color_temp_percent", "transition"];
+        // Only claim the keys this light's standard converters handle. A white-only
+        // bulb has no color converters; claiming color/color_temp anyway would drop
+        // them for a group, since Z2M uses the converter of the first member that
+        // claims a key, and the delegation below only reaches this light's converters.
+        const lightKeys = ["state", "brightness", "brightness_percent", "color", "color_temp", "color_temp_percent", "transition"];
+        const nativeKeys = lightKeys.filter((k) => toZigbee.some((tz) => tz.key.includes(k)));
         const keys = [...nativeKeys, ...philips2Keys];
         const philipsLightTz = {
             key: keys,
@@ -914,7 +921,13 @@ const philipsTz = {
             convertSet: async (entity, key, value, meta) => {
                 // Merge gradient_style from the message into opts if present
                 const mergedOpts: KeyValueAny = {...opts};
-                const {message} = meta;
+                const {message, options} = meta;
+                // Map transition time to Philips2 fadeSpeed, as the native light path does.
+                // Without this the gradient command always uses encodeGradientColors' default.
+                const transition = message.transition ?? options.transition;
+                if (transition != null && transition !== "") {
+                    mergedOpts.fadeSpeed = Math.round(toNumber(transition, "transition") * 10);
+                }
                 if (message.gradient_style != null) {
                     const styleLookup: Record<string, number> = {
                         linear: HueGradientStyle.Linear,
@@ -962,9 +975,12 @@ const philipsTz = {
             // regardless of whether the active effect is a ZCL or Hue effect.
             if (lower === "none" || lower === "stop_hue_effect" || lower === "finish_effect" || lower === "stop_effect") {
                 // Stop Hue-specific effects via manuSpecificPhilips2
-                await entity.command<"manuSpecificPhilips2", "multiColor", ManuSpecificPhilips2>("manuSpecificPhilips2", "multiColor", {
-                    data: Buffer.from(hueEffects.stop_hue_effect, "hex"),
-                });
+                const payload = {data: Buffer.from(hueEffects.stop_hue_effect, "hex")};
+                if (utils.isGroup(entity)) {
+                    await entity.command<"manuSpecificPhilips2", "multiColor", ManuSpecificPhilips2>(philips2Cluster, "multiColor", payload);
+                } else {
+                    await entity.command<"manuSpecificPhilips2", "multiColor", ManuSpecificPhilips2>("manuSpecificPhilips2", "multiColor", payload);
+                }
                 // Also send the ZCL effect stop for standard effects (blink, breathe, etc.)
                 if (lower === "finish_effect" || lower === "stop_effect") {
                     try {
@@ -999,21 +1015,35 @@ const philipsTz = {
                     data.effectSpeed = clamp(Number(msg.effect_speed), 0, 1);
                 }
 
+                // Include brightness if provided alongside effect, otherwise the effect starts at its own level
+                if (msg.brightness != null) {
+                    data.brightness = clamp(Number(msg.brightness), 1, 254);
+                } else if (msg.brightness_percent != null) {
+                    data.brightness = clamp(utils.mapNumberRange(Number(msg.brightness_percent), 0, 100, 0, 255), 1, 254);
+                }
+
                 const payload = {data: Buffer.from(EncodeManuSpecificPhilips2(data))};
-                await entity.command<"manuSpecificPhilips2", "multiColor", ManuSpecificPhilips2>("manuSpecificPhilips2", "multiColor", payload);
+                if (utils.isGroup(entity)) {
+                    await entity.command<"manuSpecificPhilips2", "multiColor", ManuSpecificPhilips2>(philips2Cluster, "multiColor", payload);
+                } else {
+                    await entity.command<"manuSpecificPhilips2", "multiColor", ManuSpecificPhilips2>("manuSpecificPhilips2", "multiColor", payload);
+                }
                 const state: KeyValueAny = {effect: lower};
                 if (data.effectSpeed !== undefined) state.effect_speed = data.effectSpeed;
+                if (data.brightness !== undefined) state.brightness = data.brightness;
 
-                // Effects modulate brightness internally (e.g. candle dims to 30-60%).
-                // Read state after a short delay so the Fz converter picks up the
-                // actual brightness the device settled on.
-                setTimeout(async () => {
-                    try {
-                        await entity.read<"manuSpecificPhilips2", ManuSpecificPhilips2>("manuSpecificPhilips2", ["state"]);
-                    } catch (_e) {
-                        // Ignore read failures — best-effort sync
-                    }
-                }, 1000).unref();
+                if (utils.isEndpoint(entity)) {
+                    // Effects modulate brightness internally (e.g. candle dims to 30-60%).
+                    // Read state after a short delay so the Fz converter picks up the
+                    // actual brightness the device settled on.
+                    setTimeout(async () => {
+                        try {
+                            await entity.read<"manuSpecificPhilips2", ManuSpecificPhilips2>("manuSpecificPhilips2", ["state"]);
+                        } catch (_e) {
+                            // Ignore read failures — best-effort sync
+                        }
+                    }, 1000).unref();
+                }
 
                 return {state};
             }
@@ -1144,10 +1174,13 @@ const philipsTz = {
             utils.assertString(value);
             const values = ["single_rocker", "single_push_button", "dual_rocker", "dual_push_button"];
             utils.validateValue(value, values);
-            await entity.write("genBasic", {52: {value: values.indexOf(value), type: 48}}, manufacturerOptions);
+            const endpoint = meta.device.getEndpoint(1);
+            await endpoint.write("genBasic", {52: {value: values.indexOf(value), type: 48}}, manufacturerOptions);
+            return {state: {device_mode: value}};
         },
         convertGet: async (entity, key, meta) => {
-            await entity.read<"genBasic", PhilipsGenBasic>("genBasic", ["deviceMode"], manufacturerOptions);
+            const endpoint = meta.device.getEndpoint(1);
+            await endpoint.read<"genBasic", PhilipsGenBasic>("genBasic", ["deviceMode"], manufacturerOptions);
         },
     } satisfies Tz.Converter,
 };
@@ -1961,9 +1994,18 @@ export function encodeGradientColors(value: string[], opts: KeyValueAny) {
     }
     const stylePayload = style.toString(16).padStart(2, "0");
 
-    // 5001 - mode? set gradient?
-    // 0400 - unknown
-    const scene = `50010400${length}${nColors}${stylePayload}0000${colorsPayload}${segmentsPayload}${offsetPayload}`;
+    // Fade speed, in deciseconds, u16 little-endian. Defaults to 4 (0.4s), which is the
+    // value this was previously hard-coded to, so the encoding is unchanged when no fade
+    // speed is supplied. A non-finite value falls back to that default rather than
+    // packing NaN, which would otherwise encode as 0 and fade instantly.
+    let fadeSpeed = 4;
+    if (opts.fadeSpeed != null && Number.isFinite(Number(opts.fadeSpeed))) {
+        fadeSpeed = clamp(Math.round(Number(opts.fadeSpeed)), 0, 0xffff);
+    }
+    const fadeSpeedPayload = (fadeSpeed & 0xff).toString(16).padStart(2, "0") + ((fadeSpeed >> 8) & 0xff).toString(16).padStart(2, "0");
+
+    // 5001 - flags, u16 little-endian: GradientColors (0x100) | GradientParams (0x40) | FadeSpeed (0x10)
+    const scene = `5001${fadeSpeedPayload}${length}${nColors}${stylePayload}0000${colorsPayload}${segmentsPayload}${offsetPayload}`;
 
     return scene;
 }

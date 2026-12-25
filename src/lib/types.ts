@@ -137,6 +137,8 @@ export interface DefinitionMeta {
      */
     timeout?: number;
     tuyaSendCommand?: "sendData" | "dataRequest";
+    /** Keep color temperature in mireds in tuya.tz.led_control instead of scaling it to 0-254. */
+    tuyaColorTempInMireds?: boolean;
     /**
      * Set cover state based on tilt
      */
@@ -231,6 +233,8 @@ export interface DefinitionMeta {
      * Manufacturer specific
      */
     sinopeAlternateBacklightAutoDim?: boolean;
+    /** Indicates if the device does not report `swBuildId`, and a custom one was saved instead */
+    hasCustomFirmwareId?: boolean;
 }
 
 export type Configure = (device: Zh.Device, coordinatorEndpoint: Zh.Endpoint, definition: Definition) => Promise<void> | void;
@@ -333,14 +337,10 @@ export namespace Fz {
         | `command${Capitalize<ClusterCommandResponseKeys<Cl, Custom>[number] & string>}`; // exclude `number` with `& string`
 
     type ConverterType<Cl extends number | string, Custom extends TCustomCluster | undefined = undefined> =
-        | "raw"
-        | TFoundationRepetitiveMapped
-        | ClusterOrRawAttributeKeys<Cl, Custom>[number]
-        | ConverterTypeCmd<Cl, Custom>;
+        "raw" | TFoundationRepetitiveMapped | ClusterOrRawAttributeKeys<Cl, Custom>[number] | ConverterTypeCmd<Cl, Custom>;
 
     type ConverterTypeStringOrArray<Cl extends number | string, Custom extends TCustomCluster | undefined = undefined> =
-        | ConverterType<Cl, Custom>
-        | readonly ConverterType<Cl, Custom>[];
+        ConverterType<Cl, Custom> | readonly ConverterType<Cl, Custom>[];
 
     type MessageTypeDataMap<Cl extends string | number> = {
         raw: Buffer;
@@ -495,6 +495,7 @@ export type LevelConfigFeatures = (
     | "on_transition_time"
     | "off_transition_time"
     | "execute_if_off"
+    | "dim_to_warm"
     | "on_level"
     | "current_level_startup"
 )[];

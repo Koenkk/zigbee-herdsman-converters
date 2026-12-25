@@ -15,6 +15,7 @@ import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
 import * as tuya from "../lib/tuya";
 import type {DefinitionWithExtend, Fz} from "../lib/types";
+import {ignoreErrors, ignoreUnsupportedAttribute} from "../lib/utils";
 
 const e = exposes.presets;
 const ea = exposes.access;
@@ -82,9 +83,9 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.readEletricalMeasurementMultiplierDivisors(endpoint);
             await reporting.activePower(endpoint);
             // Read configuration values that are not sent periodically as well as current power (activePower).
+            await endpoint.read("haElectricalMeasurement", [0xf000]);
             await endpoint.read<"haElectricalMeasurement", LegrandHaElectricalMeasurement>("haElectricalMeasurement", [
                 "activePower",
-                0xf000,
                 "powerAlarmEnabled",
                 "powerAlarmWhThreshold",
             ]);
@@ -149,21 +150,13 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Wireless shutter switch",
         ota: true,
         meta: {battery: {voltageToPercentage: {min: 2500, max: 3000}}, publishDuplicateTransaction: true},
-        fromZigbee: [
-            fz.identify,
-            fz.command_cover_open,
-            fz.command_cover_close,
-            fz.command_cover_stop,
-            fz.battery,
-            fzLegrand.binary_input_moving,
-            fzLegrand.stop_poll_on_checkin,
-        ],
+        fromZigbee: [fz.identify, fz.command_cover_open, fz.command_cover_close, fz.command_cover_stop, fz.battery, fzLegrand.stop_poll_on_checkin],
         toZigbee: [],
-        exposes: [e.battery(), e.action(["identify", "open", "close", "stop", "moving", "stopped"])],
+        exposes: [e.battery(), e.action(["identify", "open", "close", "stop"])],
         onEvent: readInitialBatteryState,
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
-            await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg", "genBinaryInput", "closuresWindowCovering", "genIdentify"]);
+            await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg", "closuresWindowCovering", "genIdentify"]);
         },
     },
     {
@@ -196,7 +189,10 @@ export const definitions: DefinitionWithExtend[] = [
             await endpoint.configureReporting("closuresWindowCovering", p, legrandOptions);
 
             p = reporting.payload<"closuresWindowCovering">("currentPositionTiltPercentage", 1, 120, 1);
-            await endpoint.configureReporting("closuresWindowCovering", p, legrandOptions);
+            await ignoreUnsupportedAttribute(
+                async () => await endpoint.configureReporting("closuresWindowCovering", p, legrandOptions),
+                "Tilt reporting not supported",
+            );
         },
     },
     {
@@ -247,12 +243,20 @@ export const definitions: DefinitionWithExtend[] = [
             legrandExtend.addLegrandClosuresWindowCovering(),
             tuya.clusters.addTuyaClosuresWindowCoveringCluster(),
         ],
-        fromZigbee: [fz.cover_position_tilt, fz.identify, fzLegrand.cluster_fc01, fzLegrand.calibration_mode(true), fzLegrand.command_cover],
-        toZigbee: [tz.cover_state, tz.cover_position_tilt, tzLegrand.identify, tzLegrand.led_mode, tzLegrand.calibration_mode(true)],
+        fromZigbee: [fz.cover_position_tilt, fzLegrand.cover_moving_state, fz.identify, fzLegrand.cluster_fc01, fzLegrand.calibration_mode(true)],
+        toZigbee: [
+            tzLegrand.cover_state_with_moving,
+            tzLegrand.cover_position_with_moving,
+            tzLegrand.cover_moving,
+            tzLegrand.identify,
+            tzLegrand.led_mode,
+            tzLegrand.calibration_mode(true),
+        ],
         exposes: (device, options) => {
             return [
                 eLegrand.getCover(device),
-                e.action(["identify", "open", "close", "stop", "moving", "stopped"]),
+                e.action(["opening", "closing", "stopped"]),
+                e.binary("moving", ea.STATE_GET, true, false).withDescription("Indicates if the cover is currently moving"),
                 eLegrand.identify(),
                 eLegrand.ledInDark(),
                 eLegrand.ledIfOn(),
@@ -266,7 +270,10 @@ export const definitions: DefinitionWithExtend[] = [
             await endpoint.configureReporting("closuresWindowCovering", p, legrandOptions);
 
             p = reporting.payload<"closuresWindowCovering">("currentPositionTiltPercentage", 1, 120, 1);
-            await endpoint.configureReporting("closuresWindowCovering", p, legrandOptions);
+            await ignoreUnsupportedAttribute(
+                async () => await endpoint.configureReporting("closuresWindowCovering", p, legrandOptions),
+                "Tilt reporting not supported",
+            );
         },
     },
     {
@@ -284,6 +291,22 @@ export const definitions: DefinitionWithExtend[] = [
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg", "genOnOff", "genLevelCtrl"]);
+        },
+    },
+    {
+        // Leading space: the trimmed form catches any NUL-padded variant via normalizeModelID
+        zigbeeModel: [" Wired remote on / off switch", "Wired remote on / off switch"],
+        model: "WNRL24",
+        vendor: "Legrand",
+        description: "Wired remote smart switch with Netatmo",
+        ota: true,
+        meta: {publishDuplicateTransaction: true},
+        fromZigbee: [fz.identify, fz.command_on, fz.command_off, fz.command_toggle, fz.command_move, fz.command_stop],
+        toZigbee: [],
+        exposes: [e.action(["identify", "on", "off", "toggle", "brightness_move_up", "brightness_move_down", "brightness_stop"])],
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            await reporting.bind(endpoint, coordinatorEndpoint, ["genIdentify", "genOnOff", "genLevelCtrl"]);
         },
     },
     {
@@ -341,7 +364,13 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [legrandExtend.addLegrandDevicesCluster(), m.light({configureReporting: true, levelConfig: {features: ["on_level"]}})],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
-            await reporting.bind(endpoint, coordinatorEndpoint, ["genIdentify", "genBinaryInput", "lightingBallastCfg"]);
+            await reporting.bind(endpoint, coordinatorEndpoint, ["genIdentify", "genBinaryInput"]);
+            // Non-dimmer units don't support lightingBallastCfg
+            await ignoreErrors(
+                () => reporting.bind(endpoint, coordinatorEndpoint, ["lightingBallastCfg"]),
+                ["INVALID_EP"],
+                "lightingBallastCfg bind",
+            );
         },
     },
     {
@@ -436,6 +465,21 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
+        zigbeeModel: [" Wired master SW Home / Away", "Wired master SW Home / Away"],
+        model: "WNRL34",
+        vendor: "Legrand",
+        description: "Wired home & away switch",
+        ota: true,
+        fromZigbee: [fzLegrand.scenes],
+        toZigbee: [],
+        extend: [legrandExtend.addLegrandDevicesCluster()],
+        exposes: [e.action(["enter", "leave", "sleep", "wakeup"])],
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            await reporting.bind(endpoint, coordinatorEndpoint, ["genIdentify"]);
+        },
+    },
+    {
         zigbeeModel: [
             " 3 Phases power consumption module\u0000\u0000",
             " 3P power consumption module\u0000\u0000\u0000",
@@ -500,8 +544,8 @@ export const definitions: DefinitionWithExtend[] = [
                 // Some version/firmware don't seem to support this.
             }
             // Read configuration values that are not sent periodically.
+            await endpoint.read("haElectricalMeasurement", [0xf000]);
             await endpoint.read<"haElectricalMeasurement", LegrandHaElectricalMeasurement>("haElectricalMeasurement", [
-                0xf000,
                 "powerAlarmEnabled",
                 "powerAlarmWhThreshold",
             ]);
@@ -563,8 +607,8 @@ export const definitions: DefinitionWithExtend[] = [
                 // Some version/firmware don't seem to support this.
             }
             // Read configuration values that are not sent periodically.
+            await endpoint.read("haElectricalMeasurement", [0xf000]);
             await endpoint.read<"haElectricalMeasurement", LegrandHaElectricalMeasurement>("haElectricalMeasurement", [
-                0xf000,
                 "powerAlarmEnabled",
                 "powerAlarmWhThreshold",
             ]);
@@ -676,16 +720,32 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Legrand",
         description: "Outlet with power consumption monitoring",
         ota: true,
-        fromZigbee: [fz.identify, fz.on_off, fz.electrical_measurement, fzLegrand.cluster_fc01],
-        toZigbee: [tz.on_off, tzLegrand.led_mode, tzLegrand.identify],
+        whiteLabel: [{vendor: "Legrand", description: "Mobile outlet", model: "064887"}],
+        fromZigbee: [fz.identify, fz.on_off, fz.electrical_measurement, fz.power_on_behavior, fzLegrand.cluster_fc01],
+        toZigbee: [tz.on_off, tzLegrand.led_mode, tzLegrand.identify, tz.power_on_behavior],
         extend: [legrandExtend.addLegrandDevicesCluster()],
-        exposes: [e.switch(), e.action(["identify"]), e.power()],
+        exposes: [
+            e.switch(),
+            e.action(["identify"]),
+            e.power(),
+            e.power_apparent(),
+            e.power_on_behavior(),
+            eLegrand.identify(),
+            eLegrand.ledInDark(),
+            eLegrand.ledIfOn(),
+        ],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genIdentify", "genOnOff", "haElectricalMeasurement"]);
             await reporting.onOff(endpoint);
             await reporting.readEletricalMeasurementMultiplierDivisors(endpoint);
             await reporting.activePower(endpoint);
+            try {
+                await reporting.apparentPower(endpoint);
+            } catch {
+                // Some version/firmware don't seem to support this.
+                // https://github.com/Koenkk/zigbee2mqtt/issues/16732
+            }
         },
     },
     {
@@ -772,7 +832,7 @@ export const definitions: DefinitionWithExtend[] = [
         whiteLabel: [{vendor: "Legrand", model: "600090A"}],
         ota: true,
         fromZigbee: [fz.identify, fz.lighting_ballast_configuration, fzLegrand.cluster_fc01],
-        toZigbee: [tz.on_off, tzLegrand.led_mode, tzLegrand.legrand_device_mode, tzLegrand.identify, tz.ballast_config],
+        toZigbee: [tzLegrand.led_mode, tzLegrand.legrand_device_mode, tzLegrand.identify, tz.ballast_config, tzLegrand.light_state_device_mode_aware],
         exposes: [
             e.numeric("ballast_minimum_level", ea.ALL).withValueMin(1).withValueMax(254).withDescription("Specifies the minimum brightness value"),
             e.numeric("ballast_maximum_level", ea.ALL).withValueMin(1).withValueMax(254).withDescription("Specifies the maximum brightness value"),
@@ -830,5 +890,110 @@ export const definitions: DefinitionWithExtend[] = [
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genIdentify", "genScenes"]);
         },
+    },
+    {
+        zigbeeModel: ["Hospitality on off plug", "Hospitality on off plug\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"],
+        model: "WNP10",
+        vendor: "Legrand",
+        description: "Smart plug-in switch with Netatmo",
+        ota: true,
+        fromZigbee: [fz.on_off, fzLegrand.binary_input_on_off, fzLegrand.cluster_fc01],
+        toZigbee: [tz.on_off, tzLegrand.led_mode],
+        extend: [legrandExtend.addLegrandDevicesCluster(), m.identify(), m.commandsOnOff()],
+        exposes: [e.switch(), eLegrand.ledInDark(), eLegrand.ledIfOn()],
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            await reporting.bind(endpoint, coordinatorEndpoint, ["genIdentify", "genOnOff", "genBinaryInput"]);
+            await reporting.onOff(endpoint);
+        },
+    },
+    {
+        zigbeeModel: [" MGSI - Indoor Sensor"],
+        model: "CB0450",
+        vendor: "Legrand",
+        description: "Céliane with Netatmo indoor temperature and humidity sensor",
+        extend: [
+            m.temperature({reporting: {min: "1_MINUTE", max: 600, change: 10}}),
+            m.humidity({reporting: {min: "1_MINUTE", max: 600, change: 100}}),
+            m.battery({
+                percentage: true,
+                // batteryPercentageRemaining is UNSUPPORTED_ATTRIBUTE, the percentage is estimated from the voltage
+                percentageReporting: false,
+                voltage: true,
+                // batteryVoltage is in units of 100 mV, a change of 1 = 0.1 V (the default of 10 would never trigger)
+                voltageReporting: true,
+                voltageReportingConfig: {min: "1_HOUR", max: 43200, change: 1},
+                voltageToPercentage: "3V_2100",
+            }),
+        ],
+    },
+    {
+        zigbeeModel: [" MGSC - Contact Sensor"],
+        model: "069062",
+        vendor: "Legrand",
+        description: "Door and window contact sensor",
+        extend: [
+            m.binary({
+                name: "contact",
+                cluster: "genBinaryInput",
+                attribute: "presentValue",
+                valueOn: [false, 1],
+                valueOff: [true, 0],
+                description: "Indicates whether the contact is opened or closed",
+                access: "STATE_GET",
+                reporting: {min: "MIN", max: "MAX", change: 1},
+            }),
+            m.battery({
+                percentage: true,
+                percentageReporting: false,
+                voltage: true,
+                voltageReporting: false,
+                voltageToPercentage: "3V_2100",
+            }),
+        ],
+    },
+    {
+        // Leading space: the trimmed form catches any NUL-padded variant via normalizeModelID
+        zigbeeModel: [" MGSO - Outdoor Sensor", "MGSO - Outdoor Sensor"],
+        model: "069502L",
+        vendor: "Legrand",
+        description: "Outdoor illuminance sensor with solar panel, with Netatmo",
+        // Temperature is not exposed: firmware 000f always reports msTemperatureMeasurement.measuredValue = 0x8000 (invalid).
+        // Battery percentage is unsupported, only the voltage is available.
+        extend: [
+            m.illuminance({reporting: false}),
+            m.battery({percentage: false, voltage: true, percentageReporting: false, voltageReporting: false}),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            // The sensor only starts measuring illuminance once a reporting is configured (otherwise it stays at 0).
+            // Sleepy end device, awake ~20 s after an announce or a short button press: configure the reportings first,
+            // with an immediate send policy, and bind afterwards (a pending bind could use up the whole wake window).
+            await endpoint.configureReporting(
+                "msIlluminanceMeasurement",
+                [{attribute: "measuredValue", minimumReportInterval: 10, maximumReportInterval: 300, reportableChange: 10}],
+                {sendPolicy: "immediate"},
+            );
+            await endpoint.configureReporting(
+                "genPowerCfg",
+                [{attribute: "batteryVoltage", minimumReportInterval: 3600, maximumReportInterval: 43200, reportableChange: 1}],
+                {sendPolicy: "immediate"},
+            );
+            await reporting.bind(endpoint, coordinatorEndpoint, ["msIlluminanceMeasurement", "genPowerCfg"]);
+        },
+    },
+    {
+        zigbeeModel: [" Dimmer switch w/o neutral rota"],
+        model: "CN1408",
+        vendor: "Legrand",
+        description: "Céliane with Netatmo rotary dimmer with or without neutral, black",
+        whiteLabel: [
+            {vendor: "Legrand", model: "CB1408", description: "Céliane with Netatmo rotary dimmer with or without neutral, white"},
+            {vendor: "Legrand", model: "CT1408", description: "Céliane with Netatmo rotary dimmer with or without neutral, titanium"},
+        ],
+        ota: true,
+        // The Legrand cluster 0xFC01 is listed but answers UNSUPPORTED_CLUSTER (also with manufacturer code 0x1021):
+        // no device_mode / LED options, unlike 067771 and 199182.
+        extend: [m.identify(), m.light({configureReporting: true, levelConfig: {}}), m.lightingBallast()],
     },
 ];

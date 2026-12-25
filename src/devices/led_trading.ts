@@ -52,6 +52,16 @@ export const definitions: DefinitionWithExtend[] = [
     },
     {
         zigbeeModel: ["HK-LN-SOCKET-A", "HK-LN-SOCKET-EU-5"],
+        // Sunricher SR-ZG9021A plug shares modelID/manufacturerName, distinguish by endpoints
+        // https://github.com/Koenkk/zigbee-herdsman-converters/issues/14021
+        fingerprint: [
+            {
+                modelID: "HK-LN-SOCKET-A",
+                manufacturerName: "Sunricher",
+                endpoints: [{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}, {ID: 5}, {ID: 242}],
+                priority: 1,
+            },
+        ],
         model: "9134",
         vendor: "LED-Trading",
         description: "Powerstrip with 4 sockets and USB",

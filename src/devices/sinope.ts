@@ -107,6 +107,12 @@ interface ManuSpecificSinope {
         reportLocalTemperature: number;
         /** ID=0x0240 | type=ARRAY | write=true */
         flowMeterConfig: ZclArray | unknown[];
+        /** ID=0x0262 | type=ENUM8 | write=true | max=255 */
+        swingMode: number;
+        /** ID=0x0265 | type=ENUM8 | write=true | max=255 */
+        displayLed: number;
+        /** ID=0x0266 | type=ENUM8 | write=true | max=255 */
+        soundConfig: number;
         /** ID=0x0283 | type=UINT8 | write=true | max=255 */
         coldLoadPickupStatus: number;
     };
@@ -184,6 +190,9 @@ const sinopeExtend = {
                 reportLocalTemperature: {name: "reportLocalTemperature", ID: 0x012d, type: Zcl.DataType.INT16, write: true, min: -32768, max: 32767},
                 // attribute ID: 512's readable
                 flowMeterConfig: {name: "flowMeterConfig", ID: 0x0240, type: Zcl.DataType.ARRAY, write: true},
+                swingMode: {name: "swingMode", ID: 0x0262, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+                displayLed: {name: "displayLed", ID: 0x0265, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+                soundConfig: {name: "soundConfig", ID: 0x0266, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
                 coldLoadPickupStatus: {name: "coldLoadPickupStatus", ID: 0x0283, type: Zcl.DataType.UINT8, write: true, max: 0xff},
             },
             commands: {},
@@ -285,12 +294,12 @@ const fzLocal = {
             if (msg.data.localTemp !== undefined) {
                 result.local_temperature = precisionRound(msg.data.localTemp, 2) / 100;
 
-                if (model.model === "TH1300ZB") {
+                if (model.model === "TH1300ZB" || model.model === "TH1400ZB") {
                     // floorTemperature and roomTemperature do not support configureReporting;
                     // piggyback on local_temperature reports to keep values in sync.
                     msg.endpoint
                         .read<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", ["floorTemperature", "roomTemperature"], manuSinope)
-                        .catch((e: unknown) => logger.debug(`TH1300ZB: failed to read floor/room temperature: ${e}`, "sinope"));
+                        .catch((e: unknown) => logger.debug(`${model.model}: failed to read floor/room temperature: ${e}`, "sinope"));
                 }
             }
             if (msg.data.localTemperatureCalibration !== undefined) {
@@ -338,6 +347,57 @@ const fzLocal = {
             return result;
         },
     } satisfies Fz.Converter<"hvacThermostat", SinopeHvacThermostat, ["attributeReport", "readResponse"]>,
+    ouellet_electrical_measurement: {
+        cluster: "haElectricalMeasurement",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            const result: KeyValue = {};
+            const voltage = Number(msg.data.rmsVoltage ?? msg.endpoint.getClusterAttributeValue("haElectricalMeasurement", "rmsVoltage"));
+            const rawCurrent = Number(msg.data.rmsCurrent ?? msg.endpoint.getClusterAttributeValue("haElectricalMeasurement", "rmsCurrent"));
+            const demand = Number(msg.endpoint.getClusterAttributeValue("hvacThermostat", "pIHeatingDemand"));
+
+            if (Number.isFinite(voltage) && voltage > 0) {
+                result.voltage = precisionRound(voltage, 1);
+            }
+
+            if (Number.isFinite(rawCurrent) && rawCurrent >= 0) {
+                const current = Number.isFinite(demand) && demand === 0 ? 0 : rawCurrent / 100;
+                result.current = precisionRound(current, 2);
+
+                if (Number.isFinite(voltage) && voltage > 0) {
+                    result.power = Math.round(voltage * current);
+                }
+            }
+
+            return result;
+        },
+    } satisfies Fz.Converter<"haElectricalMeasurement", undefined, ["attributeReport", "readResponse"]>,
+    ouellet_heating_demand: {
+        cluster: "hvacThermostat",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            if (msg.data.pIHeatingDemand === undefined) {
+                return {};
+            }
+
+            const result: KeyValue = {
+                running_state: msg.data.pIHeatingDemand >= 10 ? "heat" : "idle",
+            };
+            const voltage = Number(msg.endpoint.getClusterAttributeValue("haElectricalMeasurement", "rmsVoltage"));
+            const rawCurrent = Number(msg.endpoint.getClusterAttributeValue("haElectricalMeasurement", "rmsCurrent"));
+
+            if (Number.isFinite(rawCurrent) && rawCurrent >= 0) {
+                const current = msg.data.pIHeatingDemand === 0 ? 0 : rawCurrent / 100;
+                result.current = precisionRound(current, 2);
+
+                if (Number.isFinite(voltage) && voltage > 0) {
+                    result.power = Math.round(voltage * current);
+                }
+            }
+
+            return result;
+        },
+    } satisfies Fz.Converter<"hvacThermostat", undefined, ["attributeReport", "readResponse"]>,
     tank_level: {
         cluster: "genAnalogInput",
         type: ["attributeReport", "readResponse"],
@@ -835,7 +895,7 @@ const tzLocal = {
         },
     } satisfies Tz.Converter,
     keypad_lockout: {
-        // SW2500ZB
+        // SW2500ZB and RM3500ZB
         key: ["keypad_lockout"],
         convertSet: async (entity, key, value, meta) => {
             const lookup = {unlock: 0, lock: 1};
@@ -857,6 +917,13 @@ const tzLocal = {
             await entity.read<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", ["drConfigWaterTempMin"]);
         },
     } satisfies Tz.Converter,
+    ouellet_electrical_measurements: {
+        key: ["voltage", "current", "power", "running_state"],
+        convertGet: async (entity, key, meta) => {
+            await entity.read("haElectricalMeasurement", ["rmsVoltage", "rmsCurrent"]);
+            await entity.read("hvacThermostat", ["pIHeatingDemand"]);
+        },
+    } satisfies Tz.Converter,
     eco_mode: {
         key: ["eco_mode"],
         convertSet: async (entity, key, value, meta) => {
@@ -875,7 +942,50 @@ export const definitions: DefinitionWithExtend[] = [
         model: "HP6000ZB",
         vendor: "Sinopé",
         description: "Mini-split air conditioner interface",
-        extend: [sinopeExtend.addManuSpecificSinopeCluster()],
+        extend: [
+            sinopeExtend.addManuSpecificSinopeCluster(),
+            m.binary<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "swing_mode",
+                cluster: "manuSpecificSinope",
+                attribute: "swingMode",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Vertical swing mode",
+            }),
+            m.binary<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "display_led",
+                cluster: "manuSpecificSinope",
+                attribute: "displayLed",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Unit LED display",
+                entityCategory: "config",
+            }),
+            m.binary<"manuSpecificSinope", ManuSpecificSinope>({
+                name: "sound_notification",
+                cluster: "manuSpecificSinope",
+                attribute: "soundConfig",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Audible beep on command reception",
+                entityCategory: "config",
+            }),
+            m.numeric({
+                name: "secondary_temperature",
+                cluster: "msTemperatureMeasurement",
+                attribute: "measuredValue",
+                description: "Secondary temperature sensor (if connected)",
+                unit: "°C",
+                scale: 100,
+                access: "STATE_GET",
+                fzConvert: (model, msg) => {
+                    const value = msg.data.measuredValue;
+                    if (Number.isFinite(value) && value !== -32768) {
+                        return {secondary_temperature: Number.parseFloat((value / 100).toFixed(1))};
+                    }
+                },
+            }),
+        ],
         fromZigbee: [
             fz.fan,
             {
@@ -890,10 +1000,11 @@ export const definitions: DefinitionWithExtend[] = [
                         const modeLookup: Record<number, string> = {0: "off", 3: "cool", 4: "heat", 6: "fan_only", 8: "dry"};
                         result.system_mode = modeLookup[msg.data["systemMode"]];
                     }
-                    // Unified setpoint to prevent "Range" UI issues in Home Assistant
-                    if (Object.hasOwn(msg.data, "occupiedHeatingSetpoint") || Object.hasOwn(msg.data, "occupiedCoolingSetpoint")) {
-                        const val = msg.data["occupiedHeatingSetpoint"] || msg.data["occupiedCoolingSetpoint"];
-                        result.occupied_heating_setpoint = Number.parseFloat((val / 100).toFixed(1));
+                    // Unified setpoint to prevent "Range" UI issues in Home Assistant, only use the one of the active mode
+                    const mode = result.system_mode ?? meta.state.system_mode;
+                    const attribute = mode === "cool" || mode === "dry" ? "occupiedCoolingSetpoint" : "occupiedHeatingSetpoint";
+                    if (msg.data[attribute] !== undefined) {
+                        result.occupied_heating_setpoint = Number.parseFloat((msg.data[attribute] / 100).toFixed(1));
                     }
                     return result;
                 },
@@ -903,8 +1014,6 @@ export const definitions: DefinitionWithExtend[] = [
                 type: ["attributeReport", "readResponse"],
                 convert: (model, msg, publish, options, meta) => {
                     const result: Record<string, unknown> = {};
-                    if (msg.data["610"] !== undefined) result.swing_mode = msg.data["610"] === 1 ? "ON" : "OFF";
-                    if (msg.data["613"] !== undefined) result.display_led = msg.data["613"] === 1 ? "ON" : "OFF";
                     if (msg.data["currentSetpoint"] !== undefined) {
                         result.occupied_heating_setpoint = Number.parseFloat((msg.data["currentSetpoint"] / 100).toFixed(1));
                     }
@@ -920,36 +1029,9 @@ export const definitions: DefinitionWithExtend[] = [
                 key: ["occupied_heating_setpoint"],
                 convertSet: async (entity, key, value, meta) => {
                     const temp = Math.round(Number(value) * 100);
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>(
-                        "manuSpecificSinope",
-                        {currentSetpoint: temp},
-                        {manufacturerCode: 0x119c},
-                    );
+                    const cool = meta.state.system_mode === "cool" || meta.state.system_mode === "dry";
+                    await entity.write("hvacThermostat", cool ? {occupiedCoolingSetpoint: temp} : {occupiedHeatingSetpoint: temp});
                     return {state: {occupied_heating_setpoint: value}};
-                },
-            },
-            {
-                key: ["swing_mode"],
-                convertSet: async (entity, key, value, meta) => {
-                    const val = value === "ON" ? 1 : 0;
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>(
-                        "manuSpecificSinope",
-                        {610: {value: val, type: 0x30}},
-                        {manufacturerCode: 0x119c},
-                    );
-                    return {state: {swing_mode: value}};
-                },
-            },
-            {
-                key: ["display_led"],
-                convertSet: async (entity, key, value, meta) => {
-                    const val = value === "ON" ? 1 : 0;
-                    await entity.write<"manuSpecificSinope", ManuSpecificSinope>(
-                        "manuSpecificSinope",
-                        {613: {value: val, type: 0x30}},
-                        {manufacturerCode: 0x119c},
-                    );
-                    return {state: {display_led: value}};
                 },
             },
         ],
@@ -959,9 +1041,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withLocalTemperature()
                 .withSetpoint("occupied_heating_setpoint", 16, 30, 1)
                 .withSystemMode(["off", "heat", "cool", "dry", "fan_only"])
-                .withFanMode(["low", "medium", "high", "auto"]),
-            e.binary("swing_mode", ea.ALL, "ON", "OFF").withDescription("Vertical Swing"),
-            e.binary("display_led", ea.ALL, "ON", "OFF").withDescription("Display LED"),
+                .withFanMode(["off", "low", "medium", "high", "auto"]),
         ],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
@@ -969,6 +1049,8 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.bind(endpoint, coordinatorEndpoint, binds);
             await reporting.thermostatTemperature(endpoint);
             await reporting.thermostatSystemMode(endpoint);
+            await reporting.thermostatOccupiedHeatingSetpoint(endpoint);
+            await reporting.thermostatOccupiedCoolingSetpoint(endpoint);
             await endpoint.configureReporting<"manuSpecificSinope", ManuSpecificSinope>(
                 "manuSpecificSinope",
                 [
@@ -988,7 +1070,11 @@ export const definitions: DefinitionWithExtend[] = [
         model: "TH1123ZB",
         vendor: "Sinopé",
         description: "Zigbee line volt thermostat",
-        extend: [sinopeExtend.addManuSpecificSinopeCluster(), sinopeExtend.addSinopeHvacThermostatCluster(), m.electricityMeter()],
+        extend: [
+            sinopeExtend.addManuSpecificSinopeCluster(),
+            sinopeExtend.addSinopeHvacThermostatCluster(),
+            m.electricityMeter({configureReporting: false}),
+        ],
         fromZigbee: [fzLocal.thermostat, fzLocal.sinope, fz.hvac_user_interface, fz.ignore_temperature_report],
         toZigbee: [
             tz.thermostat_local_temperature,
@@ -1085,6 +1171,16 @@ export const definitions: DefinitionWithExtend[] = [
                     reportableChange: 1,
                 },
             ]);
+
+            await reporting.bind(endpoint, coordinatorEndpoint, ["seMetering", "haElectricalMeasurement"]);
+            await reporting.readMeteringMultiplierDivisor(endpoint);
+            await reporting.currentSummDelivered(endpoint, {min: 60, max: 300, change: 10});
+            await reporting.readEletricalMeasurementMultiplierDivisors(endpoint);
+            // Some firmwares (e.g. TH1123ZB-C4) don't support reporting these attributes
+            // https://github.com/Koenkk/zigbee2mqtt/issues/32734
+            await utils.ignoreUnsupportedAttribute(async () => await reporting.activePower(endpoint, {min: 10, change: 5}), "activePower");
+            await utils.ignoreUnsupportedAttribute(async () => await reporting.rmsCurrent(endpoint, {min: 10, change: 50}), "rmsCurrent");
+            await utils.ignoreUnsupportedAttribute(async () => await reporting.rmsVoltage(endpoint, {min: 10, change: 50}), "rmsVoltage");
             try {
                 await reporting.thermostatSystemMode(endpoint);
             } catch {
@@ -1589,6 +1685,76 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
+        zigbeeModel: ["OTH3600-GA-ZB"],
+        model: "OTH3600-GA-ZB",
+        vendor: "Ouellet",
+        description: "Zigbee smart floor heating thermostat",
+        extend: [
+            sinopeExtend.addManuSpecificSinopeCluster(),
+            m.identify(),
+            m.thermostat({
+                localTemperature: {},
+                setpoints: {values: {occupiedHeatingSetpoint: {min: 7, max: 30, step: 0.5}}},
+                systemMode: {values: ["off", "heat"], configure: {reporting: false}},
+                piHeatingDemand: {values: ea.STATE_GET, dontMapPIHeatingDemand: true, configure: {reporting: false}},
+            }),
+            m.thermostatUi({reporting: false}),
+            m.temperature(),
+            m.electricityMeter({cluster: "metering", configureReporting: false, power: false}),
+        ],
+        fromZigbee: [fzLocal.sinope, fzLocal.ouellet_electrical_measurement, fzLocal.ouellet_heating_demand],
+        toZigbee: [
+            tzLocal.second_display_mode,
+            tzLocal.thermostat_outdoor_temperature,
+            tzLocal.outdoor_temperature_timeout,
+            tzLocal.ouellet_electrical_measurements,
+        ],
+        exposes: [
+            e
+                .enum("second_display_mode", ea.ALL, ["auto", "setpoint", "outdoor temp"])
+                .withDescription(
+                    'Displays the outdoor temperature and then returns to the set point in "auto" mode, or clears ' +
+                        'in "outdoor temp" mode when expired.',
+                ),
+            e
+                .numeric("thermostat_outdoor_temperature", ea.ALL)
+                .withUnit("°C")
+                .withValueMin(-99.5)
+                .withValueMax(99.5)
+                .withValueStep(0.5)
+                .withDescription("Outdoor temperature for the secondary display"),
+            e
+                .numeric("outdoor_temperature_timeout", ea.ALL)
+                .withUnit("s")
+                .withValueMin(30)
+                .withValueMax(64800)
+                .withPreset("15 min", 900, "15 minutes")
+                .withPreset("30 min", 1800, "30 minutes")
+                .withPreset("1 hour", 3600, "1 hour")
+                .withDescription("Time in seconds after which the outdoor temperature is considered to have expired"),
+            e.voltage().withAccess(ea.STATE_GET),
+            e.current().withAccess(ea.STATE_GET),
+            e.power().withAccess(ea.STATE_GET),
+            e.enum("running_state", ea.STATE_GET, ["idle", "heat"]).withDescription("Heating state calculated from PI heating demand"),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+
+            // The OTH3600 rejects reporting configuration for systemMode/keypadLockout and does not expose runningState.
+            // The modern extends above configure only the attributes confirmed to support reporting.
+            await endpoint.read("hvacThermostat", ["localTemp", "occupiedHeatingSetpoint", "systemMode", "pIHeatingDemand"]);
+            await endpoint.read("hvacUserInterfaceCfg", ["keypadLockout", "tempDisplayMode"]);
+            await endpoint.read("haElectricalMeasurement", ["rmsVoltage", "rmsCurrent"]);
+            await reporting.readMeteringMultiplierDivisor(endpoint);
+            await endpoint.read("seMetering", ["currentSummDelivered"]);
+            await endpoint.read<"manuSpecificSinope", ManuSpecificSinope>(
+                "manuSpecificSinope",
+                ["outdoorTempToDisplay", "outdoorTempToDisplayTimeout", "secondScreenBehavior"],
+                manuSinope,
+            );
+        },
+    },
+    {
         zigbeeModel: ["TH1400ZB"],
         model: "TH1400ZB",
         vendor: "Sinopé",
@@ -1744,17 +1910,20 @@ export const definitions: DefinitionWithExtend[] = [
                 /* Not all support this */
             }
 
-            await endpoint.read<"hvacThermostat", SinopeHvacThermostat>("hvacThermostat", [
+            await endpoint.read("hvacThermostat", [
                 "occupiedHeatingSetpoint",
                 "localTemp",
                 "systemMode",
                 "pIHeatingDemand",
-                "sinopeBacklight",
                 "maxHeatSetpointLimit",
                 "minHeatSetpointLimit",
-                "sinopeMainCycleOutput",
-                "sinopeAuxCycleOutput",
             ]);
+            // zigbee-herdsman rejects mixing manufacturer-specific and standard attributes in one read
+            await endpoint.read<"hvacThermostat", SinopeHvacThermostat>(
+                "hvacThermostat",
+                ["sinopeBacklight", "sinopeMainCycleOutput", "sinopeAuxCycleOutput"],
+                manuSinope,
+            );
             await endpoint.read("hvacUserInterfaceCfg", ["keypadLockout", "tempDisplayMode"]);
             await endpoint.read<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", [
                 "timeFormatToDisplay",
@@ -1768,6 +1937,9 @@ export const definitions: DefinitionWithExtend[] = [
                 "temperatureSensor",
                 "pumpProtection",
             ]);
+            // floorTemperature (0x0107) and roomTemperature (0x010D) do not support configureReporting.
+            // Perform an initial read on pairing; ongoing sync is handled in fzLocal.thermostat.
+            await endpoint.read<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", ["floorTemperature", "roomTemperature"], manuSinope);
 
             await reporting.temperature(endpoint, {min: 1, max: 0xffff}); // disable reporting
         },
@@ -1777,7 +1949,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "TH1500ZB",
         vendor: "Sinopé",
         description: "Zigbee dual pole line volt thermostat",
-        extend: [sinopeExtend.addManuSpecificSinopeCluster(), sinopeExtend.addSinopeHvacThermostatCluster()],
+        extend: [sinopeExtend.addManuSpecificSinopeCluster(), sinopeExtend.addSinopeHvacThermostatCluster(), m.electricityMeter()],
         fromZigbee: [
             fzLocal.thermostat,
             fzLocal.sinope,
@@ -2188,7 +2360,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.electricityMeter({energy: {divisor: 1000, multiplier: 1}}),
         ],
         fromZigbee: [fzLocal.ias_water_leak_alarm, fzLocal.sinope, fz.temperature],
-        toZigbee: [tzLocal.low_water_temp_protection],
+        toZigbee: [tzLocal.low_water_temp_protection, tzLocal.keypad_lockout],
         exposes: [
             e
                 .numeric("low_water_temp_protection", ea.ALL)
@@ -2197,6 +2369,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withValueMax(65)
                 .withValueStep(1)
                 .withDescription("Temperature at which water heating will resume automatically (default: 45°C)"),
+            e.enum("keypad_lockout", ea.ALL, ["unlock", "lock"]).withDescription("Enables or disables the physical button"),
             e.water_leak(),
             e.temperature(),
         ],
@@ -2208,6 +2381,10 @@ export const definitions: DefinitionWithExtend[] = [
             await endpoint.configureReporting("ssIasZone", [
                 {attribute: "zoneStatus", minimumReportInterval: 1, maximumReportInterval: constants.repInterval.HOUR, reportableChange: 1},
             ]);
+            await endpoint.configureReporting<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", [
+                {attribute: "keypadLockout", minimumReportInterval: 1, maximumReportInterval: constants.repInterval.HOUR, reportableChange: 1},
+            ]);
+            await endpoint.read<"manuSpecificSinope", ManuSpecificSinope>("manuSpecificSinope", ["keypadLockout", "drConfigWaterTempMin"]);
         },
     },
     {

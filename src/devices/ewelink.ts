@@ -138,7 +138,7 @@ const ewelinkExtend = {
 export const definitions: DefinitionWithExtend[] = [
     {
         fingerprint: tuya.fingerprint("TS0207", ["_TZ3000_hgm6k8ku", "_TZ3000_piuensvr", "_TZ3000_mmzmkkd4"]),
-        zigbeeModel: ["CK-BL702-ROUTER-01(7018)"],
+        zigbeeModel: ["CK-BL702-ROUTER-01(7018)", "HS807Z"],
         model: "CK-BL702-ROUTER-01(7018)",
         vendor: "eWeLink",
         description: "USB router",
@@ -148,6 +148,7 @@ export const definitions: DefinitionWithExtend[] = [
         whiteLabel: [
             tuya.whitelabel("HOBEIAN", "ZG-807Z", "USB signal repeater", ["_TZ3000_piuensvr", "_TZ3000_hgm6k8ku", "HOBEIAN"]),
             tuya.whitelabel("COOLO", "ZG-807ZL", "USB signal repeater", ["_TZ3000_mmzmkkd4", "COOLO"]),
+            tuya.whitelabel("HYSYIOT", "HS807Z", "USB signal repeater", ["HS807Z"]),
         ],
     },
     {
@@ -274,7 +275,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "SNZB-05",
         vendor: "eWeLink",
         description: "Zigbee water sensor",
-        extend: [m.battery(), m.iasZoneAlarm({zoneType: "water_leak", zoneAttributes: ["alarm_1", "battery_low"]})],
+        extend: [m.battery({voltage: true}), m.iasZoneAlarm({zoneType: "water_leak", zoneAttributes: ["alarm_1", "battery_low"]})],
         whiteLabel: [
             {
                 vendor: "eWeLink",

@@ -300,8 +300,11 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.windowCovering({controls: ["lift"]})],
     },
     {
-        zigbeeModel: ["Ysia 5 HP Zigbee"],
+        zigbeeModel: ["Ysia 5 HP Zigbee", "Ysia 5 Zigbee Europe"],
         model: "1871154",
+        whiteLabel: [
+            {vendor: "Somfy", model: "1871158", description: "Ysia 5 channel blinds remote", fingerprint: [{modelID: "Ysia 5 Zigbee Europe"}]},
+        ],
         vendor: "Somfy",
         description: "Ysia 5 channel blinds remote",
         extend: [
@@ -359,6 +362,13 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [glydeaWindowCovering],
     },
     {
+        zigbeeModel: ["Glydea 2 Ultra WF Curtain"],
+        model: "1246595",
+        vendor: "Somfy",
+        description: "Glydea2 Ultra 50 WF Zigbee curtain motor",
+        extend: [m.windowCovering({controls: ["lift"]}), m.battery()],
+    },
+    {
         zigbeeModel: ["Tilt & Lift 25 WF Roller"],
         model: "1245602",
         vendor: "Somfy",
@@ -397,5 +407,23 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Somfy",
         description: "Sonesse 40 WireFree Zigbee Li-ion USB-C roller shade",
         extend: [m.windowCovering({controls: ["lift"]}), m.battery()],
+    },
+    {
+        zigbeeModel: ["Linky Energy Sensor"],
+        model: "9029425",
+        vendor: "Somfy",
+        description: "Linky energy sensor",
+        extend: [
+            m.electricityMeter({voltage: false, producedEnergy: false, power: {cluster: "metering"}}),
+            m.numeric({
+                name: "available_power",
+                cluster: "seMeterIdentification",
+                attribute: "availablePower",
+                description: "Subscribed power",
+                unit: "VA",
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
+            }),
+        ],
     },
 ];

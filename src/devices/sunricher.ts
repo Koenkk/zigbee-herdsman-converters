@@ -105,6 +105,23 @@ const SUNRICHER_SWITCH2801K4_LOOKUP: Record<number, string> = {
     52: "release",
 };
 
+// SR-ZG9002KR12-Z4: the power button sends its on/off command simultaneously
+// on multiple endpoints, while a single group button only touches one endpoint.
+// Collect the burst over a short window before deciding which action to report.
+const sunricherSrZG9002kr12z4OnOffDebounceMs = 300;
+const sunricherSrZG9002kr12z4OnOffBurstState = new Map<
+    string,
+    {endpoints: Set<number>; group: number | undefined; timer: ReturnType<typeof setTimeout> | undefined}
+>();
+
+// SR-ZG9002KR12-Z4: every command is sent twice, unicast to the coordinator (groupID 0) and to the
+// active group (353..356). Only handle the group copy so action_group is always set and published once.
+// biome-ignore lint/suspicious/noExplicitAny: generic
+const sunricherSrZG9002kr12z4GroupOnly = (converter: Fz.Converter<any, any, any>): Fz.Converter<any, any, any> => ({
+    ...converter,
+    convert: (model, msg, publish, options, meta) => (msg.groupID ? converter.convert(model, msg, publish, options, meta) : undefined),
+});
+
 const fzLocal = {
     SRZGP2801K45C: {
         cluster: "greenPower",
@@ -174,6 +191,82 @@ const fzLocal = {
             }
         },
     } satisfies Fz.Converter<"greenPower", undefined, ["commandNotification", "commandCommissioningNotification"]>,
+    sunricher_srzg9002kr12z4_power_or_group_onoff: {
+        cluster: "genOnOff",
+        type: ["commandOn", "commandOff"],
+        convert: (model, msg, publish, options, meta) => {
+            const ieee = msg.device.ieeeAddr;
+            const command = msg.type === "commandOn" ? "on" : "off";
+            const key = `${ieee}_${command}`;
+
+            let state = sunricherSrZG9002kr12z4OnOffBurstState.get(key);
+            if (!state) {
+                state = {endpoints: new Set(), group: undefined, timer: undefined};
+                sunricherSrZG9002kr12z4OnOffBurstState.set(key, state);
+            }
+
+            state.endpoints.add(msg.endpoint.ID);
+            state.group = msg.groupID;
+
+            if (state.timer) {
+                clearTimeout(state.timer);
+            }
+
+            state.timer = setTimeout(() => {
+                if (state.endpoints.size >= 3) {
+                    publish({action: `power_${command}`});
+                } else {
+                    publish({action: `${command}_${[...state.endpoints][0]}`, action_group: state.group});
+                }
+                sunricherSrZG9002kr12z4OnOffBurstState.delete(key);
+            }, sunricherSrZG9002kr12z4OnOffDebounceMs);
+
+            return undefined;
+        },
+    } satisfies Fz.Converter<"genOnOff", undefined, ["commandOn", "commandOff"]>,
+    sunricher_srzg9002kr12z4_color_temp_step: {
+        cluster: "lightingColorCtrl",
+        type: ["commandStepColorTemp"],
+        convert: (model, msg, publish, options, meta) => {
+            // The device reports stepmode 1 when rotating towards colder (lower)
+            // colour temperature, so map it to color_temperature_step_down.
+            const direction = msg.data.stepmode === 1 ? "color_temperature_step_down" : "color_temperature_step_up";
+            return {
+                action: direction,
+                action_group: msg.groupID,
+                action_step_size: msg.data.stepsize,
+                action_transition_time: msg.data.transtime / 100,
+            };
+        },
+    } satisfies Fz.Converter<"lightingColorCtrl", undefined, ["commandStepColorTemp"]>,
+    sunricher_srzg9002kr12z4_hue_step: {
+        cluster: "lightingColorCtrl",
+        type: ["commandStepHue"],
+        convert: (model, msg, publish, options, meta) => {
+            const direction = msg.data.stepmode === 1 ? "hue_step_up" : "hue_step_down";
+            return {
+                action: direction,
+                action_group: msg.groupID,
+                action_step_size: msg.data.stepsize,
+                action_transition_time: msg.data.transtime / 100,
+            };
+        },
+    } satisfies Fz.Converter<"lightingColorCtrl", undefined, ["commandStepHue"]>,
+    sunricher_srzg9002kr12z4_cover_commands: {
+        cluster: "closuresWindowCovering",
+        type: ["commandUpOpen", "commandDownClose", "commandStop"],
+        convert: (model, msg, publish, options, meta) => {
+            const lookup: Record<string, string> = {
+                commandUpOpen: "curtain_open",
+                commandDownClose: "curtain_close",
+                commandStop: "curtain_stop",
+            };
+            return {
+                action: lookup[msg.type],
+                action_group: msg.groupID,
+            };
+        },
+    } satisfies Fz.Converter<"closuresWindowCovering", undefined, ["commandUpOpen", "commandDownClose", "commandStop"]>,
 };
 
 const tzLocal = {
@@ -951,6 +1044,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Sunricher",
         description: "Zigbee 8 button wall switch",
         extend: [
+            m.deviceEndpoints({endpoints: {"1": 1, "2": 2, "3": 3, "4": 4}}),
             m.commandsOnOff({
                 endpointNames: ["1", "2", "3", "4"],
             }),
@@ -961,7 +1055,25 @@ export const definitions: DefinitionWithExtend[] = [
             }),
         ],
         whiteLabel: [{vendor: "Sunricher", model: "SR-ZG9001NK8-DIM"}],
-        meta: {multiEndpoint: true},
+    },
+    {
+        zigbeeModel: ["ZGRC-KEY-008"],
+        model: "SR-ZG9001K8-CCT",
+        vendor: "Sunricher",
+        description: "CCT wireless wall switch with 2 scene buttons",
+        extend: [
+            m.battery(),
+            m.commandsOnOff(),
+            m.commandsLevelCtrl({
+                commands: ["brightness_step_up", "brightness_step_down"],
+            }),
+            m.commandsColorCtrl({
+                commands: ["color_temperature_step_up", "color_temperature_step_down"],
+            }),
+            m.commandsScenes({
+                commands: ["recall", "store"],
+            }),
+        ],
     },
     {
         zigbeeModel: ["HK-ZRC-K10N-E"],
@@ -1719,6 +1831,62 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.battery(), sunricher.extend.SRZG9002KR12Pro()],
     },
     {
+        zigbeeModel: ["HK-ZRC-K12&RS-TL"],
+        model: "SR-ZG9002KR12-Z4",
+        vendor: "Sunricher",
+        description: "Zigbee smart wall panel remote with 4 group buttons, 7 scene buttons and rotary knob",
+        extend: [m.battery(), m.commandsScenes()],
+        fromZigbee: [
+            fzLocal.sunricher_srzg9002kr12z4_power_or_group_onoff,
+            fzLocal.sunricher_srzg9002kr12z4_color_temp_step,
+            fzLocal.sunricher_srzg9002kr12z4_hue_step,
+            fzLocal.sunricher_srzg9002kr12z4_cover_commands,
+            fz.command_move_to_level,
+            fz.command_move,
+            fz.command_step,
+            fz.command_stop,
+        ].map(sunricherSrZG9002kr12z4GroupOnly),
+        toZigbee: [],
+        exposes: [
+            e.action([
+                "power_on",
+                "power_off",
+                "on_1",
+                "off_1",
+                "on_2",
+                "off_2",
+                "on_3",
+                "off_3",
+                "on_4",
+                "off_4",
+                "brightness_move_to_level",
+                "brightness_move_up",
+                "brightness_move_down",
+                "brightness_step_up",
+                "brightness_step_down",
+                "brightness_stop",
+                "color_temperature_step_up",
+                "color_temperature_step_down",
+                "hue_step_up",
+                "hue_step_down",
+                "curtain_open",
+                "curtain_close",
+                "curtain_stop",
+            ]),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            for (const ep of device.endpoints) {
+                for (const cluster of ["genOnOff", "genLevelCtrl", "lightingColorCtrl", "closuresWindowCovering"]) {
+                    try {
+                        await ep.bind(cluster, coordinatorEndpoint);
+                    } catch (error) {
+                        logger.warning(`Bind of ${cluster} on endpoint ${ep.ID} failed: ${(error as Error).message}`, NS);
+                    }
+                }
+            }
+        },
+    },
+    {
         zigbeeModel: ["ZV9380A", "ZG9380A"],
         model: "SR-ZG9042MP",
         vendor: "Sunricher",
@@ -1801,6 +1969,13 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.light({configureReporting: true}), m.electricityMeter(), sunricher.extend.minimumPWM()],
     },
     {
+        fingerprint: [{modelID: "HK-LN-SOCKET-A", manufacturerName: "Sunricher"}],
+        model: "SR-ZG9021A",
+        vendor: "Sunricher",
+        description: "Smart plug with power monitoring and temperature measurement",
+        extend: [m.onOff(), m.electricityMeter(), m.temperature()],
+    },
+    {
         zigbeeModel: ["HK-SENSOR-4IN1-A"],
         model: "HK-SENSOR-4IN1-A",
         vendor: "Sunricher",
@@ -1808,7 +1983,7 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.battery({dontDividePercentage: true}), m.identify(), m.occupancy(), m.temperature(), m.humidity(), m.illuminance()],
     },
     {
-        zigbeeModel: ["SR-ZG9023A-EU"],
+        zigbeeModel: ["SR-ZG9023A-EU", "HK-LN-SOCKET-EU"],
         model: "SR-ZG9023A-EU",
         vendor: "Sunricher",
         description: "4 ports switch with 2 usb ports (no metering)",
@@ -2005,14 +2180,14 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZG9101SAC-HP-Switch",
         vendor: "Sunricher",
         description: "Zigbee AC in wall switch",
-        extend: [m.onOff({powerOnBehavior: false, configureReporting: true}), sunricher.extend.externalSwitchType()],
+        extend: [m.identify(), m.onOff({configureReporting: true}), sunricher.extend.externalSwitchType()],
     },
     {
         zigbeeModel: ["ON/OFF -M"],
         model: "ZG9101SAC-HP-Switch-B",
         vendor: "Sunricher",
         description: "Zigbee AC in wall switch with metering",
-        extend: [m.onOff({powerOnBehavior: false, configureReporting: true}), sunricher.extend.externalSwitchType(), m.electricityMeter()],
+        extend: [m.identify(), m.onOff({configureReporting: true}), sunricher.extend.externalSwitchType(), m.electricityMeter()],
     },
     {
         zigbeeModel: ["Micro Smart Dimmer", "SM311", "HK-SL-RDIM-A", "HK-SL-DIM-EU-A"],
@@ -2043,6 +2218,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZG2835",
         vendor: "Sunricher",
         description: "Zigbee knob smart dimmer",
+        extend: [m.battery({voltage: true, voltageReporting: true})],
         fromZigbee: [fz.command_on, fz.command_off, fz.command_move_to_level],
         exposes: [e.action(["on", "off", "brightness_move_to_level"])],
         toZigbee: [],
@@ -2274,7 +2450,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withSystemMode(["off", "auto", "heat"])
                 .withRunningState(["idle", "heat"]),
             e.binary("away_mode", ea.ALL, "ON", "OFF").withDescription("Enable/disable away mode"),
-            e.binary("child_lock", ea.ALL, "UNLOCK", "LOCK").withDescription("Enables/disables physical input on the device"),
+            e.binary("child_lock", ea.ALL, "LOCK", "UNLOCK").withDescription("Enables/disables physical input on the device"),
             e.power(),
             e.current(),
             e.voltage(),
@@ -2613,6 +2789,7 @@ export const definitions: DefinitionWithExtend[] = [
             fz.electrical_measurement,
             namron.fromZigbee.namron_hvac_user_interface,
             fzLocal.ZG9095B,
+            fz.fan,
         ],
         toZigbee: [
             tzLocal.ZG9095B.temperature_display,
@@ -2648,7 +2825,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .withFanMode(["off", "low", "medium", "high", "auto"])
                 .withControlSequenceOfOperation(["cooling_only", "heating_only", "cooling_and_heating_4-pipes"]),
             e.binary("away_mode", ea.ALL, "ON", "OFF").withDescription("Enable/disable away mode"),
-            e.binary("child_lock", ea.ALL, "UNLOCK", "LOCK").withDescription("Enables/disables physical input on the device"),
+            e.binary("child_lock", ea.ALL, "LOCK", "UNLOCK").withDescription("Enables/disables physical input on the device"),
             e.enum("lcd_brightness", ea.ALL, ["low", "mid", "high"]).withDescription("OLED brightness when operating the buttons.  Default: Medium."),
             e.enum("button_vibration_level", ea.ALL, ["off", "low", "high"]).withDescription("Key beep volume and vibration level.  Default: Low."),
             e

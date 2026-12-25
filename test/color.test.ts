@@ -46,6 +46,12 @@ describe("lib/color", () => {
 
         expect(ColorRGB.fromHex("#663399").toHEX()).toBe("#663399");
         expect(ColorRGB.fromHex("#020202").toHEX()).toBe("#020202");
+        expect(ColorRGB.fromHex("#639").toHEX()).toBe("#663399");
+        expect(ColorRGB.fromHex("fff").toHEX()).toBe("#ffffff");
+        expect(() => ColorRGB.fromHex("#gggggg")).toThrow();
+        expect(() => ColorRGB.fromHex("#ff000080")).toThrow();
+        expect(() => ColorRGB.fromHex("#ff00")).toThrow();
+        expect(() => ColorRGB.fromHex("")).toThrow();
     });
 
     describe("ColorHSV", () => {

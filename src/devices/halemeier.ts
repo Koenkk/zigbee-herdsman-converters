@@ -31,6 +31,34 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [m.light({colorTemp: {range: [160, 450]}})],
     },
     {
+        zigbeeModel: ["HA-ZGMW2-S"],
+        model: "HA-ZGMW2-S",
+        vendor: "Halemeier",
+        description: "MultiWhite² 4-channel remote control",
+        extend: [
+            m.deviceEndpoints({endpoints: {"1": 1, "2": 2, "3": 3, "4": 4}}),
+            m.battery(),
+            m.identify(),
+            m.commandsOnOff({endpointNames: ["1", "2", "3", "4"]}),
+            m.commandsLevelCtrl({endpointNames: ["1", "2", "3", "4"]}),
+            m.commandsColorCtrl({endpointNames: ["1", "2", "3", "4"]}),
+            m.commandsScenes({endpointNames: ["1", "2", "3", "4"], commands: ["recall", "store"]}),
+            // commandsScenes publishes "<command>_<scene>_<endpoint>" (e.g. "recall_1_3") but only
+            // exposes "<command>_<endpoint>", so declare the published names as well.
+            {
+                exposes: [
+                    e.action(
+                        ["recall", "store"].flatMap((command) =>
+                            ["1", "2", "3", "4"].flatMap((scene) => ["1", "2", "3", "4"].map((ep) => `${command}_${scene}_${ep}`)),
+                        ),
+                    ),
+                ],
+                isModernExtend: true,
+            },
+        ],
+        meta: {multiEndpoint: true},
+    },
+    {
         zigbeeModel: ["HA-ZSM-MW2"],
         model: "HA-ZSM-MW2",
         vendor: "Halemeier",

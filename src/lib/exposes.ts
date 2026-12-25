@@ -15,7 +15,7 @@ import {getLabelFromName} from "./utils";
 
 export type Feature = Numeric | Binary | Enum | Composite | List | Text;
 export interface HomeAssistant {
-    type?: "infrared" | "button" | "valve";
+    type?: "infrared" | "button" | "valve" | "siren" | "light";
     schema?: "emitter" | "receiver";
     entityCategory?: "config" | "diagnostic";
     deviceClass?: string;
@@ -412,6 +412,7 @@ export class Light extends Base {
             "on_transition_time",
             "off_transition_time",
             "execute_if_off",
+            "dim_to_warm",
             "on_level",
             "current_level_startup",
         ],
@@ -449,6 +450,13 @@ export class Light extends Base {
                 new Binary("execute_if_off", access.ALL, true, false).withDescription(
                     'this setting can affect the "on_level", "current_level_startup" or "brightness" setting',
                 ),
+            );
+        }
+        if (features.includes("dim_to_warm") && this.features.some((f) => f.name === "color_temp")) {
+            levelConfig = levelConfig.withFeature(
+                new Binary("dim_to_warm", access.ALL, true, false)
+                    .withLabel("Dim to warm")
+                    .withDescription("When enabled, a brightness change in color temperature mode also changes the color temperature"),
             );
         }
         if (features.includes("on_level")) {
@@ -846,7 +854,7 @@ export const options = {
             ),
     invert_cover: () =>
         new Binary("invert_cover", access.SET, true, false).withDescription(
-            "Inverts the cover position and state, false: open=100,close=0, true: open=0,close=100 (default false).",
+            "Inverts the reported cover position and the state derived from it, false: open=100,close=0, true: open=0,close=100 (default false).",
         ),
     illuminance_raw: () => new Binary("illuminance_raw", access.SET, true, false).withDescription("Expose the raw illuminance value."),
     color_sync: () =>
@@ -1050,12 +1058,14 @@ export const presets = {
         new Numeric("current_phase_b", access.STATE)
             .withLabel("Current phase B")
             .withUnit("A")
-            .withDescription("Instantaneous measured electrical current on phase B"),
+            .withDescription("Instantaneous measured electrical current on phase B")
+            .withHomeAssistant({name: "Current phase B"}),
     current_phase_c: () =>
         new Numeric("current_phase_c", access.STATE)
             .withLabel("Current phase C")
             .withUnit("A")
-            .withDescription("Instantaneous measured electrical current on phase C"),
+            .withDescription("Instantaneous measured electrical current on phase C")
+            .withHomeAssistant({name: "Current phase C"}),
     current_neutral: () =>
         new Numeric("current_neutral", access.STATE)
             .withLabel("Current neutral")
@@ -1244,16 +1254,30 @@ export const presets = {
         new Numeric("pm25", access.STATE).withLabel("PM25").withUnit("µg/m³").withDescription("Measured PM2.5 (particulate matter) concentration"),
     position: () => new Numeric("position", access.STATE).withUnit("%").withDescription("Position"),
     power: () => new Numeric("power", access.STATE).withUnit("W").withDescription("Instantaneous measured power"),
-    power_phase_b: () => new Numeric("power_phase_b", access.STATE).withUnit("W").withDescription("Instantaneous measured power on phase B"),
-    power_phase_c: () => new Numeric("power_phase_c", access.STATE).withUnit("W").withDescription("Instantaneous measured power on phase C"),
+    power_phase_b: () =>
+        new Numeric("power_phase_b", access.STATE)
+            .withUnit("W")
+            .withDescription("Instantaneous measured power on phase B")
+            .withHomeAssistant({name: "Power phase B"}),
+    power_phase_c: () =>
+        new Numeric("power_phase_c", access.STATE)
+            .withUnit("W")
+            .withDescription("Instantaneous measured power on phase C")
+            .withHomeAssistant({name: "Power phase C"}),
     power_factor: () => new Numeric("power_factor", access.STATE).withDescription("Instantaneous measured power factor"),
     power_factor_phase_b: () => new Numeric("power_factor_phase_b", access.STATE).withDescription("Instantaneous measured power factor on phase B"),
     power_factor_phase_c: () => new Numeric("power_factor_phase_c", access.STATE).withDescription("Instantaneous measured power factor on phase C"),
     power_apparent: () => new Numeric("power_apparent", access.STATE).withUnit("VA").withDescription("Instantaneous measured apparent power"),
     power_apparent_phase_b: () =>
-        new Numeric("power_apparent_phase_b", access.STATE).withUnit("VA").withDescription("Instantaneous measured apparent power on phase B"),
+        new Numeric("power_apparent_phase_b", access.STATE)
+            .withUnit("VA")
+            .withDescription("Instantaneous measured apparent power on phase B")
+            .withHomeAssistant({name: "Power apparent phase B"}),
     power_apparent_phase_c: () =>
-        new Numeric("power_apparent_phase_c", access.STATE).withUnit("VA").withDescription("Instantaneous measured apparent power on phase C"),
+        new Numeric("power_apparent_phase_c", access.STATE)
+            .withUnit("VA")
+            .withDescription("Instantaneous measured apparent power on phase C")
+            .withHomeAssistant({name: "Power apparent phase C"}),
     power_on_behavior: (values = ["off", "previous", "on"]) =>
         new Enum("power_on_behavior", access.ALL, values)
             .withLabel("Power-on behavior")
@@ -1269,9 +1293,15 @@ export const presets = {
             .withCategory("config"),
     power_reactive: () => new Numeric("power_reactive", access.STATE).withUnit("VAR").withDescription("Instantaneous measured reactive power"),
     power_reactive_phase_b: () =>
-        new Numeric("power_reactive_phase_b", access.STATE).withUnit("VAR").withDescription("Instantaneous measured reactive power on phase B"),
+        new Numeric("power_reactive_phase_b", access.STATE)
+            .withUnit("VAR")
+            .withDescription("Instantaneous measured reactive power on phase B")
+            .withHomeAssistant({name: "Power reactive phase B"}),
     power_reactive_phase_c: () =>
-        new Numeric("power_reactive_phase_c", access.STATE).withUnit("VAR").withDescription("Instantaneous measured reactive power on phase C"),
+        new Numeric("power_reactive_phase_c", access.STATE)
+            .withUnit("VAR")
+            .withDescription("Instantaneous measured reactive power on phase C")
+            .withHomeAssistant({name: "Power reactive phase C"}),
     presence: () => new Binary("presence", access.STATE, true, false).withDescription("Indicates whether the device detected presence"),
     pressure: () => new Numeric("pressure", access.STATE).withUnit("hPa").withDescription("The measured atmospheric pressure"),
     programming_operation_mode: (values: ThermostatProgrammingOperationMode[] = ["setpoint", "schedule", "schedule_with_preheat", "eco"]) =>
@@ -1337,12 +1367,14 @@ export const presets = {
         new Numeric("voltage_phase_b", access.STATE)
             .withLabel("Voltage phase B")
             .withUnit("V")
-            .withDescription("Measured electrical potential value on phase B"),
+            .withDescription("Measured electrical potential value on phase B")
+            .withHomeAssistant({name: "Voltage phase B"}),
     voltage_phase_c: () =>
         new Numeric("voltage_phase_c", access.STATE)
             .withLabel("Voltage phase C")
             .withUnit("V")
-            .withDescription("Measured electrical potential value on phase C"),
+            .withDescription("Measured electrical potential value on phase C")
+            .withHomeAssistant({name: "Voltage phase C"}),
     water_leak: () => new Binary("water_leak", access.STATE, true, false).withDescription("Indicates whether the device detected a water leak"),
     // fits one usecase  (leak = true)
     water: () => new Binary("water", access.STATE, true, false).withDescription("Indicates whether the device detects water"),

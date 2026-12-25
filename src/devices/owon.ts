@@ -750,6 +750,19 @@ const fzLocal = {
         },
         // biome-ignore lint/suspicious/noExplicitAny: third-party converter signature requires any
     } satisfies Fz.Converter<"manuSpecificOwonAc", OwonAcControl, any>,
+
+    owonOccupancyTamper: {
+        cluster: "msOccupancySensing",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            // OPS305 occupancy attribute is a Bitmap8. Bit 7 is OWON-defined tamper:
+            // 1 = static, 0 = movement.
+            // https://github.com/Koenkk/zigbee-herdsman-converters/blob/master/md/OPS305.md
+            if (msg.data.occupancy !== undefined) {
+                return {state: (msg.data.occupancy & 0x80) > 0 ? "static" : "movement"};
+            }
+        },
+    } satisfies Fz.Converter<"msOccupancySensing", undefined, ["attributeReport", "readResponse"]>,
 };
 
 const tzLocal = {
@@ -869,9 +882,11 @@ export const definitions: DefinitionWithExtend[] = [
             m.electricityMeter({
                 cluster: "metering",
             }),
-
+            owonExtend.addOwonClearMeteringCluster(),
             m.forcePowerSource({powerSource: "Mains (single phase)"}),
         ],
+        toZigbee: [tzLocal.PC321_clearMetering],
+        exposes: [e.enum("clear_metering", ea.SET, ["clear"]).withDescription("Clear measurement data")],
     },
     {
         zigbeeModel: ["WSP403-E"],
@@ -884,9 +899,11 @@ export const definitions: DefinitionWithExtend[] = [
             m.electricityMeter({
                 cluster: "metering",
             }),
-
+            owonExtend.addOwonClearMeteringCluster(),
             m.forcePowerSource({powerSource: "Mains (single phase)"}),
         ],
+        toZigbee: [tzLocal.PC321_clearMetering],
+        exposes: [e.enum("clear_metering", ea.SET, ["clear"]).withDescription("Clear measurement data")],
     },
     {
         zigbeeModel: ["WSP404"],
@@ -900,38 +917,16 @@ export const definitions: DefinitionWithExtend[] = [
         model: "CB432",
         vendor: "OWON",
         description: "32A/63A power circuit breaker",
-        extend: [m.onOff(), m.electricityMeter({cluster: "metering"})],
-    },
-    {
-        fingerprint: [
-            {
-                modelID: "PIR313",
-                manufacturerName: "OWON",
-                endpoints: [
-                    {
-                        ID: 2,
-                        profileID: 260,
-                        deviceID: 262,
-                        inputClusters: [1, 0, 3, 1024],
-                        outputClusters: [3],
-                    },
-                ],
-            },
-        ],
-        model: "PIR313-L",
-        vendor: "OWON",
-        description: "Light sensor",
-        extend: [
-            m.illuminance({
-                reporting: {min: 300, max: 3600, change: 100},
-            }),
-        ],
+        extend: [m.onOff(), m.electricityMeter({cluster: "metering"}), owonExtend.addOwonClearMeteringCluster()],
+        toZigbee: [tzLocal.PC321_clearMetering],
+        exposes: [e.enum("clear_metering", ea.SET, ["clear"]).withDescription("Clear measurement data")],
     },
     {
         zigbeeModel: ["PIR313-E", "PIR313"],
         model: "PIR313-E",
         vendor: "OWON",
         description: "Motion sensor",
+        whiteLabel: [{vendor: "Gluon", model: "PIR313", description: "Motion sensor"}],
         fromZigbee: [fz.battery, fz.ias_occupancy_alarm_1, fz.temperature, fz.humidity, fz.occupancy_timeout],
         toZigbee: [],
         exposes: [e.occupancy(), e.tamper(), e.battery_low(), e.battery(), e.temperature(), e.humidity()],
@@ -1171,26 +1166,16 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
-            const binds = [
-                "genBasic",
-                "genIdentify",
-                "genGroups",
-                "hvacThermostat",
-                "hvacUserInterfaceCfg",
-                "hvacFanCtrl",
-                "msTemperatureMeasurement",
-                "msOccupancySensing",
-            ];
+            const binds = ["genBasic", "genIdentify", "genGroups", "hvacThermostat", "hvacUserInterfaceCfg", "hvacFanCtrl", "msRelativeHumidity"];
             await reporting.bind(endpoint, coordinatorEndpoint, binds);
             await reporting.fanMode(endpoint);
-            await reporting.bind(endpoint, coordinatorEndpoint, ["hvacThermostat"]);
             await reporting.thermostatOccupiedHeatingSetpoint(endpoint);
             await reporting.thermostatOccupiedCoolingSetpoint(endpoint);
-            await reporting.thermostatTemperature(endpoint, {min: 60, max: 600, change: 0.1});
+            await reporting.thermostatTemperature(endpoint, {min: 60, max: 600, change: 10});
             await reporting.thermostatSystemMode(endpoint);
             await reporting.thermostatRunningMode(endpoint);
             await reporting.thermostatRunningState(endpoint);
-            await reporting.humidity(endpoint, {min: 60, max: 600, change: 1});
+            await reporting.humidity(endpoint, {min: 60, max: 600, change: 10});
             await reporting.thermostatKeypadLockMode(endpoint);
 
             await endpoint.read("hvacThermostat", [
@@ -1296,7 +1281,15 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "OWON",
         description: "Door/window sensor",
         extend: [m.battery(), m.iasZoneAlarm({zoneType: "contact", zoneAttributes: ["alarm_1", "battery_low", "tamper"]})],
-        whiteLabel: [{vendor: "OWON", model: "DWS332-E", description: "Door/window sensor"}],
+        whiteLabel: [
+            {vendor: "OWON", model: "DWS332-E", description: "Door/window sensor"},
+            {
+                vendor: "Gluon",
+                model: "DWS332",
+                description: "Door/window sensor",
+                fingerprint: [{modelID: "DWS332-E", manufacturerName: "OWON", softwareBuildID: "V1.0.6"}],
+            },
+        ],
     },
     {
         zigbeeModel: ["SPM915"],
@@ -1336,6 +1329,8 @@ export const definitions: DefinitionWithExtend[] = [
         model: "SLC611",
         vendor: "OWON",
         description: "Zigbee smart switch with power metering",
+        toZigbee: [tz.factory_reset],
+        exposes: [e.enum("reset", ea.SET, ["reset"]).withDescription("Reset to factory defaults")],
         extend: [
             m.onOff(),
             m.electricityMeter({
@@ -1387,5 +1382,57 @@ export const definitions: DefinitionWithExtend[] = [
                 });
             }
         },
+    },
+    {
+        zigbeeModel: ["OCP305", "OCP_305"],
+        model: "OPS305",
+        vendor: "OWON",
+        description: "Ceiling mounted Zigbee presence sensor",
+        fromZigbee: [fzLocal.owonOccupancyTamper],
+        exposes: [e.enum("state", ea.STATE, ["static", "movement"]).withLabel("Motion state").withDescription("motion state (static/movement)")],
+        extend: [m.occupancy()],
+    },
+    {
+        zigbeeModel: ["WLS316"],
+        model: "WLS316",
+        vendor: "OWON",
+        description: "Water leak sensor",
+        extend: [
+            m.iasZoneAlarm({
+                zoneType: "water_leak",
+                zoneAttributes: ["alarm_1", "battery_low"],
+            }),
+            m.forcePowerSource({powerSource: "Battery"}),
+        ],
+    },
+    {
+        zigbeeModel: ["PB206"],
+        model: "PB206",
+        vendor: "OWON",
+        description: "Panic button",
+        extend: [
+            m.iasZoneAlarm({
+                zoneType: "sos",
+                zoneAttributes: ["alarm_1", "battery_low"],
+            }),
+            m.forcePowerSource({powerSource: "Battery"}),
+        ],
+    },
+    {
+        zigbeeModel: ["WSP406", "WSP406-UK", "WSP406-E"],
+        model: "WSP406",
+        vendor: "OWON",
+        description: "Smart plug with energy metering",
+        meta: {publishDuplicateTransaction: true},
+        extend: [
+            m.onOff({powerOnBehavior: false}),
+            m.electricityMeter({
+                cluster: "metering",
+            }),
+            owonExtend.addOwonClearMeteringCluster(),
+            m.forcePowerSource({powerSource: "Mains (single phase)"}),
+        ],
+        toZigbee: [tzLocal.PC321_clearMetering],
+        exposes: [e.enum("clear_metering", ea.SET, ["clear"]).withDescription("Clear measurement data")],
     },
 ];

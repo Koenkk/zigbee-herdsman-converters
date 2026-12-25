@@ -1,4 +1,5 @@
 import {Zcl} from "zigbee-herdsman";
+import type {Clusters} from "zigbee-herdsman/dist/controller/model/endpoint";
 import type {ClusterOrRawAttributeKeys, ClusterOrRawAttributes, TCustomCluster} from "zigbee-herdsman/dist/controller/tstype";
 import type {Light, Numeric} from "./exposes";
 import {logger} from "./logger";
@@ -20,6 +21,7 @@ import type {
 } from "./types";
 
 const NS = "zhc:utils";
+const DISCOVER_EXT_UNSUPPORTED_META_KEY = "zclDiscoverExtUnsupported";
 
 export function flatten<Type>(arr: Type[][]): Type[] {
     return [].concat(...arr);
@@ -41,6 +43,26 @@ export function precisionRound(number: number, precision: number): number {
         }
     }
     return number;
+}
+
+export function resolutionToDecimalPrecision(resolution: number, epsilon: number = 2 ** -23, maxDigits = 16) {
+    /** Calculate the decimal precision for the provided resolution. */
+    const threshold = epsilon * Math.max(Math.abs(resolution), 1.0);
+
+    // If the resolution can be closely represented by a fraction n/10^d for some d, we
+    // can assume that this is what was intended as the "real" resolution that was then
+    // modified during float32 conversion
+    for (let d = 0; d < maxDigits; d++) {
+        const k = 10 ** d;
+        const n = Math.round(resolution * k);
+
+        if (n === 0) continue;
+
+        // `abs(resolution - n / k) <= threshold` with less division
+        if (Math.abs(resolution * k - n) <= threshold * k) return d;
+    }
+    // If nothing was found, fall back to the number of decimal places in epsilon
+    return Math.ceil(-Math.log10(epsilon));
 }
 
 export function toLocalISOString(dDate: Date) {
@@ -66,7 +88,7 @@ export function numberWithinRange(number: number, min: number, max: number) {
 
 /**
  * Maps number from one range to another. In other words it performs a linear interpolation.
- * Note that this function can interpolate values outside source range (linear extrapolation).
+ * Values outside the source range are clamped to the source range bounds.
  * @param value - value to map
  * @param fromLow - source range lower value
  * @param fromHigh - source range upper value
@@ -76,25 +98,71 @@ export function numberWithinRange(number: number, min: number, max: number) {
  * @returns value mapped to new range
  */
 export function mapNumberRange(value: number, fromLow: number, fromHigh: number, toLow: number, toHigh: number, precision = 0): number {
-    const mappedValue = toLow + ((value - fromLow) * (toHigh - toLow)) / (fromHigh - fromLow);
+    const clampedValue = Math.min(Math.max(value, Math.min(fromLow, fromHigh)), Math.max(fromLow, fromHigh));
+    const mappedValue = toLow + ((clampedValue - fromLow) * (toHigh - toLow)) / (fromHigh - fromLow);
     return precisionRound(mappedValue, precision);
 }
 
-const transactionStore: {[s: string]: number[]} = {};
+/** Maps transaction IDs with expiry by key (usually device+endpoint) */
+const transactionStore = new Map<string, Map<number, number>>();
+
 // biome-ignore lint/suspicious/noExplicitAny: generic
-export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model: Definition, id: number = null, key: string = null) {
-    if (model.meta?.publishDuplicateTransaction) return false;
-    const currentID = id !== null ? id : msg.meta.zclTransactionSequenceNumber;
-    key = key || `${msg.device.ieeeAddr}-${msg.endpoint.ID}`;
-    if (transactionStore[key]?.includes(currentID)) return true;
-    // Keep last 5, as they might come in different order: https://github.com/Koenkk/zigbee2mqtt/issues/20024
-    transactionStore[key] = [currentID, ...(transactionStore[key] ?? [])].slice(0, 5);
+export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model: Definition, id?: number, key?: string) {
+    if (model.meta?.publishDuplicateTransaction) {
+        return false;
+    }
+
+    const currentId = id ?? msg.meta.zclTransactionSequenceNumber;
+
+    // safety, don't process if not uniquely identifiable
+    if (currentId === undefined) {
+        return false;
+    }
+
+    const storeKey = key || `${msg.device.ieeeAddr}-${msg.endpoint.ID}`;
+    const now = Date.now();
+    let entries = transactionStore.get(storeKey);
+
+    if (!entries) {
+        entries = new Map();
+
+        transactionStore.set(storeKey, entries);
+    } else {
+        const expiry = entries.get(currentId);
+
+        // duplicate, skip cleanup
+        if (expiry !== undefined && expiry > now) {
+            return true;
+        }
+
+        let oldestId: number | undefined;
+        let oldestExpiry = Number.MAX_SAFE_INTEGER;
+
+        // cleanup expired
+        for (const [entryId, entryExpiry] of entries) {
+            if (entryExpiry <= now) {
+                entries.delete(entryId);
+            } else if (oldestExpiry > entryExpiry) {
+                oldestExpiry = entryExpiry;
+                oldestId = entryId;
+            }
+        }
+
+        // keep last 5 (4 old + 1 new)
+        if (entries.size > 4 && oldestId !== undefined) {
+            entries.delete(oldestId);
+        }
+    }
+
+    entries.set(currentId, now + 10_000);
+
     return false;
 }
 
 export const calibrateAndPrecisionRoundOptionsDefaultPrecision: KeyValue = {
     ac_frequency: 2,
     temperature: 2,
+    local_temperature: 2,
     humidity: 2,
     pressure: 1,
     pm25: 0,
@@ -113,7 +181,7 @@ export const calibrateAndPrecisionRoundOptionsDefaultPrecision: KeyValue = {
     soil_moisture: 2,
     co2: 0,
     illuminance: 0,
-    voc: 0,
+    voc: 3,
     formaldehyd: 0,
     co: 0,
 };
@@ -393,10 +461,21 @@ export function getLabelFromName(name: string) {
 }
 
 export function saveSceneState(entity: Zh.Endpoint, sceneID: number, groupID: number, state: KeyValue, name: string) {
-    const attributes = ["state", "brightness", "color", "color_temp", "color_mode"];
+    const supportsCluster = (cluster: string) => {
+        try {
+            return typeof entity.supportsInputCluster === "function" ? entity.supportsInputCluster(cluster) : true;
+        } catch {
+            return true;
+        }
+    };
+    const attributes: string[] = [];
+    if (supportsCluster("genOnOff")) attributes.push("state");
+    if (supportsCluster("genLevelCtrl")) attributes.push("brightness");
+    if (supportsCluster("lightingColorCtrl")) attributes.push("color", "color_temp", "color_mode");
+
     if (entity.meta.scenes === undefined) entity.meta.scenes = {};
     const metaKey = `${sceneID}_${groupID}`;
-    entity.meta.scenes[metaKey] = {name, state: filterObject(state, attributes)};
+    entity.meta.scenes[metaKey] = {name, state: filterObject(state ?? {}, attributes)};
     entity.save();
 }
 
@@ -417,7 +496,7 @@ export function deleteSceneState(entity: Zh.Endpoint, sceneID: number = null, gr
 export function getSceneState(entity: Zh.Group | Zh.Endpoint, sceneID: number, groupID: number) {
     const metaKey = `${sceneID}_${groupID}`;
     if (entity.meta.scenes !== undefined && entity.meta.scenes[metaKey] !== undefined) {
-        return entity.meta.scenes[metaKey].state;
+        return structuredClone(entity.meta.scenes[metaKey].state);
     }
 
     return null;
@@ -513,6 +592,13 @@ export async function getClusterAttributeValue<
     try {
         const value = endpoint.getClusterAttributeValue(cluster, attribute);
         if (value == null) {
+            const cl = Zcl.Utils.getCluster(cluster);
+            const attr = Zcl.Utils.getClusterAttribute(cl, attribute, undefined);
+            const cacheKey = attr?.name ?? String(attribute);
+            const attrs = endpoint.clusters[cl.name]?.attributeList;
+            if (attrs && Object.keys(attrs).length > 0 && !(cacheKey in attrs)) {
+                return fallback;
+            }
             const result = await endpoint.read<Cl, Custom>(cluster, [attribute] as ClusterOrRawAttributeKeys<Cl, Custom>, {
                 sendPolicy: "immediate",
                 disableRecovery: true,
@@ -523,6 +609,41 @@ export async function getClusterAttributeValue<
     } catch {
         return fallback;
     }
+}
+
+export async function discoverAttributes<Cl extends string>(
+    endpoint: Zh.Endpoint,
+    cluster: Cl,
+    extended?: boolean,
+    device?: Zh.Device,
+): Promise<Clusters[string]["attributeList"] | undefined> {
+    const attrs = endpoint.clusters[Zcl.Utils.getCluster(cluster).name]?.attributeList;
+    if (extended && device?.meta[DISCOVER_EXT_UNSUPPORTED_META_KEY]) {
+        extended = false;
+    }
+    if (attrs && Object.keys(attrs).length > 0 && (!extended || Object.values(attrs)[0].access)) {
+        return attrs;
+    }
+    let result: Clusters[string]["attributeList"] | number;
+    try {
+        result = await endpoint.discoverAttributes(cluster, extended, {
+            sendPolicy: "immediate",
+            disableRecovery: true,
+            disableDefaultResponse: true,
+        });
+    } catch (error) {
+        if (extended && (error as Zcl.StatusError).code === Zcl.Status.UNSUP_COMMAND) {
+            // extended command is unsupported
+            if (device) {
+                device.meta[DISCOVER_EXT_UNSUPPORTED_META_KEY] = true;
+            }
+            result = await discoverAttributes(endpoint, cluster, false);
+        } else {
+            const message = (error as Error).message;
+            logger.debug(`discovery error in cluster ${cluster}: ${message}`, NS);
+        }
+    }
+    return result instanceof Object ? result : undefined;
 }
 
 export function normalizeCelsiusVersionOfFahrenheit(value: number) {
@@ -554,13 +675,19 @@ export function noOccupancySince(endpoint: Zh.Endpoint, options: KeyValueAny, pu
     }
 }
 
-export function attachOutputCluster(device: Zh.Device, clusterKey: string) {
+export function attachInputCluster(device: Zh.Device, endpoint: Zh.Endpoint, clusterKey: string) {
     const clusterId = Zcl.Utils.getCluster(clusterKey, device.manufacturerID, device.customClusters).ID;
-    const endpoint = device.getEndpoint(1);
+
+    if (!endpoint.inputClusters.includes(clusterId)) {
+        endpoint.inputClusters.push(clusterId);
+    }
+}
+
+export function attachOutputCluster(device: Zh.Device, endpoint: Zh.Endpoint, clusterKey: string) {
+    const clusterId = Zcl.Utils.getCluster(clusterKey, device.manufacturerID, device.customClusters).ID;
 
     if (!endpoint.outputClusters.includes(clusterId)) {
         endpoint.outputClusters.push(clusterId);
-        device.save();
     }
 }
 
@@ -619,21 +746,27 @@ export function toNumber(value: unknown, property?: string): number {
     // @ts-expect-error ignore
     const result = Number.parseFloat(value);
     if (Number.isNaN(result)) {
-        throw new Error(`${property ? `'${property}'` : "Value"} is not a number, got ${typeof value} (${value.toString()})`);
+        throw new Error(`${property ? `'${property}'` : "Value"} is not a number, got ${typeof value} (${value?.toString()})`);
     }
     return result;
 }
 
-export const ignoreUnsupportedAttribute = async (func: () => Promise<void>, failMessage: string) => {
+export const ignoreErrors = async (func: () => Promise<void>, errors: string[], failMessage: string) => {
     try {
         await func();
     } catch (error) {
-        if ((error as Error).message.includes("UNSUPPORTED_ATTRIBUTE")) {
-            logger.debug(`Ignoring unsupported attribute error: ${failMessage}`, NS);
+        const message = (error as Error).message;
+        const ignored = errors.find((e) => message.includes(e));
+        if (ignored) {
+            logger.debug(`Ignoring ${ignored} error: ${failMessage}`, NS);
         } else {
             throw error;
         }
     }
+};
+
+export const ignoreUnsupportedAttribute = async (func: () => Promise<void>, failMessage: string) => {
+    await ignoreErrors(func, ["UNSUPPORTED_ATTRIBUTE", "UNREPORTABLE_ATTRIBUTE"], failMessage);
 };
 
 export function getFromLookup<V>(key: unknown, lookup: Record<string | number, V>, defaultValue: V = undefined, keyIsBool = false): V {

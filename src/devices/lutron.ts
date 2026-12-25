@@ -37,7 +37,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Lutron",
         description: "Aurora smart bulb dimmer",
         fromZigbee: [fzLocal.custom_command_move_to_level],
-        extend: [m.battery()],
+        extend: [m.battery(), m.onOffReadResponse()],
         exposes: [e.action(["brightness"]), e.numeric("brightness", ea.STATE)],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);

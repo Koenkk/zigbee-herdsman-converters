@@ -83,7 +83,14 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "EcoDim",
         description: "Zigbee LED dimmer",
         ota: true,
-        extend: [m.light({configureReporting: true})],
+        extend: [
+            m.light({
+                configureReporting: true,
+                levelConfig: {
+                    features: ["on_level"],
+                },
+            }),
+        ],
     },
     {
         zigbeeModel: ["ED-10010"],

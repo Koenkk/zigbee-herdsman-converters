@@ -1,10 +1,105 @@
-import {beforeEach, describe, expect, it} from "vitest";
+import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import type {Device} from "zigbee-herdsman/dist/controller/model";
 import type {Tz} from "../src/lib/types";
-import {batteryVoltageToPercentage, getFromLookup, getFromLookupByValue, getTransition, mapNumberRange, toNumber} from "../src/lib/utils";
+import {
+    batteryVoltageToPercentage,
+    discoverAttributes,
+    getClusterAttributeValue,
+    getFromLookup,
+    getFromLookupByValue,
+    getSceneState,
+    getTransition,
+    hasAlreadyProcessedMessage,
+    mapNumberRange,
+    saveSceneState,
+    toNumber,
+} from "../src/lib/utils";
 import {mockDevice} from "./utils";
 
 describe("utils", () => {
+    describe("discoverAttributes", () => {
+        it("skips discovery when attributes are already discovered", async () => {
+            const device = mockDevice({modelID: "test", endpoints: [{}]});
+            const endpoint = device.endpoints[0];
+            endpoint.saveClusterAttributeDiscovery("genPowerCfg", [{attrId: 0x0020, access: 0x04}], true);
+            const discoverSpy = vi.spyOn(endpoint, "discoverAttributes");
+
+            await discoverAttributes(endpoint, "genPowerCfg");
+
+            expect(discoverSpy).not.toHaveBeenCalled();
+        });
+
+        it("discovers attributes with the requested options", async () => {
+            const device = mockDevice({modelID: "test", endpoints: [{}]});
+            const endpoint = device.endpoints[0];
+            const discoverSpy = vi.spyOn(endpoint, "discoverAttributes").mockImplementation(() => {
+                return Promise.resolve({batteryVoltage: {type: 0x20, access: 0x04}});
+            });
+
+            await discoverAttributes(endpoint, "genPowerCfg", true);
+
+            expect(discoverSpy).toHaveBeenCalledWith("genPowerCfg", true, {
+                sendPolicy: "immediate",
+                disableRecovery: true,
+                disableDefaultResponse: true,
+            });
+        });
+
+        it("swallows discovery errors", async () => {
+            const device = mockDevice({modelID: "test", endpoints: [{}]});
+            const endpoint = device.endpoints[0];
+            vi.spyOn(endpoint, "discoverAttributes").mockRejectedValue(new Error("discovery failed"));
+
+            await expect(discoverAttributes(endpoint, "genPowerCfg")).resolves.toBeUndefined();
+        });
+    });
+
+    describe("getClusterAttributeValue", () => {
+        it("returns a cached attribute value without reading", async () => {
+            const device = mockDevice({
+                modelID: "test",
+                endpoints: [{attributes: {genPowerCfg: {attributes: {batteryVoltage: 30}}}}],
+            });
+            const endpoint = device.endpoints[0];
+
+            await expect(getClusterAttributeValue(endpoint, "genPowerCfg", "batteryVoltage", 0)).resolves.toBe(30);
+            expect(endpoint.read).not.toHaveBeenCalled();
+        });
+
+        it("reads an attribute that is not cached", async () => {
+            const device = mockDevice({
+                modelID: "test",
+                endpoints: [{read: vi.fn(async () => ({batteryVoltage: 27}))}],
+            });
+            const endpoint = device.endpoints[0];
+
+            await expect(getClusterAttributeValue(endpoint, "genPowerCfg", "batteryVoltage", 0)).resolves.toBe(27);
+            expect(endpoint.read).toHaveBeenCalledWith("genPowerCfg", ["batteryVoltage"], {
+                sendPolicy: "immediate",
+                disableRecovery: true,
+            });
+        });
+
+        it("returns the fallback when discovery confirms the attribute is unsupported", async () => {
+            const device = mockDevice({modelID: "test", endpoints: [{}]});
+            const endpoint = device.endpoints[0];
+            endpoint.saveClusterAttributeDiscovery("genPowerCfg", [{attrId: 0x0021, access: 0x04}], true);
+
+            await expect(getClusterAttributeValue(endpoint, "genPowerCfg", "batteryVoltage", 0)).resolves.toBe(0);
+            expect(endpoint.read).not.toHaveBeenCalled();
+        });
+
+        it("returns the fallback when reading the attribute fails", async () => {
+            const device = mockDevice({
+                modelID: "test",
+                endpoints: [{read: vi.fn(async () => Promise.reject(new Error("read failed")))}],
+            });
+            const endpoint = device.endpoints[0];
+
+            await expect(getClusterAttributeValue(endpoint, "genPowerCfg", "batteryVoltage", 0)).resolves.toBe(0);
+        });
+    });
+
     describe("mapNumberRange", () => {
         it("should map value (0..100)->(0..200)", () => {
             expect(mapNumberRange(50, 0, 100, 0, 200)).toEqual(100);
@@ -12,8 +107,13 @@ describe("utils", () => {
         it("should map value (100..200)->(300..400)", () => {
             expect(mapNumberRange(150, 100, 200, 300, 400)).toEqual(350);
         });
-        it("should map value (0..100)->(0..200) outside range", () => {
-            expect(mapNumberRange(200, 0, 100, 0, 200)).toEqual(400);
+        it("should clamp value (0..100)->(0..200) outside range", () => {
+            expect(mapNumberRange(200, 0, 100, 0, 200)).toEqual(200);
+            expect(mapNumberRange(-10, 0, 100, 0, 200)).toEqual(0);
+        });
+        it("should clamp value for inverted source range (370..153)->(0..1000)", () => {
+            expect(mapNumberRange(400, 370, 153, 0, 1000)).toEqual(0);
+            expect(mapNumberRange(100, 370, 153, 0, 1000)).toEqual(1000);
         });
         it("should map value (0..100)->(100..0)", () => {
             expect(mapNumberRange(20, 0, 100, 100, 0)).toEqual(80);
@@ -229,6 +329,126 @@ describe("utils", () => {
             it("should return first matching key", () => {
                 expect(getFromLookupByValue("same", {first: "same", second: "same", third: "different"})).toStrictEqual("first");
             });
+        });
+    });
+
+    describe("hasAlreadyProcessedMessage", () => {
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        // The transaction store is module-global, each test uses its own device.
+        let deviceCounter = 0;
+        const nextAddr = () => `0x000000dedup${(deviceCounter++).toString().padStart(4, "0")}`;
+        const makeMsg = (seq: number, ieeeAddr: string) =>
+            ({
+                meta: {zclTransactionSequenceNumber: seq},
+                device: {ieeeAddr},
+                endpoint: {ID: 1},
+            }) as never;
+        const model = {meta: {}} as never;
+
+        it("detects a duplicate transaction within the dedup window", () => {
+            const msg = makeMsg(41, nextAddr());
+            expect(hasAlreadyProcessedMessage(msg, model)).toBe(false);
+            expect(hasAlreadyProcessedMessage(msg, model)).toBe(true);
+        });
+
+        it("keeps the last 5 transactions, which can arrive out of order", () => {
+            const addr = nextAddr();
+            for (const seq of [1, 2, 3, 4, 5, 6]) {
+                expect(hasAlreadyProcessedMessage(makeMsg(seq, addr), model)).toBe(false);
+            }
+            // seq 1 was evicted from the store, seq 6 is still cached
+            expect(hasAlreadyProcessedMessage(makeMsg(1, addr), model)).toBe(false);
+            expect(hasAlreadyProcessedMessage(makeMsg(6, addr), model)).toBe(true);
+        });
+
+        it("accepts a transaction number reused after the dedup window expires", () => {
+            vi.useFakeTimers();
+            const msg = makeMsg(41, nextAddr());
+            expect(hasAlreadyProcessedMessage(msg, model)).toBe(false);
+            vi.advanceTimersByTime(10_001);
+            expect(hasAlreadyProcessedMessage(msg, model)).toBe(false);
+            // a resend inside the new window is still a duplicate
+            expect(hasAlreadyProcessedMessage(msg, model)).toBe(true);
+        });
+
+        it("does not deduplicate when the model sets publishDuplicateTransaction", () => {
+            const msg = makeMsg(7, nextAddr());
+            const dupModel = {meta: {publishDuplicateTransaction: true}} as never;
+            expect(hasAlreadyProcessedMessage(msg, dupModel)).toBe(false);
+            expect(hasAlreadyProcessedMessage(msg, dupModel)).toBe(false);
+        });
+    });
+
+    describe("saveSceneState", () => {
+        it("saves only attributes supported by the endpoint clusters", () => {
+            const dimmerDevice = mockDevice({
+                modelID: "dimmer",
+                endpoints: [{inputClusters: ["genBasic", "genOnOff", "genLevelCtrl"], meta: {}}],
+            });
+            const colorDevice = mockDevice({
+                modelID: "color_bulb",
+                endpoints: [{inputClusters: ["genBasic", "genOnOff", "genLevelCtrl", "lightingColorCtrl"], meta: {}}],
+            });
+            vi.spyOn(dimmerDevice.endpoints[0], "save").mockImplementation(() => {});
+            vi.spyOn(colorDevice.endpoints[0], "save").mockImplementation(() => {});
+            const scenePayload = {
+                state: "ON",
+                brightness: 102,
+                color_temp: 181,
+                color_mode: "color_temp",
+                color: {x: 0.3, y: 0.3},
+            };
+
+            saveSceneState(dimmerDevice.endpoints[0], 99, 99, scenePayload, "Mixed");
+            saveSceneState(colorDevice.endpoints[0], 99, 99, scenePayload, "Mixed");
+
+            expect(dimmerDevice.endpoints[0].meta.scenes["99_99"]).toStrictEqual({
+                name: "Mixed",
+                state: {state: "ON", brightness: 102},
+            });
+            expect(colorDevice.endpoints[0].meta.scenes["99_99"]).toStrictEqual({
+                name: "Mixed",
+                state: scenePayload,
+            });
+        });
+
+        it("saves only on/off state for switch endpoints without level or color clusters", () => {
+            const switchDevice = mockDevice({
+                modelID: "switch",
+                endpoints: [{inputClusters: ["genBasic", "genOnOff"], meta: {}}],
+            });
+            vi.spyOn(switchDevice.endpoints[0], "save").mockImplementation(() => {});
+
+            saveSceneState(switchDevice.endpoints[0], 1, 2, {state: "ON", brightness: 200, color_temp: 300}, "SwitchOnly");
+
+            expect(switchDevice.endpoints[0].meta.scenes["1_2"]).toStrictEqual({
+                name: "SwitchOnly",
+                state: {state: "ON"},
+            });
+        });
+    });
+
+    describe("getSceneState", () => {
+        it("returns a clone so recall mutations do not modify stored scene metadata", () => {
+            const dimmerDevice = mockDevice({
+                modelID: "dimmer",
+                endpoints: [
+                    {
+                        inputClusters: ["genBasic", "genOnOff", "genLevelCtrl"],
+                        meta: {scenes: {"99_99": {name: "Mixed", state: {state: "ON", brightness: 102}}}},
+                    },
+                ],
+            });
+
+            const recalled = getSceneState(dimmerDevice.endpoints[0], 99, 99);
+            expect(recalled).toStrictEqual({state: "ON", brightness: 102});
+
+            Object.assign(recalled, {color_temp: 180, color_mode: "color_temp"});
+
+            expect(dimmerDevice.endpoints[0].meta.scenes["99_99"].state).toStrictEqual({state: "ON", brightness: 102});
         });
     });
 });

@@ -22,6 +22,40 @@ interface State {
     readonly weekly_schedule_saturday?: string;
 }
 
+describe("Sonoff TP-WGZBA", () => {
+    it.each([
+        {firmware: undefined, supportsIteration: false},
+        {firmware: "1.0.5", supportsIteration: false},
+        {firmware: "1.0.6", supportsIteration: true},
+        {firmware: "1.0.7", supportsIteration: true},
+    ])("gates initialization reads on firmware $firmware", async ({firmware, supportsIteration}) => {
+        const inputClusters = ["hvacThermostat"];
+        if (supportsIteration) {
+            inputClusters.push("msOccupancySensing");
+        }
+        const device = mockDevice({
+            modelID: "TP-WGZBA",
+            softwareBuildID: firmware,
+            endpoints: [{ID: 1, inputClusters, inputClusterIDs: [0xfc11]}],
+        });
+        const definition = await findByDevice(device);
+        const endpoint = device.getEndpoint(1);
+
+        await definition.configure(device, endpoint, definition);
+
+        const reads = vi.mocked(endpoint.read).mock.calls;
+        const customReads = reads.filter(([cluster]) => cluster === "customSonoffTpWgzba").flatMap(([, attributes]) => attributes);
+        const iterationAttributes = ["antiStuckEnable", "antiStuckSchedule", "holidayEnable", "holidaySchedule", "defaultDisplayPage"];
+        for (const attribute of iterationAttributes) {
+            expect(customReads.filter((readAttribute) => readAttribute === attribute)).toHaveLength(supportsIteration ? 1 : 0);
+        }
+        const occupancyReads = reads.filter(([cluster]) => cluster === "msOccupancySensing").flatMap(([, attributes]) => attributes);
+        expect(occupancyReads).toEqual(supportsIteration ? ["ultrasonicOToUDelay"] : []);
+        expect(customReads).toContain("radarEnable");
+        expect(customReads).toContain("screenNightModeEnable");
+    });
+});
+
 describe("Sonoff TRVZB", () => {
     let trv: Definition;
 
@@ -547,6 +581,38 @@ describe("Sonoff TRVZB", () => {
             });
         });
     });
+
+    describe("timer_mode_target_temp", () => {
+        it("publishes null when temporaryModeTemp is 0 or string '0' and ignores unrelated attributes", () => {
+            const fzConverter = trv.fromZigbee.find(
+                (c) => c.cluster === "customSonoffTrvzb" && c.type.includes("attributeReport") && c.convert.name === "trvzbTimerModeTempFzConvert",
+            );
+            expect(fzConverter).toBeDefined();
+
+            const meta: Fz.Meta = {
+                state: {},
+                device: null,
+                deviceExposesChanged: null,
+            };
+
+            // biome-ignore lint/suspicious/noExplicitAny: generic
+            const makeMsg = (data: Record<string, unknown>): Fz.Message<any, any, any> => ({
+                data,
+                endpoint: null,
+                device: null,
+                meta: null,
+                groupID: null,
+                type: "attributeReport",
+                cluster: "customSonoffTrvzb",
+                linkquality: 0,
+            });
+
+            expect(fzConverter.convert(trv, makeMsg({temporaryModeTemp: 0}), null, null, meta)).toEqual({timer_mode_target_temp: null});
+            expect(fzConverter.convert(trv, makeMsg({temporaryModeTemp: "0"}), null, null, meta)).toEqual({timer_mode_target_temp: null});
+            expect(fzConverter.convert(trv, makeMsg({temporaryModeTemp: 2150}), null, null, meta)).toEqual({timer_mode_target_temp: 21.5});
+            expect(fzConverter.convert(trv, makeMsg({temporaryMode: 0}), null, null, meta)).toBeUndefined();
+        });
+    });
 });
 
 describe("Sonoff SWV", () => {
@@ -647,13 +713,11 @@ describe("Sonoff SWV-ZFE", () => {
         endpoint = {write: writeFn, command: commandFn} as unknown as ZHModels.Endpoint;
         meta = {
             state: {
-                manual_default_settings: {
-                    irrigation_duration: 15,
-                    irrigation_mode: "capacity",
-                    irrigation_amount_unit: "liter",
-                    irrigation_amount: 42,
-                    fail_safe: 60,
-                },
+                irrigation_duration: 15,
+                irrigation_mode: "capacity",
+                irrigation_amount_unit: "liter",
+                irrigation_amount: 42,
+                fail_safe: 60,
                 seasonal_watering_adjustment: {
                     january: 1.1,
                     february: 1.2,
@@ -710,18 +774,186 @@ describe("Sonoff SWV-ZFE", () => {
         };
     });
 
-    describe("toZigbee", () => {
-        it("sends manual default settings to device", async () => {
-            const tzConverter = device.toZigbee.find((c) => c.key.includes("manual_default_settings"));
+    it("exposes manual irrigation settings as scalar controls", () => {
+        const exposes =
+            typeof device.exposes === "function" ? device.exposes(mockDevice({modelID: "SWV-ZFE", endpoints: [{ID: 1}]}), {}) : device.exposes;
+        const names = exposes.map((expose) => expose.property);
 
-            const value = {
+        expect(names).toContain("irrigation_duration");
+        expect(names).toContain("irrigation_mode");
+        expect(names).toContain("irrigation_amount_unit");
+        expect(names).toContain("irrigation_amount");
+        expect(names).toContain("fail_safe");
+    });
+
+    it("hides manual amount unit on firmware with unified water-flow units", () => {
+        const newFirmwareDevice = mockDevice({modelID: "SWV-ZFE", softwareBuildID: "1.1.0", endpoints: [{ID: 1}]});
+        const exposes = typeof device.exposes === "function" ? device.exposes(newFirmwareDevice, {}) : device.exposes;
+        const names = exposes.map((expose) => expose.property);
+
+        expect(names).not.toContain("irrigation_amount_unit");
+    });
+
+    it("uses the unified water-flow unit instead of a stale legacy unit", async () => {
+        const newFirmwareDevice = mockDevice({modelID: "SWV-ZFE", softwareBuildID: "1.1.0", endpoints: [{ID: 1}]});
+        const tzConverter = device.toZigbee.find((converter) => converter.key.includes("irrigation_duration"));
+        const result = await tzConverter.convertSet(endpoint, "irrigation_duration", 30, {
+            ...meta,
+            device: newFirmwareDevice,
+            state: {
+                irrigation_duration: 15,
+                irrigation_mode: "capacity",
+                irrigation_amount_unit: "liter",
+                irrigation_amount: 3,
+                fail_safe: 60,
+                water_flow_unit: "us_gallon",
+            },
+        });
+
+        expect(writeFn).toHaveBeenCalledWith(
+            "customClusterEwelink",
+            {
+                20509: {
+                    value: {
+                        elementType: 0x20,
+                        elements: new Uint8Array([1, 0, 30, 0, 30, 0, 10, 0, 0, 3, 0, 60]),
+                    },
+                    type: 0x48,
+                },
+            },
+            {},
+        );
+        expect(result).toMatchObject({state: {irrigation_amount: 3}});
+    });
+
+    it("preserves the real liter amount when an OTA-updated device first reports its unified unit", () => {
+        const newFirmwareDevice = mockDevice({modelID: "SWV-ZFE", softwareBuildID: "1.1.0", endpoints: [{ID: 1}]});
+        const message = {
+            data: {unitOfWaterFlow: 1},
+            endpoint: endpoint,
+            device: newFirmwareDevice,
+            meta: {},
+            groupID: 0,
+            type: "attributeReport" as const,
+        };
+        const converterMeta = {
+            state: {
+                irrigation_amount_unit: "liter",
+                irrigation_amount: 10,
+            },
+            device: newFirmwareDevice,
+            deviceExposesChanged: null,
+        };
+        const fzConverter = device.fromZigbee.find(
+            (converter) => converter.convert(device, message, vi.fn(), {}, converterMeta)?.water_flow_unit !== undefined,
+        );
+        const result = fzConverter.convert(device, message, vi.fn(), {}, converterMeta);
+
+        expect(result).toEqual({
+            water_flow_unit: "us_gallon",
+            irrigation_amount: 3,
+            irrigation_amount_real_liter: 10,
+            irrigation_amount_unit: null,
+        });
+    });
+
+    it("uses the real liter amount for every later water-flow unit change", async () => {
+        const newFirmwareDevice = mockDevice({modelID: "SWV-ZFE", softwareBuildID: "1.1.0", endpoints: [{ID: 1}]});
+        const tzConverter = device.toZigbee.find((converter) => converter.key.includes("water_flow_unit"));
+        const result = await tzConverter.convertSet(endpoint, "water_flow_unit", "imperial_gallon", {
+            ...meta,
+            device: newFirmwareDevice,
+            state: {
+                water_flow_unit: "us_gallon",
+                irrigation_amount: 3,
+                irrigation_amount_real_liter: 10,
+            },
+        });
+
+        expect(result).toEqual({
+            state: {
+                water_flow_unit: "imperial_gallon",
+                irrigation_amount: 2,
+                irrigation_amount_real_liter: 10,
+            },
+        });
+    });
+
+    it("does not clear a legacy amount unit when the reported unit is unchanged", () => {
+        const newFirmwareDevice = mockDevice({modelID: "SWV-ZFE", softwareBuildID: "1.1.0", endpoints: [{ID: 1}]});
+        const message = {
+            data: {unitOfWaterFlow: 1},
+            endpoint,
+            device: newFirmwareDevice,
+            meta: {},
+            groupID: 0,
+            type: "attributeReport" as const,
+        };
+        const converterMeta = {
+            state: {
+                irrigation_amount_unit: "us_gallon",
+                irrigation_amount: 3,
+            },
+            device: newFirmwareDevice,
+            deviceExposesChanged: null,
+        };
+        const fzConverter = device.fromZigbee.find(
+            (converter) => converter.convert(device, message, vi.fn(), {}, converterMeta)?.water_flow_unit !== undefined,
+        );
+        const result = fzConverter.convert(device, message, vi.fn(), {}, converterMeta);
+
+        expect(result).toEqual({water_flow_unit: "us_gallon"});
+    });
+
+    it("does not clear a legacy amount unit when setting the same unit", async () => {
+        const newFirmwareDevice = mockDevice({modelID: "SWV-ZFE", softwareBuildID: "1.1.0", endpoints: [{ID: 1}]});
+        const tzConverter = device.toZigbee.find((converter) => converter.key.includes("water_flow_unit"));
+        const result = await tzConverter.convertSet(endpoint, "water_flow_unit", "us_gallon", {
+            ...meta,
+            device: newFirmwareDevice,
+            state: {
+                water_flow_unit: "us_gallon",
+                irrigation_amount_unit: "us_gallon",
+                irrigation_amount: 3,
+            },
+        });
+
+        expect(result).toEqual({state: {water_flow_unit: "us_gallon"}});
+    });
+
+    it("merges a scalar manual setting with current scalar state", async () => {
+        const tzConverter = device.toZigbee.find((converter) => converter.key.includes("irrigation_duration"));
+
+        const result = await tzConverter.convertSet(endpoint, "irrigation_duration", 30, meta);
+
+        expect(writeFn).toHaveBeenCalledWith(
+            "customClusterEwelink",
+            {
+                20509: {
+                    value: {
+                        elementType: 0x20,
+                        elements: new Uint8Array([1, 0, 30, 0, 30, 0, 10, 1, 0, 42, 0, 60]),
+                    },
+                    type: 0x48,
+                },
+            },
+            {},
+        );
+        expect(result).toMatchObject({
+            state: {
                 irrigation_duration: 30,
                 irrigation_mode: "capacity",
                 irrigation_amount_unit: "liter",
                 irrigation_amount: 42,
                 fail_safe: 60,
-            };
-            const result = await tzConverter.convertSet(endpoint, "manual_default_settings", value, meta);
+            },
+        });
+    });
+
+    describe("toZigbee", () => {
+        it("fills missing scalar settings with defaults on first write", async () => {
+            const tzConverter = device.toZigbee.find((c) => c.key.includes("irrigation_duration"));
+            const result = await tzConverter.convertSet(endpoint, "irrigation_duration", 30, {...meta, state: {}});
 
             expect(writeFn).toHaveBeenCalledWith(
                 "customClusterEwelink",
@@ -729,7 +961,7 @@ describe("Sonoff SWV-ZFE", () => {
                     20509: {
                         value: {
                             elementType: 0x20,
-                            elements: new Uint8Array([1, 0, 30, 0, 30, 0, 10, 1, 0, 42, 0, 60]),
+                            elements: new Uint8Array([0, 0, 30, 0, 30, 0, 10, 1, 0, 0, 0, 0]),
                         },
                         type: 0x48,
                     },
@@ -738,7 +970,11 @@ describe("Sonoff SWV-ZFE", () => {
             );
             expect(result).toEqual({
                 state: {
-                    manual_default_settings: value,
+                    irrigation_duration: 30,
+                    irrigation_mode: "duration",
+                    irrigation_amount_unit: "liter",
+                    irrigation_amount: 0,
+                    fail_safe: 0,
                 },
             });
         });
@@ -903,5 +1139,115 @@ describe("Sonoff SWV-ZFE", () => {
                 },
             });
         });
+    });
+});
+
+describe("Sonoff TP-WGZBA", () => {
+    describe("NTC temperature", () => {
+        let device: Definition;
+        let panel: ReturnType<typeof mockDevice>;
+        // biome-ignore lint/suspicious/noExplicitAny: generic
+        let fzConverter: Fz.Converter<any, any, any>;
+
+        const message = (data: Record<string, unknown>) =>
+            ({
+                data,
+                endpoint: null,
+                device: null,
+                meta: {},
+                groupID: 0,
+                type: "attributeReport",
+                cluster: "customSonoffTpWgzba",
+                linkquality: 0,
+            }) as Fz.Message;
+        const meta = {state: {}, device: null, deviceExposesChanged: null} as Fz.Meta;
+        const convert = (data: Record<string, unknown>) => fzConverter.convert(device, message(data), vi.fn(), {}, meta);
+
+        beforeEach(async () => {
+            panel = mockDevice({modelID: "TP-WGZBA", endpoints: [{ID: 1}]});
+            device = await findByDevice(panel);
+            fzConverter = device.fromZigbee.find(
+                (c) =>
+                    c.cluster === "customSonoffTpWgzba" &&
+                    c.convert(device, message({currentNtcTemperature: 0}), vi.fn(), {}, meta)?.ntc_sensor_status !== undefined,
+            );
+        });
+
+        it("exposes the temperature as a numeric sensor and the status as a diagnostic enum", () => {
+            const exposes = typeof device.exposes === "function" ? device.exposes(panel, {}) : device.exposes;
+            const temperature = exposes.find((expose) => expose.name === "ntc_temperature");
+            const status = exposes.find((expose) => expose.name === "ntc_sensor_status");
+
+            expect(temperature).toMatchObject({type: "numeric", unit: "°C", homeassistant: {enabledByDefault: false}});
+            expect(temperature.category).toBeUndefined();
+            expect(status).toMatchObject({type: "enum", category: "diagnostic"});
+            expect(status.homeassistant?.enabledByDefault).toBeUndefined();
+        });
+
+        it.each([
+            [2150, 21.5],
+            [0, 0],
+            [-550, -5.5],
+        ])("converts raw %s to %s °C", (raw, expected) => {
+            expect(convert({currentNtcTemperature: raw})).toEqual({ntc_temperature: expected, ntc_sensor_status: "ok"});
+        });
+
+        it.each([
+            [0x8000, "invalid_unknown"],
+            [0x8100, "not_connected"],
+            [0x8200, "short_circuit"],
+            [0x8300, "adc_invalid"],
+            [-32768, "invalid_unknown"],
+            [-30000, "invalid_unknown"],
+        ])("reports raw %s as fault %s with a null temperature", (raw, status) => {
+            expect(convert({currentNtcTemperature: raw})).toEqual({ntc_temperature: null, ntc_sensor_status: status});
+        });
+
+        it("ignores messages without the NTC attribute", () => {
+            expect(convert({})).toBeUndefined();
+        });
+    });
+});
+
+describe("SONOFF overload protection reports", () => {
+    it("reports thresholds only for enabled limits", async () => {
+        const device = await findByDevice(mockDevice({modelID: "S60ZBTPF", endpoints: [{ID: 1}]}));
+        const report = (currentFlags: number, current: number) => {
+            const rawData = Buffer.alloc(17);
+            rawData[8] = 4;
+            rawData[10] = currentFlags;
+            rawData.writeUInt32LE(current, 13);
+            const attribute = 0x7003;
+            const message = {
+                type: "attributeReport",
+                cluster: "customClusterEwelink",
+                data: {[attribute]: true},
+                meta: {rawData},
+            } as Fz.Message;
+            for (const converter of device.fromZigbee) {
+                if (converter.cluster !== message.cluster || !converter.type.includes(message.type)) continue;
+                const result = converter.convert(device, message, vi.fn(), {}, {} as Fz.Meta);
+                if (result?.overload_protection) return result.overload_protection;
+            }
+            throw new Error("Missing overload protection report");
+        };
+
+        expect(report(0, 0)).toEqual({
+            enable_max_voltage: "DISABLE",
+            enable_min_current: "DISABLE",
+            enable_min_power: "DISABLE",
+            enable_min_voltage: "DISABLE",
+        });
+        expect(report(1, 0)).toMatchObject({max_current: 0});
+        expect(report(1, 2500)).toMatchObject({max_current: 2.5});
+    });
+});
+
+describe("SONOFF TRV-ZBT battery voltage", () => {
+    it("exposes battery voltage and configures voltage reporting", async () => {
+        const device = mockDevice({modelID: "TRV-ZBT", endpoints: [{ID: 1, inputClusters: ["genPowerCfg", "hvacThermostat"]}]});
+        const def = await findByDevice(device);
+        const exposes = typeof def.exposes === "function" ? def.exposes(device, {}) : def.exposes;
+        expect(exposes.some((exp) => "name" in exp && exp.name === "voltage")).toBe(true);
     });
 });

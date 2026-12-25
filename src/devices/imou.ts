@@ -43,11 +43,12 @@ export const definitions: DefinitionWithExtend[] = [
         meta: {disableDefaultResponse: true},
     },
     {
-        zigbeeModel: ["ZD1-EN"],
+        zigbeeModel: ["ZD1-EN", "ZD2-EN"],
         model: "ZD1-EN",
         vendor: "IMOU",
         description: "Door & window sensor",
-        extend: [m.iasZoneAlarm({zoneType: "alarm", zoneAttributes: ["alarm_1", "tamper", "battery_low"]}), m.battery()],
+        whiteLabel: [{model: "ZD2-EN", fingerprint: [{modelID: "ZD2-EN"}]}],
+        extend: [m.iasZoneAlarm({zoneType: "contact", zoneAttributes: ["alarm_1", "tamper", "battery_low"]}), m.battery()],
     },
     {
         zigbeeModel: ["ZGA1-EN"],
@@ -60,7 +61,7 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
-        zigbeeModel: ["ZTM1-EN"],
+        zigbeeModel: ["ZTM1-EN", "ZTM2-EN"],
         model: "ZTM1-EN",
         vendor: "IMOU",
         description: "Temperature and humidity sensor",
@@ -72,5 +73,39 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "IMOU",
         description: "Wireless switch",
         extend: [m.battery(), imouAlarmButton()],
+    },
+    {
+        zigbeeModel: ["TRV602WZ"],
+        model: "TRV602WZ",
+        vendor: "Topband",
+        description: "Smart Thermostat",
+        extend: [
+            m.deviceEndpoints({
+                endpoints: {"1": 1, "2": 2},
+                multiEndpointSkip: [
+                    "state",
+                    "on",
+                    "off",
+                    "power_on_behavior",
+                    "local_temperature",
+                    "occupied_heating_setpoint",
+                    "occupied_cooling_setpoint",
+                    "system_mode",
+                    "running_state",
+                    "keypad_lockout",
+                    "temperature_display_mode",
+                    "programming_operation_mode",
+                ],
+            }),
+            m.battery(),
+            m.identify(),
+            m.onOff(),
+            m.thermostat({
+                localTemperature: {},
+                runningState: {values: ["idle", "heat"]},
+                setpoints: {values: {occupiedHeatingSetpoint: {min: 7, max: 30, step: 0.5}}},
+                systemMode: {values: ["off", "heat"]},
+            }),
+        ],
     },
 ];

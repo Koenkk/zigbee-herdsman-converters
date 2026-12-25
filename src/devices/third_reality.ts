@@ -108,6 +108,31 @@ interface ThirdMotionSensorGen2 {
     commandResponses: never;
 }
 
+interface ThirdMotionSpecialCluster {
+    attributes: {
+        coolDownTime: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
+interface ThirdGarageDoorSensor {
+    attributes: {
+        delayOpenAttrId: number;
+        zclCabrationAttrId: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
+interface ThirdButton {
+    attributes: {
+        cancelDoubleClick: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
 interface ThirdAirQualitySensor {
     attributes: {
         vocIndex: number;
@@ -184,6 +209,8 @@ interface ThirdPlug {
         countdownToTurnOff: number;
         countdownToTurnOn: number;
         redLedBrightness: number;
+        meteringOnlyMode: number;
+        overloadProtection: number;
     };
     commands: never;
     commandResponses: never;
@@ -207,6 +234,18 @@ interface Third24gRadar {
     attributes: {
         sensorSensitive: number;
         sensorCalibration: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
+interface ThirdScaleSensor {
+    attributes: {
+        readWeight: number;
+        attr2: number;
+        attr3: number;
+        attr4: number;
+        attr5: number;
     };
     commands: never;
     commandResponses: never;
@@ -303,12 +342,40 @@ export const fzLocal = {
         cluster: "genMultistateInput",
         type: ["readResponse", "attributeReport"],
         convert: (model, msg, publish, options, meta) => {
+            // No presentValue means no button press; otherwise the lookup below would fall through to "many"
+            if (msg.data.presentValue === undefined) return;
             const lookup: KeyValueAny = {0: "hold", 1: "single", 2: "double", 3: "triple", 4: "quadruple", 255: "release"};
             const clicks = msg.data.presentValue;
             const action = lookup[clicks] ? lookup[clicks] : "many";
             return {action};
         },
     } satisfies Fz.Converter<"genMultistateInput", undefined, ["readResponse", "attributeReport"]>,
+    scale_weight: {
+        cluster: "3rScaleSensorcluster",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            const data = msg.data as KeyValue;
+            let gram: number | undefined;
+            if (data.readWeight !== undefined) {
+                gram = data.readWeight as number;
+            } else if (data["1"] !== undefined) {
+                gram = Number(data["1"]);
+            } else if (data[1] !== undefined) {
+                gram = Number(data[1]);
+            }
+
+            if (gram !== undefined) {
+                const totalOunces = gram / 28.3495;
+                const pound = Math.floor(totalOunces / 16);
+                const ounce = Number.parseFloat((totalOunces % 16).toFixed(2));
+                return {
+                    weight: gram,
+                    weight_pound_ounce: `${pound}lb ${ounce}oz`,
+                };
+            }
+            return {};
+        },
+    } satisfies Fz.Converter<"3rScaleSensorcluster", ThirdScaleSensor, ["attributeReport", "readResponse"]>,
 };
 
 export const definitions: DefinitionWithExtend[] = [
@@ -439,6 +506,7 @@ export const definitions: DefinitionWithExtend[] = [
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await endpoint.read("genPowerCfg", ["batteryPercentageRemaining"]);
+            await endpoint.read<"3rMotionSpecialCluster", ThirdMotionSpecialCluster>("3rMotionSpecialCluster", ["coolDownTime"]);
             device.powerSource = "Battery";
             device.save();
         },
@@ -452,6 +520,16 @@ export const definitions: DefinitionWithExtend[] = [
                 },
                 commands: {},
                 commandsResponse: {},
+            }),
+            m.numeric<"3rMotionSpecialCluster", ThirdMotionSpecialCluster>({
+                name: "cooldown",
+                unit: "s",
+                valueMin: 5,
+                valueMax: 3600,
+                cluster: "3rMotionSpecialCluster",
+                attribute: "coolDownTime",
+                description: "Cooldown time between motion detections (seconds, 5–3600, default: 30)",
+                access: "ALL",
             }),
         ],
     },
@@ -741,6 +819,10 @@ export const definitions: DefinitionWithExtend[] = [
         model: "3RDTS01056Z",
         vendor: "Third Reality",
         description: "Garage door tilt sensor",
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            await endpoint.read<"3rGarageDoorSpecialCluster", ThirdGarageDoorSensor>("3rGarageDoorSpecialCluster", ["delayOpenAttrId"]);
+        },
         extend: [
             m.battery({percentageReporting: false}),
             m.forcePowerSource({powerSource: "Battery"}),
@@ -751,10 +833,28 @@ export const definitions: DefinitionWithExtend[] = [
                 manufacturerCode: 0x1407,
                 attributes: {
                     delayOpenAttrId: {name: "delayOpenAttrId", ID: 0x0000, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
-                    zclCabrationAttrId: {name: "zclCabrationAttrId", ID: 0x0003, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    zclCabrationAttrId: {name: "zclCabrationAttrId", ID: 0x0003, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
+            }),
+            m.numeric<"3rGarageDoorSpecialCluster", ThirdGarageDoorSensor>({
+                name: "delay_open",
+                unit: "s",
+                valueMin: 0,
+                valueMax: 3600,
+                cluster: "3rGarageDoorSpecialCluster",
+                attribute: "delayOpenAttrId",
+                description: "Delay before reporting the garage door as open (seconds, 0 = immediate, default: 0)",
+                access: "ALL",
+            }),
+            m.enumLookup<"3rGarageDoorSpecialCluster", ThirdGarageDoorSensor>({
+                name: "calibrate",
+                lookup: {Calibrate: 1},
+                cluster: "3rGarageDoorSpecialCluster",
+                attribute: "zclCabrationAttrId",
+                description: "Calibrate the garage door tilt sensor",
+                access: "STATE_SET",
             }),
         ],
         ota: true,
@@ -905,6 +1005,10 @@ export const definitions: DefinitionWithExtend[] = [
         fromZigbee: [fzLocal.itcmdr_clicks],
         ota: true,
         exposes: [e.action(["single", "double", "hold", "release"])],
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            await endpoint.read<"3rButtonSpecialCluster", ThirdButton>("3rButtonSpecialCluster", ["cancelDoubleClick"]);
+        },
         extend: [
             m.battery(),
             m.forcePowerSource({powerSource: "Battery"}),
@@ -917,6 +1021,15 @@ export const definitions: DefinitionWithExtend[] = [
                 },
                 commands: {},
                 commandsResponse: {},
+            }),
+            m.binary<"3rButtonSpecialCluster", ThirdButton>({
+                name: "cancel_double_click",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                cluster: "3rButtonSpecialCluster",
+                attribute: "cancelDoubleClick",
+                description: "When ON, disables double click detection for faster single click response (default: OFF)",
+                access: "ALL",
             }),
         ],
     },
@@ -967,6 +1080,14 @@ export const definitions: DefinitionWithExtend[] = [
                 commandsResponse: {},
             }),
         ],
+        ota: true,
+    },
+    {
+        zigbeeModel: ["3RRE0194Z"],
+        model: "3RRE0194Z",
+        vendor: "Third Reality, Inc",
+        description: "Smart Outdoor Repeater",
+        extend: [m.onOff(), m.battery()],
         ota: true,
     },
     {
@@ -1209,9 +1330,27 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Third Reality",
         description: "Zigbee / BLE smart plug with power",
         fromZigbee: [fz.on_off, fz.electrical_measurement, fz.metering, fz.power_on_behavior],
-        toZigbee: [tz.on_off, tz.power_on_behavior],
+        toZigbee: [
+            tz.on_off,
+            tz.power_on_behavior,
+            tz.electrical_measurement_power,
+            tz.currentsummdelivered,
+            tz.acvoltage,
+            tz.accurrent,
+            tz.frequency,
+            tz.powerfactor,
+        ],
         ota: true,
-        exposes: [e.switch(), e.power_on_behavior(), e.ac_frequency(), e.power(), e.power_factor(), e.energy(), e.current(), e.voltage()],
+        exposes: [
+            e.switch(),
+            e.power_on_behavior(),
+            e.ac_frequency().withAccess(ea.STATE_GET),
+            e.power().withAccess(ea.STATE_GET),
+            e.power_factor().withAccess(ea.STATE_GET),
+            e.energy().withAccess(ea.STATE_GET),
+            e.current().withAccess(ea.STATE_GET),
+            e.voltage().withAccess(ea.STATE_GET),
+        ],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff", "haElectricalMeasurement", "seMetering"]);
@@ -1221,6 +1360,11 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.rmsCurrent(endpoint, {change: 50});
             await reporting.rmsVoltage(endpoint, {change: 5});
             await reporting.readMeteringMultiplierDivisor(endpoint);
+            await endpoint.read<"3rPlugGen2SpecialCluster", ThirdPlug>("3rPlugGen2SpecialCluster", [
+                "countdownToTurnOff",
+                "countdownToTurnOn",
+                "ledBrightness",
+            ]);
             endpoint.saveClusterAttributeKeyValue("seMetering", {divisor: 3600000, multiplier: 1});
             endpoint.saveClusterAttributeKeyValue("haElectricalMeasurement", {
                 acVoltageMultiplier: 1,
@@ -1254,7 +1398,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueMax: 100,
                 cluster: "3rPlugGen2SpecialCluster",
                 attribute: "ledBrightness",
-                description: "Set the brightness of LED",
+                description: "Red indicator LED brightness (0–100%, default: 100)",
                 access: "ALL",
             }),
             m.enumLookup<"3rPlugGen2SpecialCluster", ThirdPlug>({
@@ -1263,7 +1407,7 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "3rPlugGen2SpecialCluster",
                 attribute: "resetTotalEnergy",
                 description: "Reset the sum of consumed energy",
-                access: "ALL",
+                access: "STATE_SET",
             }),
             m.numeric<"3rPlugGen2SpecialCluster", ThirdPlug>({
                 name: "countdown_to_turn_off",
@@ -1272,7 +1416,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueMax: 65535,
                 cluster: "3rPlugGen2SpecialCluster",
                 attribute: "countdownToTurnOff",
-                description: "(ON-OFF)",
+                description: "Countdown timer to automatically turn the plug off (seconds, 0 = disabled, default: 0)",
                 access: "ALL",
             }),
             m.numeric<"3rPlugGen2SpecialCluster", ThirdPlug>({
@@ -1282,7 +1426,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueMax: 65535,
                 cluster: "3rPlugGen2SpecialCluster",
                 attribute: "countdownToTurnOn",
-                description: "(OFF-ON)",
+                description: "Countdown timer to automatically turn the plug on (seconds, 0 = disabled, default: 0)",
                 access: "ALL",
             }),
         ],
@@ -1417,6 +1561,8 @@ export const definitions: DefinitionWithExtend[] = [
                     resetTotalEnergy: {name: "resetTotalEnergy", ID: 0x0000, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                     countdownToTurnOff: {name: "countdownToTurnOff", ID: 0x0001, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
                     countdownToTurnOn: {name: "countdownToTurnOn", ID: 0x0002, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    meteringOnlyMode: {name: "meteringOnlyMode", ID: 0x0050, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                    overloadProtection: {name: "overloadProtection", ID: 0x0060, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
@@ -1437,6 +1583,26 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "3rDualPlugSpecialcluster",
                 attribute: "resetTotalEnergy",
                 description: "Reset the sum of consumed energy",
+                access: "ALL",
+            }),
+            m.binary<"3rDualPlugSpecialcluster", ThirdPlug>({
+                endpointName: "1",
+                name: "metering_only_mode",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                cluster: "3rDualPlugSpecialcluster",
+                attribute: "meteringOnlyMode",
+                description: "When enabled, the device enters metering-only mode and the relay is forced to stay ON.",
+                access: "ALL",
+            }),
+            m.binary<"3rDualPlugSpecialcluster", ThirdPlug>({
+                name: "overload_protection",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                cluster: "3rDualPlugSpecialcluster",
+                attribute: "overloadProtection",
+                description:
+                    "When enabled, the device will automatically turn off the relay if the power consumption exceeds the threshold(16A 2min).",
                 access: "ALL",
             }),
             m.numeric<"3rDualPlugSpecialcluster", ThirdPlug>({
@@ -1468,6 +1634,16 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "3rDualPlugSpecialcluster",
                 attribute: "resetTotalEnergy",
                 description: "Reset the sum of consumed energy",
+                access: "ALL",
+            }),
+            m.binary<"3rDualPlugSpecialcluster", ThirdPlug>({
+                endpointName: "2",
+                name: "metering_only_mode",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                cluster: "3rDualPlugSpecialcluster",
+                attribute: "meteringOnlyMode",
+                description: "When enabled, the device enters metering-only mode and the relay is forced to stay ON.",
                 access: "ALL",
             }),
             m.numeric<"3rDualPlugSpecialcluster", ThirdPlug>({
@@ -1527,7 +1703,7 @@ export const definitions: DefinitionWithExtend[] = [
                 commands: {},
                 commandsResponse: {},
             }),
-            m.battery(),
+            m.battery({percentageReporting: false}),
             m.iasZoneAlarm({
                 zoneType: "vibration",
                 zoneAttributes: ["alarm_1"],
@@ -1592,17 +1768,19 @@ export const definitions: DefinitionWithExtend[] = [
         exposes: [e.occupancy()],
     },
     {
-        zigbeeModel: ["3RCB01057Z", "3RCB02070Z", "3RCB1095Z"],
+        zigbeeModel: ["3RCB01057Z", "3RCB02070Z", "3RCB1095Z", "3RCB1097Z", "3RCB1106Z"],
         model: "3RCB01057Z",
         vendor: "Third Reality",
         description: "Smart Color Bulb ZL1",
         whiteLabel: [
             {vendor: "Third Reality", model: "3RCB02070Z", description: "Smart Color Bulb ZL4", fingerprint: [{modelID: "3RCB02070Z"}]},
             {vendor: "Third Reality", model: "3RCB1095Z", description: "Smart Color Bulb ZL2", fingerprint: [{modelID: "3RCB1095Z"}]},
+            {vendor: "Third Reality", model: "3RCB1097Z", description: "Smart Color Bulb LZ12", fingerprint: [{modelID: "3RCB1097Z"}]},
+            {vendor: "Third Reality", model: "3RCB1106Z", description: "Smart Color Bulb LZ10", fingerprint: [{modelID: "3RCB1106Z"}]},
         ],
         ota: true,
         extend: [
-            m.light({colorTemp: {range: [154, 454]}, color: {modes: ["xy", "hs"], enhancedHue: false}}),
+            m.light({colorTemp: {range: [142, 454]}, color: {modes: ["xy", "hs"], enhancedHue: false}}),
             m.deviceAddCustomCluster("3rColorLightSpecialCluster", {
                 name: "3rColorLightSpecialCluster",
                 ID: 0xff04,
@@ -1710,6 +1888,7 @@ export const definitions: DefinitionWithExtend[] = [
     {
         zigbeeModel: ["3RAP0149BZ"],
         model: "3RAP0149BZ",
+        version: "0.0.1",
         vendor: "Third Reality",
         description: "Smart Filter Sensor",
         extend: [
@@ -1764,5 +1943,119 @@ export const definitions: DefinitionWithExtend[] = [
             }),
         ],
         ota: true,
+    },
+    {
+        zigbeeModel: ["3RFS1108Z"],
+        model: "3RFS1108Z",
+        vendor: "Third Reality",
+        description: "Smart Stove Sensor SZ20",
+        extend: [
+            m.battery(),
+            m.identify(),
+            m.temperature(),
+            m.occupancy(),
+            m.iasZoneAlarm({
+                zoneType: "generic",
+                zoneAttributes: ["alarm_1"],
+            }),
+        ],
+        ota: true,
+    },
+    {
+        zigbeeModel: ["3RKS030Z"],
+        model: "3RKS030Z",
+        vendor: "Third Reality",
+        description: "Smart Scale",
+        ota: true,
+        fromZigbee: [fzLocal.scale_weight],
+        toZigbee: [
+            {
+                key: ["reset_button"],
+                convertSet: async (entity, key, value, meta) => {
+                    const endpoint = meta.device.getEndpoint(1);
+                    await endpoint.command("3rScaleSensorcluster", "reset", {} as unknown as never, {});
+                    return {state: {[key]: "RESET_INITIATED"}};
+                },
+            },
+            {
+                key: ["start_report_button"],
+                convertSet: async (entity, key, value, meta) => {
+                    const endpoint = meta.device.getEndpoint(1);
+                    await endpoint.command("3rScaleSensorcluster", "startReport", {} as unknown as never, {});
+                    return {state: {[key]: "START_REPORT_INITIATED"}};
+                },
+            },
+            {
+                key: ["stop_report_button"],
+                convertSet: async (entity, key, value, meta) => {
+                    const endpoint = meta.device.getEndpoint(1);
+                    await endpoint.command("3rScaleSensorcluster", "stopReport", {} as unknown as never, {});
+                    return {state: {[key]: "STOP_REPORT_INITIATED"}};
+                },
+            },
+            {
+                key: ["set_weight_button"],
+                convertSet: async (entity, key, value, meta) => {
+                    const endpoint = meta.device.getEndpoint(1);
+                    const uint = Number(value);
+                    await endpoint.command("3rScaleSensorcluster", "setWeight", {uint} as unknown as never, {});
+                    return {state: {[key]: "SET_WEIGHT_INITIATED"}};
+                },
+            },
+            {
+                key: ["convert_gram_to_pound_ounce"],
+                convertSet: async (entity, key, value, meta) => {
+                    const endpoint = meta.device.getEndpoint(1);
+                    await endpoint.command("3rScaleSensorcluster", "convertGramToPoundOunce", {} as unknown as never, {});
+                    return {state: {[key]: "CONVERT_INITIATED"}};
+                },
+            },
+        ],
+        exposes: [
+            e.numeric("weight", ea.STATE).withUnit("g").withDescription("Current weight (gram)"),
+            e.text("weight_pound_ounce", ea.STATE).withDescription("Weight (pound + ounce)"),
+            e.enum("reset_button", ea.SET, ["RESET"]).withDescription("Reset weight (tare)"),
+            e.enum("start_report_button", ea.SET, ["START"]).withDescription("Start auto weight reporting"),
+            e.enum("stop_report_button", ea.SET, ["STOP"]).withDescription("Stop auto weight reporting"),
+            e.text("set_weight_button", ea.SET).withDescription("Manually set weight (input number, unit: gram)"),
+            e.enum("convert_gram_to_pound_ounce", ea.SET, ["CONVERT"]).withDescription("Manually trigger gram to pound/ounce conversion"),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            await reporting.bind(endpoint, coordinatorEndpoint, ["3rScaleSensorcluster"]);
+            await endpoint.configureReporting("3rScaleSensorcluster", [
+                {
+                    attribute: {ID: 0x0001, type: Zcl.DataType.INT16},
+                    minimumReportInterval: 0,
+                    maximumReportInterval: 3600,
+                    reportableChange: 1,
+                },
+            ]);
+        },
+        extend: [
+            m.battery(),
+            m.deviceAddCustomCluster("3rScaleSensorcluster", {
+                name: "3rScaleSensorcluster",
+                ID: 0xff0c,
+                attributes: {
+                    readWeight: {name: "readWeight", ID: 0x0001, type: Zcl.DataType.INT16},
+                    attr2: {name: "attr2", ID: 0x0002, type: Zcl.DataType.INT16},
+                    attr3: {name: "attr3", ID: 0x0003, type: Zcl.DataType.UINT8},
+                    attr4: {name: "attr4", ID: 0x0004, type: Zcl.DataType.UINT8},
+                    attr5: {name: "attr5", ID: 0x0005, type: Zcl.DataType.INT16},
+                },
+                commands: {
+                    reset: {name: "reset", ID: 0x00, parameters: []},
+                    startReport: {name: "startReport", ID: 0x01, parameters: []},
+                    stopReport: {name: "stopReport", ID: 0x02, parameters: []},
+                    setWeight: {name: "setWeight", ID: 0x03, parameters: [{name: "uint", type: Zcl.DataType.UINT8}]},
+                    convertGramToPoundOunce: {name: "convertGramToPoundOunce", ID: 0x04, parameters: []},
+                },
+                commandsResponse: {},
+            }),
+        ],
+        meta: {
+            disableActionGroup: true,
+        },
     },
 ];
