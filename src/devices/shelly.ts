@@ -465,6 +465,17 @@ interface ShellyLightLevel {
     commandResponses: never;
 }
 
+interface ShellyLedStrip {
+    attributes: {
+        currentEffect: number;
+        speed: number;
+        intensity: number;
+        palette: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
 // Since RPC messages require multiple writes to complete, requests to the SAME device must not
 // interleave. Different devices are independent though - a network with many Gen4 devices must
 // not queue every RPC transaction behind one global lock.
@@ -2094,6 +2105,75 @@ const shellyModernExtend = {
                 reporting: false,
                 description: "Lux threshold above which light level is bright",
                 unit: "lx",
+                access: "ALL",
+            }),
+        ];
+    },
+    // Custom LedStrip cluster of the Nolu lights, see
+    // https://shelly-api-docs.shelly.cloud/gen2/Integrations/Zigbee/CustomClusters/LedStripCluster
+    // While an effect other than "solid" is active, Color Control commands have no visible result.
+    shellyLedStrip(args: {effects: KeyValue}): ModernExtend[] {
+        const options = {manufacturerCode: Zcl.ManufacturerCode.SHELLY};
+        return [
+            m.deviceAddCustomCluster("shellyLedStrip", {
+                name: "shellyLedStrip",
+                ID: 0xfc06,
+                manufacturerCode: Zcl.ManufacturerCode.SHELLY,
+                attributes: {
+                    currentEffect: {name: "currentEffect", ID: 0x0000, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    speed: {name: "speed", ID: 0x0001, type: Zcl.DataType.UINT8, write: true, max: 100},
+                    intensity: {name: "intensity", ID: 0x0002, type: Zcl.DataType.UINT8, write: true, max: 100},
+                    palette: {name: "palette", ID: 0x0006, type: Zcl.DataType.UINT8, write: true, max: 8},
+                },
+                commands: {},
+                commandsResponse: {},
+            }),
+            m.enumLookup<"shellyLedStrip", ShellyLedStrip>({
+                name: "led_effect",
+                label: "LED effect",
+                cluster: "shellyLedStrip",
+                attribute: "currentEffect",
+                lookup: args.effects,
+                description: "Built-in light effect, solid shows the plain color",
+                zigbeeCommandOptions: options,
+                reporting: {min: "MIN", max: "1_HOUR", change: 1},
+                access: "ALL",
+            }),
+            m.numeric<"shellyLedStrip", ShellyLedStrip>({
+                name: "led_effect_speed",
+                label: "LED effect speed",
+                cluster: "shellyLedStrip",
+                attribute: "speed",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                description: "Speed of the LED effect",
+                zigbeeCommandOptions: options,
+                reporting: false,
+                access: "ALL",
+            }),
+            m.numeric<"shellyLedStrip", ShellyLedStrip>({
+                name: "led_effect_intensity",
+                label: "LED effect intensity",
+                cluster: "shellyLedStrip",
+                attribute: "intensity",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                description: "Intensity of the LED effect",
+                zigbeeCommandOptions: options,
+                reporting: false,
+                access: "ALL",
+            }),
+            m.enumLookup<"shellyLedStrip", ShellyLedStrip>({
+                name: "led_effect_palette",
+                label: "LED effect palette",
+                cluster: "shellyLedStrip",
+                attribute: "palette",
+                lookup: {rainbow: 0, pastel: 1, fire: 2, forest: 3, ocean: 4, monochrome: 5, harmony: 6, contrast: 7, complementary: 8},
+                description: "Color palette used by palette based effects",
+                zigbeeCommandOptions: options,
+                reporting: false,
                 access: "ALL",
             }),
         ];
@@ -3886,6 +3966,35 @@ export const definitions: DefinitionWithExtend[] = [
                 }
             }
         },
+    },
+    {
+        zigbeeModel: ["Nolu Mosaic"],
+        model: "S4NL-0A11EUM",
+        vendor: "Shelly",
+        description: "Nolu Mosaic Gen4",
+        ota: true,
+        extend: [
+            m.light({color: {modes: ["xy", "hs"]}, powerOnBehavior: true}),
+            // Firmware 2.1.99 falls back to rainbow for effect IDs above 10, so only 0-10 are offered.
+            ...shellyModernExtend.shellyLedStrip({
+                effects: {
+                    solid: 0,
+                    blink: 1,
+                    fade: 2,
+                    rainbow: 3,
+                    colorwipe: 4,
+                    aurora: 5,
+                    twinkle: 6,
+                    glitterwaves: 7,
+                    meteors: 8,
+                    snow: 9,
+                    lightning: 10,
+                },
+            }),
+            ...shellyModernExtend.shellyCustomClusters(),
+            shellyModernExtend.shellyWiFiSetup(),
+            m.identify(),
+        ],
     },
     {
         fingerprint: [{modelID: "Dimmer 0-1/10", manufacturerName: "Shelly"}],
