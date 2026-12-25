@@ -1122,6 +1122,15 @@ export const definitions: DefinitionWithExtend[] = [
             m.commandsOnOff({commands: ["on", "off"]}),
             m.commandsLevelCtrl({commands: ["brightness_move_up", "brightness_stop"]}),
             ikeaBattery(),
+            m.actionEvents({
+                buttons: {button: {label: "Button", deviceClass: "button"}},
+                actions: {
+                    on: {button: "button", eventType: "single_press"},
+                    off: {button: "button", eventType: "multi_press", pressCount: 2},
+                    brightness_move_up: {button: "button", eventType: "long_press_start"},
+                    brightness_stop: {button: "button", eventType: "long_press_end"},
+                },
+            }),
         ],
         ota: true,
     },
@@ -1209,6 +1218,10 @@ export const definitions: DefinitionWithExtend[] = [
             tradfriRequestedBrightness(),
             m.identify({isSleepy: true}),
             ikeaBattery(),
+            m.actionEvents({
+                buttons: {motion: {label: "Motion", deviceClass: "motion"}},
+                actions: {motion: {button: "motion", eventType: "motion"}},
+            }),
         ],
         ota: true,
     },

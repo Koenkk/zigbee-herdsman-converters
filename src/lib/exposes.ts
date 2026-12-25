@@ -317,10 +317,43 @@ export class Numeric extends Base {
     }
 }
 
+/**
+ * Button event that an action value represents, see https://contributors.home-assistant.io/docs/core/entity/event
+ */
+export interface ActionEvent {
+    /** Key of the button in `ActionEvents.buttons` */
+    button: string;
+    /** A standard button event type (e.g. `single_press`) or a device specific one */
+    eventType: string;
+    /** Only for `multi_press` */
+    pressCount?: number;
+}
+
+/**
+ * Release that is shared by several buttons, e.g. `brightness_stop`.
+ * The button is the one of the previous action.
+ */
+export interface ActionEventRelease {
+    /** Previous action value mapped to the key of its button */
+    previousAction: {[action: string]: string};
+    eventType: string;
+}
+
+export interface ActionEventButton {
+    label: string;
+    deviceClass: "button" | "doorbell" | "motion";
+}
+
+export interface ActionEvents {
+    buttons: {[key: string]: ActionEventButton};
+    actions: {[action: string]: ActionEvent | ActionEventRelease};
+}
+
 export class Enum extends Base {
     type = "enum" as const;
     property = "";
     values: (string | number)[];
+    actionEvents?: ActionEvents;
 
     constructor(name: string, access: number, values: (string | number)[]) {
         super();
@@ -331,10 +364,78 @@ export class Enum extends Base {
         this.values = values;
     }
 
+    withActionEvents(actionEvents: ActionEvents) {
+        assert(this.name === "action", "Action events are only supported on the action expose");
+        this.actionEvents = actionEvents;
+        return this;
+    }
+
     clone(): Enum {
         const clone = new Enum(this.name, this.access, [...this.values]);
         this.copy(clone);
+        if (this.actionEvents) {
+            clone.actionEvents = structuredClone(this.actionEvents);
+        }
         return clone;
+    }
+}
+
+/**
+ * Checks that action events only map existing action values to declared buttons,
+ * and follow the Home Assistant button event rules.
+ */
+export function validateActionEvents(values: (string | number)[], actionEvents: ActionEvents): void {
+    // Z2M already uses `action` for the entity id of its per-device action event entity
+    assert(!("action" in actionEvents.buttons), "Button 'action' is reserved");
+
+    const eventTypes: {[button: string]: Set<string>} = {};
+    const addEventType = (button: string, eventType: string, action: string) => {
+        assert(actionEvents.buttons[button], `Action '${action}' maps to unknown button '${button}'`);
+        eventTypes[button] ??= new Set();
+        eventTypes[button].add(eventType);
+    };
+
+    for (const [action, event] of Object.entries(actionEvents.actions)) {
+        assert(values.includes(action), `Action event for unknown action '${action}'`);
+        if ("previousAction" in event) {
+            assert(event.eventType !== "multi_press", `Action '${action}' cannot be a multi_press, it has no press count`);
+            assert(Object.keys(event.previousAction).length > 0, `Action '${action}' has no previous actions`);
+            for (const [previousAction, button] of Object.entries(event.previousAction)) {
+                assert(values.includes(previousAction), `Action '${action}' refers to unknown previous action '${previousAction}'`);
+                const previous = Object.hasOwn(actionEvents.actions, previousAction) ? actionEvents.actions[previousAction] : undefined;
+                if (previous && !("previousAction" in previous)) {
+                    assert(
+                        previous.button === button,
+                        `Action '${action}' maps previous action '${previousAction}' to button '${button}' instead of '${previous.button}'`,
+                    );
+                }
+                addEventType(button, event.eventType, action);
+            }
+        } else {
+            if (event.eventType === "multi_press") {
+                // Home Assistant matches button.pressed on the exact press_count
+                assert(
+                    Number.isInteger(event.pressCount) && event.pressCount >= 2,
+                    `Action '${action}' needs a press count of 2 or more for multi_press`,
+                );
+            } else {
+                assert(event.pressCount === undefined, `Action '${action}' has a press count without multi_press`);
+            }
+            addEventType(event.button, event.eventType, action);
+        }
+    }
+
+    for (const button of Object.keys(actionEvents.buttons)) {
+        assert(eventTypes[button], `Button '${button}' has no action events`);
+    }
+
+    for (const [button, types] of Object.entries(eventTypes)) {
+        if (types.has("multi_press")) {
+            assert(types.has("single_press"), `Button '${button}' declares multi_press without single_press`);
+        }
+        if (actionEvents.buttons[button].deviceClass === "doorbell") {
+            assert(types.has("ring"), `Doorbell button '${button}' does not declare ring`);
+        }
     }
 }
 
