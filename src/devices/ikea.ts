@@ -1076,28 +1076,6 @@ export const definitions: DefinitionWithExtend[] = [
             m.commandsLevelCtrl({commands: ["brightness_move_up", "brightness_move_down", "brightness_stop"], bind: false}),
             ikeaArrowClick({styrbar: true, bind: false}),
             ikeaBattery(),
-            // Only the dimmer holds end with `brightness_stop`, the arrow holds have their own release
-            m.actionEvents({
-                buttons: {
-                    on: {label: "On", deviceClass: "button"},
-                    off: {label: "Off", deviceClass: "button"},
-                    arrow_left: {label: "Arrow left", deviceClass: "button"},
-                    arrow_right: {label: "Arrow right", deviceClass: "button"},
-                },
-                actions: {
-                    on: {button: "on", eventType: "single_press"},
-                    brightness_move_up: {button: "on", eventType: "long_press_start"},
-                    off: {button: "off", eventType: "single_press"},
-                    brightness_move_down: {button: "off", eventType: "long_press_start"},
-                    brightness_stop: {previousAction: {brightness_move_up: "on", brightness_move_down: "off"}, eventType: "long_press_end"},
-                    arrow_left_click: {button: "arrow_left", eventType: "single_press"},
-                    arrow_left_hold: {button: "arrow_left", eventType: "long_press_start"},
-                    arrow_left_release: {button: "arrow_left", eventType: "long_press_end"},
-                    arrow_right_click: {button: "arrow_right", eventType: "single_press"},
-                    arrow_right_hold: {button: "arrow_right", eventType: "long_press_start"},
-                    arrow_right_release: {button: "arrow_right", eventType: "long_press_end"},
-                },
-            }),
         ],
         ota: true,
     },

@@ -58,8 +58,11 @@ const CLICK_HOLD_RELEASE: Record<string, string> = {click: "single_press", hold:
 
 const gesture = (name: string): Gesture => GESTURES.get(name);
 
+// A release that also follows a press of the same button (Namron `_press`, Aqara `single` next to `hold_release`) is no long press end
+const isAmbiguousRelease = (prefix: string, values: ReadonlySet<string>) => values.has(`${prefix}press`) || values.has(`${prefix}hold_release`);
+
 // Most specific first: an action value takes the first rule that matches
-const RULES: ((value: string) => Match | undefined)[] = [
+const RULES: ((value: string, values: ReadonlySet<string>) => Match | undefined)[] = [
     (value) => {
         const match = /^(.+?)_(initial_press|short_release|long_press|long_release|double_press)$/.exec(value);
         if (!match) return undefined;
@@ -67,27 +70,38 @@ const RULES: ((value: string) => Match | undefined)[] = [
         if (match[2] === "double_press") return [match[1], {eventType: "double"}];
         return [match[1], {eventType: INITIAL_SHORT_LONG[match[2]]}];
     },
-    (value) => {
+    (value, values) => {
         const match = /^(.+?)_(press|hold|press_release|hold_release)$/.exec(value);
         if (!match || ENDS_WITH_GESTURE.test(match[1])) return undefined;
+        // Without `_press_release`, `_press` can be a click as well as the start of a hold
+        if (match[2] === "press" && !values.has(`${match[1]}_press_release`)) return undefined;
         return [match[1], {eventType: PRESS_HOLD[match[2]]}];
     },
-    (value) => {
+    (value, values) => {
         const match = /^(.+?)_(click|hold|release)$/.exec(value);
         if (!match || ENDS_WITH_GESTURE.test(match[1])) return undefined;
+        if (match[2] === "release" && isAmbiguousRelease(`${match[1]}_`, values)) return undefined;
         return [match[1], {eventType: CLICK_HOLD_RELEASE[match[2]]}];
     },
-    (value) => {
+    (value, values) => {
         const match = GESTURE_SUFFIX.exec(value);
-        return match ? [match[1] ?? "button", gesture(match[2])] : undefined;
+        // `single_long` is a gesture of its own, not a long press of a button `single`
+        if (!match || (match[1] && ENDS_WITH_GESTURE.test(match[1]))) return undefined;
+        if (match[2] === "release" && isAmbiguousRelease(match[1] ? `${match[1]}_` : "", values)) return undefined;
+        return [match[1] ?? "button", gesture(match[2])];
     },
     (value) => {
-        const release = /^hold_release_(.+)$/.exec(value);
-        if (release) return [release[1], gesture("release")];
+        const release = /^hold_release(?:_(.+))?$/.exec(value);
+        if (release) return [release[1] ?? "button", gesture("release")];
         const match = GESTURE_PREFIX.exec(value);
-        return match ? [match[2], gesture(match[1])] : undefined;
+        if (!match || ENDS_WITH_GESTURE.test(match[2])) return undefined;
+        return [match[2], gesture(match[1])];
     },
-    (value) => ON_OFF_DIMMER.get(value),
+    (value, values) => {
+        const match = ON_OFF_DIMMER.get(value);
+        // A move without the matching `on` or `off` is a knob or rotation, not a held button
+        return match && (match[0] === undefined || values.has(match[0])) ? match : undefined;
+    },
 ];
 
 const getButtonLabel = (button: string) => (/^\d+$/.test(button) ? `Button ${button}` : getLabelFromName(button));
@@ -101,11 +115,13 @@ export function deriveActionEvents(values: (string | number)[]): ActionEvents | 
     const actions: ActionEvents["actions"] = {};
     const releases: string[] = [];
     const fallbacks = new Map<string, string>();
+    const names = new Set(values.filter((value) => typeof value === "string"));
 
-    for (const value of values) {
-        if (typeof value !== "string") continue;
+    for (const value of names) {
+        // A wildcard like `*_single` stands for actions the device publishes under other names
+        if (value.includes("*")) continue;
         for (const rule of RULES) {
-            const match = rule(value);
+            const match = rule(value, names);
             if (!match) continue;
             const [button, {eventType, pressCount, fallback}] = match;
             if (button === undefined) {
@@ -131,7 +147,7 @@ export function deriveActionEvents(values: (string | number)[]): ActionEvents | 
     for (const release of releases) {
         const previousAction: {[action: string]: string} = {};
         for (const [action, event] of Object.entries(actions)) {
-            if (event.eventType === "long_press_start" && "button" in event) previousAction[action] = event.button;
+            if (ON_OFF_DIMMER.has(action) && event.eventType === "long_press_start" && "button" in event) previousAction[action] = event.button;
         }
         if (Object.keys(previousAction).length > 0) actions[release] = {previousAction, eventType: "long_press_end"};
     }

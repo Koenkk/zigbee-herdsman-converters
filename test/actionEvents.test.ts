@@ -21,7 +21,7 @@ const definitionWith = (actions: string[], events: ActionEvents): DefinitionWith
 });
 
 describe("Action events", () => {
-    it("keeps the STYRBAR action events when action exposes are merged", () => {
+    it("derives the STYRBAR action events when action exposes are merged", () => {
         const styrbar = ikeaDefinitions.find((definition) => definition.model === "E2001/E2002/E2313");
         const action = getActionExpose(styrbar);
 
@@ -51,8 +51,11 @@ describe("Action events", () => {
         {model: "E2201", buttons: ["on", "off"], unmapped: []},
         {model: "E1812", buttons: ["button"], unmapped: []},
         {model: "E1525/E1745", buttons: ["motion"], unmapped: []},
-    ])("maps the actions of IKEA $model", ({model, buttons, unmapped}) => {
-        const action = getActionExpose(ikeaDefinitions.find((definition) => definition.model === model));
+        {model: "ZS232000178", buttons: ["button"], unmapped: []},
+        {model: "8718801528334", buttons: ["button"], unmapped: []},
+        {model: "SR-ZG9002K16-Pro", buttons: [], unmapped: ["short_press", "double_press", "hold", "hold_released"]},
+    ])("maps the actions of $model", ({model, buttons, unmapped}) => {
+        const action = getActionExpose(baseDefinitions.find((definition) => definition.model === model));
 
         expect(Object.keys(action.actionEvents.buttons)).toStrictEqual(buttons);
         expect(action.values.filter((value) => !(value in action.actionEvents.actions))).toStrictEqual(unmapped);
@@ -162,6 +165,56 @@ describe("Action events", () => {
                 actions: {on: {button: "on", eventType: "single_press"}, off: {button: "off", eventType: "single_press"}},
             },
         },
+        {
+            id: "release that also follows a press",
+            values: ["button_1_up_press", "button_1_up_hold", "button_1_up_release"],
+            expected: {
+                buttons: {button_1_up: {label: "Button 1 up", deviceClass: "button"}},
+                actions: {button_1_up_hold: {button: "button_1_up", eventType: "long_press_start"}},
+            },
+        },
+        {
+            id: "release next to hold_release",
+            values: ["release", "hold", "double", "single", "hold_release"],
+            expected: {
+                buttons: {button: {label: "Button", deviceClass: "button"}},
+                actions: {
+                    hold: {button: "button", eventType: "long_press_start"},
+                    double: {button: "button", eventType: "multi_press", pressCount: 2},
+                    single: {button: "button", eventType: "single_press"},
+                    hold_release: {button: "button", eventType: "long_press_end"},
+                },
+            },
+        },
+        {
+            id: "compound gestures",
+            values: ["single", "single_long", "1_single", "1_single_long"],
+            expected: {
+                buttons: {button: {label: "Button", deviceClass: "button"}, "1": {label: "Button 1", deviceClass: "button"}},
+                actions: {single: {button: "button", eventType: "single_press"}, "1_single": {button: "1", eventType: "single_press"}},
+            },
+        },
+        {
+            id: "dimmer stop next to other holds",
+            values: ["on", "off", "brightness_move_up", "brightness_move_down", "brightness_stop", "1_hold"],
+            expected: {
+                buttons: {
+                    on: {label: "On", deviceClass: "button"},
+                    off: {label: "Off", deviceClass: "button"},
+                    "1": {label: "Button 1", deviceClass: "button"},
+                },
+                actions: {
+                    on: {button: "on", eventType: "single_press"},
+                    off: {button: "off", eventType: "single_press"},
+                    brightness_move_up: {button: "on", eventType: "long_press_start"},
+                    brightness_move_down: {button: "off", eventType: "long_press_start"},
+                    brightness_stop: {previousAction: {brightness_move_up: "on", brightness_move_down: "off"}, eventType: "long_press_end"},
+                    "1_hold": {button: "1", eventType: "long_press_start"},
+                },
+            },
+        },
+        {id: "moves without on and off", values: ["brightness_move_up", "brightness_move_down", "brightness_stop"], expected: undefined},
+        {id: "wildcards", values: ["*_single", "*_double", "*"], expected: undefined},
         {id: "unmatched values", values: ["scene_1", 1], expected: undefined},
     ] satisfies {id: string; values: (string | number)[]; expected: ActionEvents | undefined}[])(
         "derives the action events of $id",
