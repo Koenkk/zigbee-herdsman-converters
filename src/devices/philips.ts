@@ -3088,7 +3088,19 @@ export const definitions: DefinitionWithExtend[] = [
         model: "8718699693985",
         vendor: "Philips",
         description: "Hue smart button",
-        extend: [philips.m.addManuSpecificPhilipsCluster()],
+        extend: [
+            philips.m.addManuSpecificPhilipsCluster(),
+            // One button: `on` and `off` alternate on a short press, `release` follows a short press as well as a hold
+            m.actionEvents({
+                buttons: {button: {label: "Button", deviceClass: "button"}},
+                actions: {
+                    on: {button: "button", eventType: "single_press"},
+                    off: {button: "button", eventType: "single_press"},
+                    press: {button: "button", eventType: "press_start"},
+                    hold: {button: "button", eventType: "long_press_start"},
+                },
+            }),
+        ],
         fromZigbee: [fz.command_on, fz.command_off_with_effect, fz.command_step, philips.fz.hue_smart_button_event, fz.battery],
         toZigbee: [],
         exposes: [e.battery(), e.action(["on", "off", "press", "hold", "release"])],
@@ -5120,7 +5132,22 @@ export const definitions: DefinitionWithExtend[] = [
         model: "RDM005",
         vendor: "Philips",
         description: "Hue smart button",
-        extend: [m.battery(), m.commandsOnOff(), m.commandsLevelCtrl()],
+        extend: [
+            m.battery(),
+            m.commandsOnOff(),
+            m.commandsLevelCtrl(),
+            // One button: `on` and `off` are both a press of it, the moves are both a hold
+            m.actionEvents({
+                buttons: {button: {label: "Button", deviceClass: "button"}},
+                actions: {
+                    on: {button: "button", eventType: "single_press"},
+                    off: {button: "button", eventType: "single_press"},
+                    brightness_move_up: {button: "button", eventType: "long_press_start"},
+                    brightness_move_down: {button: "button", eventType: "long_press_start"},
+                    brightness_stop: {button: "button", eventType: "long_press_end"},
+                },
+            }),
+        ],
     },
     {
         zigbeeModel: ["COM001"],

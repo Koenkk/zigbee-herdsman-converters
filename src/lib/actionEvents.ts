@@ -137,6 +137,17 @@ export function deriveActionEvents(values: (string | number)[]): ActionEvents | 
         }
     }
 
+    // A release of a button that is never held is shared or follows other gestures (Sunricher `release`, `high_low_release`)
+    const held = new Set(
+        Object.values(actions).flatMap((event) => ("button" in event && event.eventType === "long_press_start" ? [event.button] : [])),
+    );
+    for (const [value, event] of Object.entries(actions)) {
+        if ("button" in event && event.eventType === "long_press_end" && !held.has(event.button)) delete actions[value];
+    }
+    for (const button of Object.keys(buttons)) {
+        if (!Object.values(actions).some((event) => "button" in event && event.button === button)) delete buttons[button];
+    }
+
     // A bare value named after a button found by another rule (`toggle` next to `toggle_hold`) is its click
     for (const value of values) {
         if (typeof value === "string" && !Object.hasOwn(actions, value) && Object.hasOwn(buttons, value)) {

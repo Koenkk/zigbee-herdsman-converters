@@ -54,6 +54,8 @@ describe("Action events", () => {
         {model: "ZS232000178", buttons: ["button"], unmapped: []},
         {model: "8718801528334", buttons: ["button"], unmapped: []},
         {model: "SR-ZG9002K16-Pro", buttons: [], unmapped: ["short_press", "double_press", "hold", "hold_released"]},
+        {model: "8718699693985", buttons: ["button"], unmapped: ["release"]},
+        {model: "RDM005", buttons: ["button"], unmapped: ["toggle", "brightness_move_to_level", "brightness_step_up", "brightness_step_down"]},
     ])("maps the actions of $model", ({model, buttons, unmapped}) => {
         const action = getActionExpose(baseDefinitions.find((definition) => definition.model === model));
 
@@ -210,6 +212,17 @@ describe("Action events", () => {
                     brightness_move_down: {button: "off", eventType: "long_press_start"},
                     brightness_stop: {previousAction: {brightness_move_up: "on", brightness_move_down: "off"}, eventType: "long_press_end"},
                     "1_hold": {button: "1", eventType: "long_press_start"},
+                },
+            },
+        },
+        {
+            id: "releases of buttons that are never held",
+            values: ["press_on", "press_off", "hold_on", "hold_off", "release", "high_low_release"],
+            expected: {
+                buttons: {on: {label: "On", deviceClass: "button"}, off: {label: "Off", deviceClass: "button"}},
+                actions: {
+                    hold_on: {button: "on", eventType: "long_press_start"},
+                    hold_off: {button: "off", eventType: "long_press_start"},
                 },
             },
         },
