@@ -522,6 +522,24 @@ const bigEndianNumericFzConvert = (name: string, attributeKey: string): Fz.Conve
     };
 };
 
+// The device reports delayedPowerOnTime 0 when the delay is disabled but rejects writing 0, so publish null instead of an out-of-range value.
+const delayedPowerOnTimeFzConvert = (
+    endpointNames?: string[],
+): Fz.Converter<"customClusterEwelink", SonoffEwelink, ["attributeReport", "readResponse"]>["convert"] => {
+    return function delayedPowerOnTimeFzConvert(model, msg, publish, options, meta) {
+        const rawValue = msg.data.delayedPowerOnTime;
+        if (rawValue === undefined) return;
+        let property = "delayed_power_on_time";
+        if (endpointNames) {
+            const endpointName = utils.getEndpointName(msg, model, meta);
+            if (!endpointNames.includes(endpointName)) return;
+            property = `${property}_${endpointName}`;
+        }
+        // scale: 2, the attribute is reported in half seconds
+        return {[property]: rawValue === 0 ? null : rawValue / 2};
+    };
+};
+
 // Endpoint-specific composite exposes keep child feature property names unchanged; only the outer object property gets the endpoint suffix.
 const exposeCompositeEndpoints = <T extends Expose>(expose: T, endpointNames?: string[]): T[] => {
     if (!endpointNames) return [expose];
@@ -12814,6 +12832,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueStep: 0.5,
                 unit: "seconds",
                 scale: 2,
+                fzConvert: delayedPowerOnTimeFzConvert(),
             }),
             m.binary<"customClusterEwelink", SonoffEwelink>({
                 name: "detach_relay_mode",
@@ -13151,6 +13170,7 @@ export const definitions: DefinitionWithExtend[] = [
                 unit: "seconds",
                 scale: 2,
                 endpointNames: ["l1", "l2"],
+                fzConvert: delayedPowerOnTimeFzConvert(["l1", "l2"]),
             }),
             sonoffExtend.programmableStepperSequence(["1", "2", "3", "4"]),
         ],
@@ -13220,6 +13240,7 @@ export const definitions: DefinitionWithExtend[] = [
                 unit: "seconds",
                 scale: 2,
                 endpointNames: ["l1", "l2"],
+                fzConvert: delayedPowerOnTimeFzConvert(["l1", "l2"]),
             }),
         ],
         configure: async (device, coordinatorEndpoint) => {
@@ -13302,6 +13323,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueStep: 0.5,
                 unit: "seconds",
                 scale: 2,
+                fzConvert: delayedPowerOnTimeFzConvert(),
             }),
             sonoffExtend.inchingControlSet({}, 86399.5),
             m.enumLookup<"customClusterEwelink", SonoffEwelink>({
@@ -14476,6 +14498,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueMin: 0.5,
                 valueMax: 3599.5,
                 valueStep: 0.5,
+                fzConvert: delayedPowerOnTimeFzConvert(),
             }),
             sonoffExtend.externalSwitchTriggerMode(),
             sonoffExtend.detachRelayModeControl(1),
@@ -15043,6 +15066,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueMin: 0.5,
                 valueMax: 3599.5,
                 valueStep: 0.5,
+                fzConvert: delayedPowerOnTimeFzConvert(),
             }),
             sonoffExtend.externalSwitchTriggerMode(),
             sonoffExtend.detachRelayModeControl(1),
