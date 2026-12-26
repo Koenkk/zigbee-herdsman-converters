@@ -69,7 +69,10 @@ export const definitions: DefinitionWithExtend[] = [
         model: "BVRF-C001-ZB",
         vendor: "Beca",
         description: "VRF/VRV central air-conditioning thermostat",
-        extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnDeviceAnnounce: true, timeStart: "1970", forceTimeUpdates: true}), m.customTimeResponse("2000_LOCAL")],
+        extend: [
+            tuya.modernExtend.tuyaBase({dp: true, queryOnDeviceAnnounce: true, timeStart: "1970", forceTimeUpdates: true}),
+            m.customTimeResponse("2000_LOCAL"),
+        ],
         exposes: [
             e.binary("state", ea.STATE_SET, "ON", "OFF").withDescription("Turn the thermostat on or off independently of the operating mode"),
             e
@@ -78,9 +81,22 @@ export const definitions: DefinitionWithExtend[] = [
                 .withFanMode(["auto", "low", "medium", "high"], ea.STATE_SET)
                 .withSetpoint("current_heating_setpoint", 16, 32, 0.5, ea.STATE_SET)
                 .withLocalTemperature(ea.STATE),
-            e.numeric("local_temperature_calibration", ea.STATE_SET).withValueMin(-9).withValueMax(9).withValueStep(1).withUnit("°C").withDescription("Temperature sensor calibration").withCategory("config"),
+            e
+                .numeric("local_temperature_calibration", ea.STATE_SET)
+                .withValueMin(-9)
+                .withValueMax(9)
+                .withValueStep(1)
+                .withUnit("°C")
+                .withDescription("Temperature sensor calibration")
+                .withCategory("config"),
             e.child_lock(),
-            e.numeric("brightness", ea.STATE_SET).withValueMin(0).withValueMax(8).withValueStep(1).withDescription("Standby display brightness").withCategory("config"),
+            e
+                .numeric("brightness", ea.STATE_SET)
+                .withValueMin(0)
+                .withValueMax(8)
+                .withValueStep(1)
+                .withDescription("Standby display brightness")
+                .withCategory("config"),
         ],
         meta: {
             tuyaDatapoints: [
