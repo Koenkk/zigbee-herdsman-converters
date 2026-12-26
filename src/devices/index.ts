@@ -386,6 +386,7 @@ import {definitions as vesternet} from "./vesternet";
 import {definitions as viessmann} from "./viessmann";
 import {definitions as villeroyBoch} from "./villeroy_boch";
 import {definitions as vimar} from "./vimar";
+import {definitions as vincentcatillon} from "./vincentcatillon";
 import {definitions as visonic} from "./visonic";
 import {definitions as vrey} from "./vrey";
 import {definitions as vsmart} from "./vsmart";
@@ -800,6 +801,7 @@ const definitions: DefinitionWithExtend[] = [
     ...viessmann,
     ...villeroyBoch,
     ...vimar,
+    ...vincentcatillon,
     ...visonic,
     ...vrey,
     ...wally,
