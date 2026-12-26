@@ -6038,7 +6038,8 @@ const sonoffExtend = {
                 cluster: clusterName,
                 type: ["attributeReport", "readResponse"],
                 convert: (model, msg, publish, options, meta) => {
-                    if (msg.data.detachRelayMode2 !== undefined) {
+                    // Endpoint 1 holds the bitmap for all outlets, endpoint 2 of MINI-ZB2GS-L always reports 0
+                    if (msg.endpoint.ID === 1 && msg.data.detachRelayMode2 !== undefined) {
                         const detachMode = msg.data.detachRelayMode2;
                         logger.debug(`form zigbee detachRelayMode2 ${detachMode}`, NS);
 
