@@ -21014,12 +21014,16 @@ export const definitions: DefinitionWithExtend[] = [
                         OFF: tuya.enum(0),
                     }),
                 ],
+                // This is not the battery percent since FW 1.3.3 but boolean value
                 [0x69, "battery", tuya.valueConverter.raw],
                 [0x6a, "upper", tuya.valueConverter.raw],
                 [0x6b, "touch", tuya.valueConverterBasic.lookup({ON: true, OFF: false})],
                 // ? [0x6c, '', tuya.valueConverter.onOff],
                 [0x6d, "program", tuya.valueConverter.raw],
-                // ? [0x70, '', tuya.valueConverter.raw],
+                // TODO test this addresses to find battery percent
+                [0x6f, "111", tuya.valueConverter.raw],
+                [0x75, "117", tuya.valueConverter.raw],
+                [0x79, "121", tuya.valueConverter.raw],
             ],
         },
     },
