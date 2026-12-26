@@ -978,6 +978,7 @@ function sth1zDiagnostics(): ModernExtend {
 
 interface RtiTekEtrvCluster {
     attributes: {
+        motorTravelCalibrationError: number;
         ecoTemperature: number;
         comfortTemperature: number;
         childLock: number;
@@ -1011,6 +1012,7 @@ export const definitions: DefinitionWithExtend[] = [
                 name: rtiTekFd22,
                 ID: rtiTekFd22Id,
                 attributes: {
+                    motorTravelCalibrationError: {name: "motorTravelCalibrationError", ID: 0x1017, type: Zcl.DataType.UINT8},
                     ecoTemperature: {name: "ecoTemperature", ID: 0x1009, type: Zcl.DataType.INT16, write: true},
                     comfortTemperature: {name: "comfortTemperature", ID: 0x1008, type: Zcl.DataType.INT16, write: true},
                     childLock: {name: "childLock", ID: 0x0001, type: Zcl.DataType.BOOLEAN, write: true},
@@ -1031,6 +1033,31 @@ export const definitions: DefinitionWithExtend[] = [
                 commands: {},
                 commandsResponse: {},
             }),
+            {
+                exposes: [
+                    e.text("motor_calibration_error", ea.STATE_GET).withCategory("diagnostic").withDescription("Motor travel calibration status"),
+                ],
+                fromZigbee: [
+                    {
+                        cluster: rtiTekFd22,
+                        type: ["attributeReport", "readResponse"],
+                        convert: (_model, msg) => {
+                            if (msg.data.motorTravelCalibrationError === 0) return {motor_calibration_error: "Success"};
+                            if (msg.data.motorTravelCalibrationError === 1) return {motor_calibration_error: "Failed"};
+                            return undefined;
+                        },
+                    },
+                ],
+                toZigbee: [
+                    {
+                        key: ["motor_calibration_error"],
+                        convertGet: async (entity) => {
+                            await entity.read<"rtiTekFd22", RtiTekEtrvCluster>(rtiTekFd22, ["motorTravelCalibrationError"]);
+                        },
+                    },
+                ],
+                isModernExtend: true,
+            },
             m.numeric<"rtiTekFd22", RtiTekEtrvCluster>({
                 name: "eco_temperature",
                 cluster: rtiTekFd22,
