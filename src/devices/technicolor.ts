@@ -1,11 +1,11 @@
-import * as fz from 'zigbee-herdsman-converters/converters/fromZigbee';
-import {access, presets} from 'zigbee-herdsman-converters/lib/exposes';
-import * as reporting from 'zigbee-herdsman-converters/lib/reporting';
+import * as fz from "zigbee-herdsman-converters/converters/fromZigbee";
+import {access, presets} from "zigbee-herdsman-converters/lib/exposes";
+import * as reporting from "zigbee-herdsman-converters/lib/reporting";
 
 const panelStore = new Map();
 
 function getPanelState(entity) {
-    const key = entity?.deviceIeeeAddress || 'default';
+    const key = entity?.deviceIeeeAddress || "default";
     if (!panelStore.has(key)) {
         panelStore.set(key, {
             panelStatus: 0x00,
@@ -42,7 +42,7 @@ const ARM_NOTIFICATIONS = {
 };
 
 const tzArmModeTc = {
-    key: ['arm_mode'],
+    key: ["arm_mode"],
     convertSet: async (entity, key, value, meta) => {
         const mode = value.mode;
         const state = getPanelState(entity);
@@ -52,13 +52,7 @@ const tzArmModeTc = {
             if (armNotification === undefined) {
                 throw new Error(`Unsupported arm notification mode: ${mode}`);
             }
-            await entity.commandResponse(
-                'ssIasAce',
-                'armRsp',
-                {armnotification: armNotification},
-                {},
-                value.transaction,
-            );
+            await entity.commandResponse("ssIasAce", "armRsp", {armnotification: armNotification}, {}, value.transaction);
 
             if (ARM_MODES[mode] !== undefined) {
                 state.panelStatus = ARM_MODES[mode];
@@ -74,20 +68,16 @@ const tzArmModeTc = {
             throw new Error(`Unsupported arm_mode: ${mode}`);
         }
 
-        if (mode === 'exit_delay') {
+        if (mode === "exit_delay") {
             panelStatus = 0x0a;
         }
 
-        const isDelay = mode === 'exit_delay' || mode === 'entry_delay' || mode === 'arming_away';
-        const isAlarm = mode === 'in_alarm';
+        const isDelay = mode === "exit_delay" || mode === "entry_delay" || mode === "arming_away";
+        const isAlarm = mode === "in_alarm";
 
-        const secondsRemain = value.seconds !== undefined
-            ? Number(value.seconds)
-            : (isDelay ? 30 : 0);
+        const secondsRemain = value.seconds !== undefined ? Number(value.seconds) : isDelay ? 30 : 0;
 
-        const audibleNotif = value.audible_notif !== undefined
-            ? Number(value.audible_notif)
-            : ((isDelay || isAlarm) ? 1 : 0);
+        const audibleNotif = value.audible_notif !== undefined ? Number(value.audible_notif) : isDelay || isAlarm ? 1 : 0;
 
         const alarmStatus = isAlarm ? 1 : 0;
 
@@ -103,29 +93,22 @@ const tzArmModeTc = {
             alarmstatus: alarmStatus,
         };
 
-        await entity.commandResponse('ssIasAce', 'panelStatusChanged', payload);
+        await entity.commandResponse("ssIasAce", "panelStatusChanged", payload);
 
         return {state: {arm_mode: value}};
     },
 };
 
 const fzGetPanelStatusTc = {
-    cluster: 'ssIasAce',
-    type: 'commandGetPanelStatus',
+    cluster: "ssIasAce",
+    type: "commandGetPanelStatus",
     convert: async (model, msg, publish, options, meta) => {
         const state = getPanelState(msg.endpoint);
-        const secondsRemain = state.delayUntil > Date.now()
-            ? Math.max(1, Math.round((state.delayUntil - Date.now()) / 1000))
-            : 0;
+        const secondsRemain = state.delayUntil > Date.now() ? Math.max(1, Math.round((state.delayUntil - Date.now()) / 1000)) : 0;
 
-        const isDelayStatus =
-            state.panelStatus === 0x04 ||
-            state.panelStatus === 0x05 ||
-            state.panelStatus === 0x0a;
+        const isDelayStatus = state.panelStatus === 0x04 || state.panelStatus === 0x05 || state.panelStatus === 0x0a;
 
-        const audibleNotif = (isDelayStatus && secondsRemain === 0)
-            ? 0
-            : state.audibleNotif;
+        const audibleNotif = isDelayStatus && secondsRemain === 0 ? 0 : state.audibleNotif;
 
         const payload = {
             panelstatus: state.panelStatus,
@@ -134,22 +117,16 @@ const fzGetPanelStatusTc = {
             alarmstatus: state.alarmStatus,
         };
 
-        await msg.endpoint.commandResponse(
-            'ssIasAce',
-            'getPanelStatusRsp',
-            payload,
-            {},
-            msg.meta.zclTransactionSequenceNumber,
-        );
+        await msg.endpoint.commandResponse("ssIasAce", "getPanelStatusRsp", payload, {}, msg.meta.zclTransactionSequenceNumber);
     },
 };
 
 export default {
-    zigbeeModel: ['TKA105', 'XHK1-TC'],
-    model: 'XHK1-TC',
-    vendor: 'Technicolor',
-    description: 'Xfinity security keypad (custom audio/delay fix)',
-    meta: {battery: {voltageToPercentage: '3V_2100'}},
+    zigbeeModel: ["TKA105", "XHK1-TC"],
+    model: "XHK1-TC",
+    vendor: "Technicolor",
+    description: "Xfinity security keypad (custom audio/delay fix)",
+    meta: {battery: {voltageToPercentage: "3V_2100"}},
     fromZigbee: [
         fz.command_arm_with_transaction,
         fz.temperature,
@@ -169,26 +146,35 @@ export default {
         presets.tamper(),
         presets.contact(),
         presets.temperature(),
-        presets.composite('arm_mode', 'arm_mode', access.SET)
-            .withFeature(presets.numeric('transaction', access.SET).withDescription('Transaction number'))
+        presets
+            .composite("arm_mode", "arm_mode", access.SET)
+            .withFeature(presets.numeric("transaction", access.SET).withDescription("Transaction number"))
             .withFeature(
-                presets.enum('mode', access.SET, [
-                    'disarm', 'arm_day_zones', 'arm_night_zones', 'arm_all_zones',
-                    'exit_delay', 'entry_delay', 'not_ready', 'in_alarm',
-                    'arming_stay', 'arming_night', 'arming_away',
-                    'invalid_code', 'already_disarmed',
-                ]).withDescription('Arm mode'),
+                presets
+                    .enum("mode", access.SET, [
+                        "disarm",
+                        "arm_day_zones",
+                        "arm_night_zones",
+                        "arm_all_zones",
+                        "exit_delay",
+                        "entry_delay",
+                        "not_ready",
+                        "in_alarm",
+                        "arming_stay",
+                        "arming_night",
+                        "arming_away",
+                        "invalid_code",
+                        "already_disarmed",
+                    ])
+                    .withDescription("Arm mode"),
             )
-            .withFeature(presets.numeric('seconds', access.SET).withDescription('Delay seconds remaining (default 30)'))
-            .withFeature(presets.numeric('audible_notif', access.SET).withDescription('Audible notification (0=mute, 1=default)')),
-        presets.action([
-            'disarm', 'arm_day_zones', 'arm_night_zones', 'arm_all_zones',
-            'exit_delay', 'emergency', 'identify',
-        ]),
+            .withFeature(presets.numeric("seconds", access.SET).withDescription("Delay seconds remaining (default 30)"))
+            .withFeature(presets.numeric("audible_notif", access.SET).withDescription("Audible notification (0=mute, 1=default)")),
+        presets.action(["disarm", "arm_day_zones", "arm_night_zones", "arm_all_zones", "exit_delay", "emergency", "identify"]),
     ].filter(Boolean),
     configure: async (device, coordinatorEndpoint) => {
         const endpoint = device.getEndpoint(1);
-        const clusters = ['msTemperatureMeasurement', 'genPowerCfg', 'ssIasZone', 'ssIasAce'];
+        const clusters = ["msTemperatureMeasurement", "genPowerCfg", "ssIasZone", "ssIasAce"];
         await reporting.bind(endpoint, coordinatorEndpoint, clusters);
         await reporting.temperature(endpoint);
         await reporting.batteryVoltage(endpoint);
