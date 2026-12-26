@@ -998,8 +998,30 @@ const formatErrorCode = (value: unknown) => {
     return labels.join(", ");
 };
 
+const trvzbTemporaryManualStatus: ModernExtend = {
+    exposes: [
+        e
+            .enum("temporary_manual_mode", ea.STATE, ["active", "inactive"])
+            .withCategory("diagnostic")
+            .withDescription("Temporary manual temperature status"),
+    ],
+    fromZigbee: [
+        {
+            cluster: rtiTekFd22,
+            type: ["attributeReport", "readResponse"],
+            convert: (_model: unknown, msg: {data: {temporaryManualMode?: unknown}}) => {
+                if (msg.data.temporaryManualMode === 0) return {temporary_manual_mode: "inactive"};
+                if (msg.data.temporaryManualMode === 1) return {temporary_manual_mode: "active"};
+                return undefined;
+            },
+        },
+    ],
+    isModernExtend: true,
+};
+
 interface RtiTekEtrvCluster {
     attributes: {
+        temporaryManualMode: number;
         faultCode: number;
         motorTravelCalibrationError: number;
         ecoTemperature: number;
@@ -1035,6 +1057,7 @@ export const definitions: DefinitionWithExtend[] = [
                 name: rtiTekFd22,
                 ID: rtiTekFd22Id,
                 attributes: {
+                    temporaryManualMode: {name: "temporaryManualMode", ID: 0x101f, type: Zcl.DataType.UINT8},
                     faultCode: {name: "faultCode", ID: 0x0002, type: Zcl.DataType.BITMAP32},
                     motorTravelCalibrationError: {name: "motorTravelCalibrationError", ID: 0x1017, type: Zcl.DataType.UINT8},
                     ecoTemperature: {name: "ecoTemperature", ID: 0x1009, type: Zcl.DataType.INT16, write: true},
@@ -1057,6 +1080,7 @@ export const definitions: DefinitionWithExtend[] = [
                 commands: {},
                 commandsResponse: {},
             }),
+            trvzbTemporaryManualStatus,
             {
                 exposes: [e.text("error_code", ea.STATE_GET).withCategory("diagnostic").withDescription("Device error status")],
                 fromZigbee: [
