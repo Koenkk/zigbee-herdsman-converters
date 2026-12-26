@@ -416,7 +416,7 @@ export const definitions: DefinitionWithExtend[] = [
                     plugged_in_paused: 0x03,
                     plugged_in: 0x04,
                     stopped: 0x05,
-                    unknown: 0x08,
+                    disconnecting: 0x08,
                 },
                 access: "STATE_GET",
                 reporting: {min: "5_SECONDS", max: "1_HOUR", change: 1},
