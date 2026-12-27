@@ -12,7 +12,10 @@ const fzLocal = {
     thermostat: {
         ...fz.thermostat,
         convert: (model, msg, publish, options, meta) => {
-            const result = fz.thermostat.convert(model, msg, publish, options, meta) as KeyValueAny;
+            const data = {...msg.data};
+            // Reserved bit 8 can also be set: 256 = idle, 257 = heat
+            if (data.runningState !== undefined) data.runningState &= 0xff;
+            const result = fz.thermostat.convert(model, {...msg, data}, publish, options, meta) as KeyValueAny;
             const sequence = result.control_sequence_of_operation;
             if (sequence !== undefined && sequence !== meta.state?.control_sequence_of_operation) {
                 meta.deviceExposesChanged();
