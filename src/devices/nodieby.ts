@@ -29,8 +29,9 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "NoDieby",
         description: "Infrasonic intrusion detector",
         extend: [
-            // Endpoint 1 = alarm (motion, armed state, settings), endpoint 2 = siren.
-            m.deviceEndpoints({endpoints: {alarm: 1, siren: 2}}),
+            // Endpoint 1 = armed state, alarm and settings, endpoint 2 = siren.
+            // Home Assistant shows the endpoint name as the name of the switch.
+            m.deviceEndpoints({endpoints: {armed: 1, siren: 2}}),
             m.deviceAddCustomCluster(NODIEBY_CLUSTER, {
                 name: NODIEBY_CLUSTER,
                 ID: 0xfc00,
@@ -46,11 +47,11 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             // Armed state on endpoint 1, siren on endpoint 2. powerOnBehavior is
             // disabled because the firmware does not implement startUpOnOff.
-            m.onOff({powerOnBehavior: false, endpointNames: ["alarm", "siren"]}),
-            // IAS Zone motion detection on endpoint 1, surfaced as occupancy.
-            m.iasZoneAlarm({zoneType: "occupancy", zoneAttributes: ["alarm_1"]}),
+            m.onOff({powerOnBehavior: false, endpointNames: ["armed", "siren"]}),
+            // IAS Zone on endpoint 1 signals a detected intrusion.
+            m.iasZoneAlarm({zoneType: "alarm", zoneAttributes: ["alarm_1"]}),
             // iasZoneAlarm is event-driven and never reads zoneStatus at join, so
-            // occupancy stays unknown until the first notification. Read it once
+            // the alarm state stays unknown until the first notification. Read it once
             // during configure to initialise the state right after pairing.
             {
                 isModernExtend: true,
@@ -62,6 +63,7 @@ export const definitions: DefinitionWithExtend[] = [
             },
             m.numeric<typeof NODIEBY_CLUSTER, NodiebyConfig>({
                 name: "led_brightness",
+                label: "LED brightness",
                 cluster: NODIEBY_CLUSTER,
                 attribute: "ledBrightness",
                 valueMin: 0,
@@ -70,10 +72,9 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Brightness of the status LED",
                 access: "ALL",
                 entityCategory: "config",
-                endpointNames: ["alarm"],
             }),
             m.numeric<typeof NODIEBY_CLUSTER, NodiebyConfig>({
-                name: "volume",
+                name: "siren_volume",
                 cluster: NODIEBY_CLUSTER,
                 attribute: "sirenVolume",
                 valueMin: 0,
@@ -82,7 +83,7 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Siren volume",
                 access: "ALL",
                 entityCategory: "config",
-                endpointNames: ["alarm"],
+                homeassistant: {icon: "mdi:volume-high"},
             }),
             m.enumLookup<typeof NODIEBY_CLUSTER, NodiebyConfig>({
                 name: "sensitivity",
@@ -92,7 +93,6 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Intrusion detection sensitivity",
                 access: "ALL",
                 entityCategory: "config",
-                endpointName: "alarm",
             }),
             m.numeric<typeof NODIEBY_CLUSTER, NodiebyConfig>({
                 name: "alarm_duration",
@@ -104,7 +104,6 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Siren duration once triggered",
                 access: "ALL",
                 entityCategory: "config",
-                endpointNames: ["alarm"],
             }),
             m.numeric<typeof NODIEBY_CLUSTER, NodiebyConfig>({
                 name: "alarm_delay",
@@ -116,7 +115,6 @@ export const definitions: DefinitionWithExtend[] = [
                 description: "Delay before the alarm triggers after detection",
                 access: "ALL",
                 entityCategory: "config",
-                endpointNames: ["alarm"],
             }),
         ],
     },
