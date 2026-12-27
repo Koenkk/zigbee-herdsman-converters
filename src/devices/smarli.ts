@@ -1,45 +1,33 @@
 import {Zcl} from "zigbee-herdsman";
+import * as fz from "../converters/fromZigbee";
 import * as exposes from "../lib/exposes";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
 import * as globalStore from "../lib/store";
 import * as sunricher from "../lib/sunricher";
-import type {DefinitionWithExtend, Fz} from "../lib/types";
+import type {DefinitionWithExtend, Fz, KeyValueAny} from "../lib/types";
 
 const e = exposes.presets;
 const ea = exposes.access;
 
 const fzLocal = {
+    // Device doesn't report whether it is moving, derive it from position/tilt changes.
     cover_moving: {
         cluster: "closuresWindowCovering",
         type: ["attributeReport"],
-        options: [exposes.options.invert_cover()],
         convert: (model, msg, publish, options, meta) => {
-            const getDelta = (raw: number | undefined, previous: unknown) => {
-                if (raw === undefined || raw > 100 || typeof previous !== "number") return 0;
-                return (options.invert_cover ? 100 - raw : raw) - previous;
-            };
-            const lift = getDelta(msg.data.currentPositionLiftPercentage, meta.state?.position);
-            const tilt = getDelta(msg.data.currentPositionTiltPercentage, meta.state?.tilt);
-            if (lift === 0 && tilt === 0) return;
+            const current = fz.cover_position_tilt.convert(model, msg, publish, options, meta) as KeyValueAny;
+            const delta = current.position - Number(meta.state.position) || current.tilt - Number(meta.state.tilt);
+            if (!delta) return;
 
-            const isLifting = lift !== 0 || globalStore.getValue(msg.device, "cover_lifting", false);
-            globalStore.putValue(msg.device, "cover_lifting", isLifting);
-
-            clearTimeout(globalStore.getValue(msg.device, "cover_moving_timer"));
-            // 3 seconds of delay because reports are sometimes delayed by up to 2.3 seconds in testing.
-            // This is to make sure we don't report STOP while it is still moving with delayed reports.
-            // A larger delay risks exceeding the 5 second marker in HA, which is how long HA remembers
-            // who sent a command - this could cause issues for users in automations,
-            // when different actions should be taken based on who triggered the move.
-            const timer = setTimeout(() => {
-                globalStore.clearValue(msg.device, "cover_lifting");
-                publish({moving: "STOP"});
-            }, 3 * 1000).unref();
-            globalStore.putValue(msg.device, "cover_moving_timer", timer);
-
-            if (lift !== 0) return {moving: lift > 0 ? "UP" : "DOWN"};
-            if (!isLifting) return {moving: tilt > 0 ? "UP" : "DOWN"};
+            // Reports can be delayed by up to 2.3 seconds while moving.
+            clearTimeout(globalStore.getValue(msg.device, "moving_timer"));
+            globalStore.putValue(
+                msg.device,
+                "moving_timer",
+                setTimeout(() => publish({moving: "STOP"}), 3000),
+            );
+            return {moving: delta > 0 ? "UP" : "DOWN"};
         },
     } satisfies Fz.Converter<"closuresWindowCovering", undefined, ["attributeReport"]>,
 };
