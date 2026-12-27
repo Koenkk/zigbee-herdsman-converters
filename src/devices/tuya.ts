@@ -5733,21 +5733,17 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "EyZEE",
         description: "Zigbee double power outlet",
         extend: [
+            tuya.modernExtend.tuyaBase(),
             tuya.modernExtend.tuyaOnOff({
                 endpoints: ["left", "right"],
+                onOffCountdown: true,
                 powerOutageMemory: true,
+                powerOnBehavior2: true,
                 indicatorMode: true,
                 childLock: true,
             }),
         ],
-        fromZigbee: [tuya.fz.datapoints],
-        meta: {
-            multiEndpoint: true,
-            tuyaDatapoints: [
-                [1, "state_left", tuya.valueConverter.onOff],
-                [2, "state_right", tuya.valueConverter.onOff],
-            ],
-        },
+        meta: {multiEndpoint: true, multiEndpointSkip: ["power_outage_memory", "indicator_mode", "child_lock"]},
         endpoint: () => ({right: 1, left: 2}),
         configure: async (device, coordinatorEndpoint) => {
             await tuya.configureMagicPacket(device, coordinatorEndpoint);
