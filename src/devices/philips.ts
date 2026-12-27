@@ -5307,7 +5307,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "929004295101",
         vendor: "Philips",
         description: "Hue Essential Flex lightstrip (5m)",
-        extend: [m.identify(), philips.m.light({colorTemp: {range: [153, 447]}, color: {modes: ["xy", "hs"], enhancedHue: true}})],
+        extend: [m.identify(), philips.m.light({colorTemp: {range: [153, 447]}, color: {modes: ["xy", "hs"], enhancedHue: true}, gradient: true})],
     },
     {
         zigbeeModel: ["929004610902", "929004611002", "929004611102"],
