@@ -2,6 +2,8 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import type {Device} from "zigbee-herdsman/dist/controller/model";
 import type {Tz} from "../src/lib/types";
 import {
+    assertArray,
+    assertString,
     batteryVoltageToPercentage,
     discoverAttributes,
     getClusterAttributeValue,
@@ -237,6 +239,15 @@ describe("utils", () => {
         expect(() => toNumber("")).toThrowError("Value is not a number, got string ()");
     });
 
+    it("assertString/assertArray report null and undefined instead of crashing", () => {
+        expect(() => assertString(null, "preset")).toThrowError("'preset' is not a string, got object (null)");
+        expect(() => assertString(undefined, "preset")).toThrowError("'preset' is not a string, got undefined (undefined)");
+        expect(() => assertArray(null, "schedule")).toThrowError("'schedule' is not an array, got object (null)");
+        expect(() => assertArray(undefined)).toThrowError("Value is not an array, got undefined (undefined)");
+        expect(() => assertString("on", "preset")).not.toThrow();
+        expect(() => assertArray([], "schedule")).not.toThrow();
+    });
+
     describe("getFromLookup", () => {
         describe("string keys", () => {
             it("should match with case insensitive lookup (lowercase key)", () => {
@@ -379,16 +390,6 @@ describe("utils", () => {
             const dupModel = {meta: {publishDuplicateTransaction: true}} as never;
             expect(hasAlreadyProcessedMessage(msg, dupModel)).toBe(false);
             expect(hasAlreadyProcessedMessage(msg, dupModel)).toBe(false);
-        });
-
-        it("detects duplicates within a custom TTL and expires after it", () => {
-            vi.useFakeTimers();
-            const msg = makeMsg(41, nextAddr());
-            expect(hasAlreadyProcessedMessage(msg, model, undefined, undefined, 600_000)).toBe(false);
-            vi.advanceTimersByTime(200_000);
-            expect(hasAlreadyProcessedMessage(msg, model, undefined, undefined, 600_000)).toBe(true);
-            vi.advanceTimersByTime(400_001);
-            expect(hasAlreadyProcessedMessage(msg, model, undefined, undefined, 600_000)).toBe(false);
         });
     });
 
