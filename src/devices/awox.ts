@@ -130,6 +130,14 @@ const tzLocal = {
                 await utils.sleep(Math.max(transtime * 100, 250));
             };
 
+            // Switching takes a while and would overwrite what a later message sets, so that one has to wait for it.
+            const switching = globalStore.getValue(entity, "switching");
+            if (switching) {
+                // Handed over, so the light is not turned on at the old brightness first.
+                if (meta.message.brightness !== undefined) globalStore.putValue(entity, "queuedBrightness", meta.message.brightness);
+                await switching;
+            }
+
             const state = String(meta.message.state).toLowerCase();
             // Turning off with a transition also needs this, it would end at level 1 with the light still on.
             // https://github.com/Koenkk/zigbee2mqtt/issues/31956
@@ -177,17 +185,28 @@ const tzLocal = {
                 return {state: {...level?.state, ...color?.state}};
             }
 
-            if (switchesPart) {
-                await tz.on_off.convertSet(entity, "state", "off", {...meta, message: {state: "off"}});
-                await utils.sleep(250);
-            }
-            // Parks the part that is off now: the one switched away from, or one turned off elsewhere, e.g. by a remote.
-            await moveToLevel(1, 0);
-            const color = await setColor({...meta.message, transition: 0});
-            // Both parts have their own level, so always set it.
-            const brightness = meta.message.brightness_percent === undefined ? (meta.state.brightness ?? 254) : undefined;
-            const level = await setLevel({brightness, ...meta.message, state: "on"});
-            return {state: {...color?.state, ...level?.state}};
+            const switchPart = async () => {
+                if (switchesPart) {
+                    await tz.on_off.convertSet(entity, "state", "off", {...meta, message: {state: "off"}});
+                    await utils.sleep(250);
+                }
+                // Parks the part that is off now: the one switched away from, or one turned off elsewhere, e.g. by a remote.
+                await moveToLevel(1, 0);
+                const color = await setColor({...meta.message, transition: 0});
+                // Both parts have their own level, so always set it.
+                const brightness = meta.message.brightness_percent === undefined ? (meta.state.brightness ?? 254) : undefined;
+                const queued = globalStore.getValue(entity, "queuedBrightness");
+                const level = await setLevel({brightness, ...meta.message, state: "on", ...(queued !== undefined && {brightness: queued})});
+                return {state: {...color?.state, ...level?.state}};
+            };
+            globalStore.clearValue(entity, "queuedBrightness");
+            const switched = switchPart();
+            globalStore.putValue(
+                entity,
+                "switching",
+                switched.catch(() => {}).then(() => globalStore.clearValue(entity, "switching")),
+            );
+            return await switched;
         },
         convertGet: async (entity, key, meta) => {
             const converter = tz.light_color_colortemp.key.includes(key) ? tz.light_color_colortemp : tz.light_onoff_brightness;
