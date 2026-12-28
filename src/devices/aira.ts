@@ -170,7 +170,6 @@ const definitions: DefinitionWithExtend[] = [{
     model: 'AIRA-CO2-Sensor',
     vendor: 'AIRA',
     description: 'CO2 sensor (SCD41) with Zigbee router and child link stats',
-    icon: 'https://raw.githubusercontent.com/Airalab-Rus/SCD41-ESP32C6-zigbee/main/homeassistant/device_icons/co2_sensor_transparent_512.png',
     extend: [
         m.deviceAddCustomCluster('manuSpecificAir', manuSpecificAirCluster),
         m.temperature({reporting: NO_Z2M_CONFIGURE, access: 'STATE', fzConvert: fzTemperature}),
