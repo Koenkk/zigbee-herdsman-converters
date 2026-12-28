@@ -1,6 +1,6 @@
-import * as m from '../lib/modernExtend';
-import {Zcl} from 'zigbee-herdsman';
-import type {DefinitionWithExtend} from '../lib/types';
+import {Zcl} from "zigbee-herdsman";
+import * as m from "../lib/modernExtend";
+import type {DefinitionWithExtend} from "../lib/types";
 
 /**
  * AIRA CO2 sensor: Zigbee router with SCD41 (CO2, temperature, humidity) and child link stats.
@@ -15,12 +15,12 @@ const POLL_SEC = 120;
 const READ_GAP_MS = 300;
 
 const manuSpecificAirCluster = {
-    name: 'manuSpecificAir',
+    name: "manuSpecificAir",
     ID: STATS_CLUSTER,
     attributes: {
-        co2_ppm: {name: 'co2_ppm', ID: 0x0006, type: Zcl.DataType.UINT16},
-        temperature_centi: {name: 'temperature_centi', ID: 0x0007, type: Zcl.DataType.INT16},
-        humidity_centi: {name: 'humidity_centi', ID: 0x0008, type: Zcl.DataType.UINT16},
+        co2_ppm: {name: "co2_ppm", ID: 0x0006, type: Zcl.DataType.UINT16},
+        temperature_centi: {name: "temperature_centi", ID: 0x0007, type: Zcl.DataType.INT16},
+        humidity_centi: {name: "humidity_centi", ID: 0x0008, type: Zcl.DataType.UINT16},
     },
     commands: {},
     commandsResponse: {},
@@ -28,61 +28,61 @@ const manuSpecificAirCluster = {
 
 export const definitions: DefinitionWithExtend[] = [
     {
-        fingerprint: [{modelID: 'CO₂ sensor', manufacturerName: 'AIRA'}],
-        zigbeeModel: ['CO₂ sensor'],
-        model: 'AIRA-CO2-Sensor',
-        vendor: 'AIRA',
-        description: 'CO2 sensor (SCD41) with Zigbee router and child link stats',
+        fingerprint: [{modelID: "CO₂ sensor", manufacturerName: "AIRA"}],
+        zigbeeModel: ["CO₂ sensor"],
+        model: "AIRA-CO2-Sensor",
+        vendor: "AIRA",
+        description: "CO2 sensor (SCD41) with Zigbee router and child link stats",
         extend: [
-            m.deviceAddCustomCluster('manuSpecificAir', manuSpecificAirCluster),
-            m.temperature({reporting: false, access: 'STATE'}),
-            m.humidity({reporting: false, access: 'STATE'}),
-            m.co2({reporting: false, access: 'STATE'}),
+            m.deviceAddCustomCluster("manuSpecificAir", manuSpecificAirCluster),
+            m.temperature({reporting: false, access: "STATE"}),
+            m.humidity({reporting: false, access: "STATE"}),
+            m.co2({reporting: false, access: "STATE"}),
             m.numeric({
-                name: 'child_count',
-                cluster: 'genAnalogInput',
-                attribute: 'presentValue',
-                description: 'Number of direct child nodes',
-                access: 'STATE',
-                entityCategory: 'diagnostic',
+                name: "child_count",
+                cluster: "genAnalogInput",
+                attribute: "presentValue",
+                description: "Number of direct child nodes",
+                access: "STATE",
+                entityCategory: "diagnostic",
                 reporting: false,
             }),
             m.numeric({
-                name: 'neighbor_lqi_min',
-                cluster: 'genAnalogOutput',
-                attribute: 'presentValue',
-                description: 'Minimum neighbour LQI',
-                access: 'STATE',
-                entityCategory: 'diagnostic',
+                name: "neighbor_lqi_min",
+                cluster: "genAnalogOutput",
+                attribute: "presentValue",
+                description: "Minimum neighbour LQI",
+                access: "STATE",
+                entityCategory: "diagnostic",
             }),
             m.numeric({
-                name: 'child_lqi_min',
-                cluster: 'genMultistateInput',
-                attribute: 'presentValue',
-                description: 'Minimum child LQI',
-                access: 'STATE',
-                entityCategory: 'diagnostic',
+                name: "child_lqi_min",
+                cluster: "genMultistateInput",
+                attribute: "presentValue",
+                description: "Minimum child LQI",
+                access: "STATE",
+                entityCategory: "diagnostic",
             }),
             m.numeric({
-                name: 'child_rssi_min',
-                cluster: 'genMultistateOutput',
-                attribute: 'presentValue',
-                description: 'Minimum child RSSI (dBm = value - 128)',
-                access: 'STATE',
-                entityCategory: 'diagnostic',
+                name: "child_rssi_min",
+                cluster: "genMultistateOutput",
+                attribute: "presentValue",
+                description: "Minimum child RSSI (dBm = value - 128)",
+                access: "STATE",
+                entityCategory: "diagnostic",
             }),
             m.poll({
-                key: 'aira_poll',
+                key: "aira_poll",
                 defaultIntervalSeconds: POLL_SEC,
                 poll: async (device) => {
                     const endpoint = device.getEndpoint(1);
                     if (!endpoint) return;
                     const reads: [string, string[]][] = [
-                        ['msCO2', ['measuredValue']],
-                        ['genAnalogInput', ['presentValue', 'description']],
-                        ['genAnalogOutput', ['presentValue']],
-                        ['genMultistateInput', ['presentValue']],
-                        ['genMultistateOutput', ['presentValue']],
+                        ["msCO2", ["measuredValue"]],
+                        ["genAnalogInput", ["presentValue", "description"]],
+                        ["genAnalogOutput", ["presentValue"]],
+                        ["genMultistateInput", ["presentValue"]],
+                        ["genMultistateOutput", ["presentValue"]],
                     ];
                     for (const [cluster, attributes] of reads) {
                         try {
