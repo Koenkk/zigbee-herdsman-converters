@@ -231,19 +231,19 @@ const definitions: DefinitionWithExtend[] = [{
     ],
     fromZigbee: [linkStatsFromZigbee],
     toZigbee: [],
-    onEvent: async (type, data, device) => {
-        if (type === 'deviceJoined') {
-            device.meta.airaJoinAt = Date.now();
-            device.meta.airaPollN = 0;
-            log.info(`AIRA ${device.ieeeAddr}: joined, poll grace ${POLL_GRACE_MS / 1000}s`, NS);
+    onEvent: async (event) => {
+        if (event.type === 'deviceJoined') {
+            event.data.device.meta.airaJoinAt = Date.now();
+            event.data.device.meta.airaPollN = 0;
+            log.info(`AIRA ${event.data.device.ieeeAddr}: joined, poll grace ${POLL_GRACE_MS / 1000}s`, NS);
         }
-        if (type === 'interviewCompleted') {
-            device.meta.airaPollN = 0;
+        if (event.type === 'deviceInterview' && event.data.status === 'successful') {
+            event.data.device.meta.airaPollN = 0;
             await sleep(POST_INTERVIEW_MS);
-            await statsPoll(device);
+            await statsPoll(event.data.device);
         }
     },
-    ota: {manufacturerCode: 0x131b, imageType: 0x0001},
+    ota: true,
     configure: async (device) => {
         // Bind and reporting are done by the firmware; extends with reporting:false do not bind.
         log.info(`AIRA ${device.ieeeAddr}: configure skip (firmware bind 0x0000:1)`, NS);
