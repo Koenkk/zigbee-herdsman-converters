@@ -91,7 +91,7 @@ describe("NoDieby ND-01", () => {
             {key: "led_brightness", value: 50, attribute: "ledBrightness", written: 50},
             {key: "siren_volume", value: 80, attribute: "sirenVolume", written: 80},
             {key: "sensitivity", value: "high", attribute: "sensitivity", written: 2},
-            {key: "alarm_duration", value: 200, attribute: "alarmDuration", written: 200},
+            {key: "alarm_duration", value: 600, attribute: "alarmDuration", written: 600},
             {key: "alarm_delay", value: 30, attribute: "alarmDelay", written: 30},
         ];
 
