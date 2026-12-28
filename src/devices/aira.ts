@@ -28,16 +28,16 @@ const POST_INTERVIEW_MS = 10000;
 const NO_Z2M_CONFIGURE = false;
 const READ_FAST = {timeout: 4000, disableRecovery: true};
 
-function isInterviewing(device) {
+function isInterviewing(device: any) {
     return Boolean(device?.interviewing || device?.interviewCompleted === false);
 }
 
-function pollGraceActive(device) {
+function pollGraceActive(device: any) {
     const t = device.meta?.airaJoinAt;
     return typeof t === 'number' && Date.now() - t < POLL_GRACE_MS;
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const manuSpecificAirCluster = {
     name: 'manuSpecificAir',
@@ -52,8 +52,8 @@ const manuSpecificAirCluster = {
 };
 
 /** modernExtend numeric: use fzConvert, not transform (otherwise assertNumber yields NaN). */
-function fzLqiMin(property) {
-    return (model, msg) => {
+function fzLqiMin(property: string) {
+    return (model: any, msg: any) => {
         if (!('presentValue' in msg.data)) return;
         const n = Number(msg.data.presentValue);
         if (!Number.isFinite(n) || n >= 255) return;
@@ -62,7 +62,7 @@ function fzLqiMin(property) {
 }
 
 function fzChildRssiMin() {
-    return (model, msg) => {
+    return (model: any, msg: any) => {
         if (!('presentValue' in msg.data)) return;
         const n = Number(msg.data.presentValue);
         if (!Number.isFinite(n) || n === 127) return;
@@ -72,7 +72,7 @@ function fzChildRssiMin() {
     };
 }
 
-function decodeZclCharString(raw) {
+function decodeZclCharString(raw: any) {
     if (raw == null) return '';
     if (typeof raw === 'string') return raw;
     if (Buffer.isBuffer(raw)) {
@@ -87,19 +87,19 @@ function decodeZclCharString(raw) {
 }
 
 /** ZCL invalid markers (0x8000 / 0xFFFF / 0) must not be published as numbers. */
-const fzTemperature = (model, msg) => {
+const fzTemperature = (model: any, msg: any) => {
     const v = Number(msg.data.measuredValue);
     if (!Number.isFinite(v) || v === -32768) return;
     return {temperature: v / 100};
 };
 
-const fzHumidity = (model, msg) => {
+const fzHumidity = (model: any, msg: any) => {
     const v = Number(msg.data.measuredValue);
     if (!Number.isFinite(v) || v === 65535) return;
     return {humidity: v / 100};
 };
 
-const fzCo2 = (model, msg) => {
+const fzCo2 = (model: any, msg: any) => {
     const v = Number(msg.data.measuredValue);
     if (!Number.isFinite(v) || v <= 0) return;
     return {co2: Math.round(v * 1000000)};
@@ -108,8 +108,8 @@ const fzCo2 = (model, msg) => {
 const linkStatsFromZigbee = {
     cluster: 'genAnalogInput',
     type: ['attributeReport', 'readResponse'],
-    convert: (model, msg) => {
-        const out = {};
+    convert: (model: any, msg: any) => {
+        const out: any = {};
         const count = Number(msg.data.presentValue);
         if (Number.isFinite(count)) out.child_count = count;
         const table = decodeZclCharString(msg.data.description);
@@ -118,7 +118,7 @@ const linkStatsFromZigbee = {
     },
 };
 
-async function readClusters(ep, device, clusters) {
+async function readClusters(ep: any, device: any, clusters: any[]) {
     for (const [cluster, attrs, opts] of clusters) {
         try {
             await ep.read(cluster, attrs, {...READ_FAST, ...opts});
@@ -132,7 +132,7 @@ async function readClusters(ep, device, clusters) {
     }
 }
 
-async function statsPoll(device) {
+async function statsPoll(device: any) {
     if (device.meta.airaPollBusy || isInterviewing(device)) {
         return;
     }
@@ -170,8 +170,6 @@ const definitions: DefinitionWithExtend[] = [{
     model: 'AIRA-CO2-Sensor',
     vendor: 'AIRA',
     description: 'CO2 sensor (SCD41) with Zigbee router and child link stats',
-    icon: 'https://raw.githubusercontent.com/Airalab-Rus/SCD41-ESP32C6-zigbee/main/homeassistant/device_icons/co2_sensor_transparent_512.png',
-    // Frontend icon: public URL (device_icons is a local-only folder).
     icon: 'https://raw.githubusercontent.com/Airalab-Rus/SCD41-ESP32C6-zigbee/main/homeassistant/device_icons/co2_sensor_transparent_512.png',
     extend: [
         m.deviceAddCustomCluster('manuSpecificAir', manuSpecificAirCluster),
