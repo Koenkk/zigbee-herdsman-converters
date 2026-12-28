@@ -4,6 +4,7 @@ import {definitions as acuityBrandsLighting} from "./acuity_brands_lighting";
 import {definitions as adeo} from "./adeo";
 import {definitions as adurosmart} from "./adurosmart";
 import {definitions as aeotec} from "./aeotec";
+import {definitions as aira} from "./aira";
 import {definitions as airam} from "./airam";
 import {definitions as airzoneAidoo} from "./airzone_aidoo";
 import {definitions as ajaxOnline} from "./ajax_online";
@@ -422,6 +423,7 @@ const definitions: DefinitionWithExtend[] = [
     ...adeo,
     ...adurosmart,
     ...aeotec,
+    ...aira,
     ...airam,
     ...airzoneAidoo,
     ...ajaxOnline,
