@@ -3,7 +3,7 @@ import * as tz from "../converters/toZigbee";
 import * as exposes from "../lib/exposes";
 import * as m from "../lib/modernExtend";
 import * as globalStore from "../lib/store";
-import type {DefinitionWithExtend, Fz, Tz} from "../lib/types";
+import type {DefinitionWithExtend, Fz, KeyValue, KeyValueAny, Tz} from "../lib/types";
 import * as utils from "../lib/utils";
 
 const e = exposes.presets;
@@ -117,23 +117,100 @@ export const fzLocal = {
 };
 
 const tzLocal = {
-    light_onoff_brightness: {
-        ...tz.light_onoff_brightness,
+    light_onoff_brightness_color: {
+        key: [...tz.light_onoff_brightness.key, ...tz.light_color_colortemp.key],
+        options: tz.light_color_colortemp.options,
         convertSet: async (entity, key, value, meta) => {
-            // OFF with a transition ends at level 1 and the light stays on, so dim to 1 first and turn off afterwards.
-            // https://github.com/Koenkk/zigbee2mqtt/issues/31956
-            const transition = utils.getTransition(entity, "brightness", meta);
-            const state = String(meta.message.state).toLowerCase();
-            if ((state === "off" || state === "toggle") && transition.time > 0 && meta.state.state === "ON") {
-                const payload = {level: 1, transtime: transition.time, optionsMask: 0, optionsOverride: 0};
+            // The white ring and RGB strip keep their own level, which only changes while lit. A color command lights a part at
+            // that level, so it is parked at 1 before the part goes off, otherwise the old color flashes at the next turn on.
+            const moveToLevel = async (level: number, transtime: number) => {
+                const payload = {level, transtime, optionsMask: 1, optionsOverride: 1};
                 await entity.command("genLevelCtrl", "moveToLevel", payload, utils.getOptions(meta.mapped, entity));
-                await utils.sleep(transition.time * 100);
+                // Commands sent too quickly after each other are dropped.
+                await utils.sleep(Math.max(transtime * 100, 250));
+            };
+
+            // Switching takes a while and would overwrite what a later message sets, so that one has to wait for it.
+            const switching = globalStore.getValue(entity, "switching");
+            if (switching) {
+                // Handed over, so the light is not turned on at the old brightness first.
+                if (meta.message.brightness !== undefined) globalStore.putValue(entity, "queuedBrightness", meta.message.brightness);
+                await switching;
+            }
+
+            const state = String(meta.message.state).toLowerCase();
+            // Turning off with a transition also needs this, it would end at level 1 with the light still on.
+            // https://github.com/Koenkk/zigbee2mqtt/issues/31956
+            if ((state === "off" || state === "toggle") && meta.state.state === "ON") {
+                const lastOn = globalStore.getValue(entity, "lastOn");
                 // The level stays at 1 after OFF, let the next ON restore the previous brightness.
                 globalStore.putValue(entity, "brightness", meta.state.brightness);
                 globalStore.putValue(entity, "turnedOffWithTransition", true);
-                return await tz.on_off.convertSet(entity, "state", "off", {...meta, message: {...meta.message, state: "off"}});
+                const transtime = utils.getTransition(entity, "brightness", meta).time;
+                if (transtime > 0) {
+                    await moveToLevel(1, transtime);
+                    // The light has been turned on again in the meantime.
+                    if (globalStore.getValue(entity, "lastOn") !== lastOn) return;
+                }
+                const offMessage = {...meta.message, state: "off"};
+                const off = (await tz.on_off.convertSet(entity, "state", "off", {...meta, message: offMessage})) as KeyValueAny | undefined;
+                // Without a transition park only after the off, so the dimming is not visible.
+                if (transtime === 0 && globalStore.getValue(entity, "lastOn") === lastOn) await moveToLevel(1, 0);
+                // The reported level 1 must not replace the brightness to turn on with.
+                return {state: {...off?.state, ...(meta.state.brightness !== undefined && {brightness: meta.state.brightness})}};
             }
-            return await tz.light_onoff_brightness.convertSet(entity, key, value, meta);
+
+            const isOn = meta.state.state === "ON";
+            const colorKey = tz.light_color_colortemp.key.find((k) => meta.message[k] !== undefined);
+            const setsLevel = tz.light_onoff_brightness.key.some((k) => meta.message[k] !== undefined);
+            // The white ring and RGB strip share one on/off state, the one that gets its color set while off is the one that turns on.
+            const switchesPart = isOn && colorKey !== undefined && (colorKey === "color") === (meta.state.color_mode === "color_temp");
+            if (state !== "off" && state !== "toggle" && (setsLevel || switchesPart)) {
+                globalStore.putValue(entity, "lastOn", meta.message);
+            }
+
+            if (!colorKey || state === "off" || (state === "toggle" && isOn)) {
+                return await tz.light_onoff_brightness.convertSet(entity, key, value, meta);
+            }
+
+            const setColor = async (message: KeyValue) =>
+                (await tz.light_color_colortemp.convertSet(entity, colorKey, message[colorKey], {...meta, message})) as KeyValueAny | undefined;
+            const setLevel = async (message: KeyValue) =>
+                (await tz.light_onoff_brightness.convertSet(entity, key, value, {...meta, message})) as KeyValueAny | undefined;
+
+            // A color command lights up a light that is off, turn it on properly to keep the state correct.
+            if (!switchesPart && isOn) {
+                const level = setsLevel ? await setLevel(meta.message) : undefined;
+                const color = await setColor(meta.message);
+                return {state: {...level?.state, ...color?.state}};
+            }
+
+            const switchPart = async () => {
+                if (switchesPart) {
+                    await tz.on_off.convertSet(entity, "state", "off", {...meta, message: {state: "off"}});
+                    await utils.sleep(250);
+                }
+                // Parks the part that is off now: the one switched away from, or one turned off elsewhere, e.g. by a remote.
+                await moveToLevel(1, 0);
+                const color = await setColor({...meta.message, transition: 0});
+                // Both parts have their own level, so always set it.
+                const brightness = meta.message.brightness_percent === undefined ? (meta.state.brightness ?? 254) : undefined;
+                const queued = globalStore.getValue(entity, "queuedBrightness");
+                const level = await setLevel({brightness, ...meta.message, state: "on", ...(queued !== undefined && {brightness: queued})});
+                return {state: {...color?.state, ...level?.state}};
+            };
+            globalStore.clearValue(entity, "queuedBrightness");
+            const switched = switchPart();
+            globalStore.putValue(
+                entity,
+                "switching",
+                switched.catch(() => {}).then(() => globalStore.clearValue(entity, "switching")),
+            );
+            return await switched;
+        },
+        convertGet: async (entity, key, meta) => {
+            const converter = tz.light_color_colortemp.key.includes(key) ? tz.light_color_colortemp : tz.light_onoff_brightness;
+            await converter.convertGet(entity, key, meta);
         },
     } satisfies Tz.Converter,
 };
@@ -382,8 +459,13 @@ export const definitions: DefinitionWithExtend[] = [
         model: "EBF_RGB_Zm",
         vendor: "AwoX",
         description: "LED with adjustable color temp on main ring; extra RGB strip for full colors.",
-        toZigbee: [tzLocal.light_onoff_brightness],
+        version: "0.0.1",
+        toZigbee: [tzLocal.light_onoff_brightness_color],
         extend: [m.light({colorTemp: {range: [153, 370]}, color: {modes: ["xy", "hs"]}}), m.commandsOnOff()],
+        configure: async (device) => {
+            // Enable execute_if_off, the color is set while the light is off.
+            await device.getEndpoint(1).write("lightingColorCtrl", {options: 1});
+        },
         whiteLabel: [
             {vendor: "EGLO", model: "900566"},
             {vendor: "EGLO", model: "901463"},
