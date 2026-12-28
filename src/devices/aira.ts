@@ -13,7 +13,7 @@ import * as m from '../lib/modernExtend';
 import {access, presets as e} from '../lib/exposes';
 import {Zcl} from 'zigbee-herdsman';
 import {logger} from '../lib/logger';
-import {DefinitionWithExtend} from '../lib/types';
+import type {DefinitionWithExtend} from '../lib/types';
 
 const NS = 'zhc:aira';
 const log = logger;
@@ -164,7 +164,7 @@ async function statsPoll(device: any) {
     }
 }
 
-const definitions: DefinitionWithExtend[] = [{
+export const definitions: DefinitionWithExtend[] = [{
     fingerprint: [{modelID: 'CO₂ sensor', manufacturerName: 'AIRA'}],
     zigbeeModel: ['CO₂ sensor'],
     model: 'AIRA-CO2-Sensor',
@@ -248,5 +248,3 @@ const definitions: DefinitionWithExtend[] = [{
         log.info(`AIRA ${device.ieeeAddr}: configure skip (firmware bind 0x0000:1)`, NS);
     },
 }];
-
-export default definitions;
