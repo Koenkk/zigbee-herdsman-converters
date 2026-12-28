@@ -126,17 +126,27 @@ const tzLocal = {
             const transition = utils.getTransition(entity, "brightness", meta);
             const state = String(meta.message.state).toLowerCase();
             if ((state === "off" || state === "toggle") && transition.time > 0 && meta.state.state === "ON") {
-                const payload = {level: 1, transtime: transition.time, optionsMask: 0, optionsOverride: 0};
-                await entity.command("genLevelCtrl", "moveToLevel", payload, utils.getOptions(meta.mapped, entity));
-                await utils.sleep(transition.time * 100);
+                const lastOn = globalStore.getValue(entity, "lastOn");
                 // The level stays at 1 after OFF, let the next ON restore the previous brightness.
                 globalStore.putValue(entity, "brightness", meta.state.brightness);
                 globalStore.putValue(entity, "turnedOffWithTransition", true);
+                const payload = {level: 1, transtime: transition.time, optionsMask: 0, optionsOverride: 0};
+                await entity.command("genLevelCtrl", "moveToLevel", payload, utils.getOptions(meta.mapped, entity));
+                await utils.sleep(transition.time * 100);
+                // The light has been turned on again in the meantime.
+                if (globalStore.getValue(entity, "lastOn") !== lastOn) return;
                 return await tz.on_off.convertSet(entity, "state", "off", {...meta, message: {...meta.message, state: "off"}});
             }
 
             const isOn = meta.state.state === "ON";
             const colorKey = tz.light_color_colortemp.key.find((k) => meta.message[k] !== undefined);
+            const setsLevel = tz.light_onoff_brightness.key.some((k) => meta.message[k] !== undefined);
+            // The white ring and RGB strip share one on/off state, the one that gets its color set while off is the one that turns on.
+            const switchesPart = isOn && colorKey !== undefined && (colorKey === "color") === (meta.state.color_mode === "color_temp");
+            if (state !== "off" && state !== "toggle" && (setsLevel || switchesPart)) {
+                globalStore.putValue(entity, "lastOn", meta.message);
+            }
+
             if (!colorKey || state === "off" || (state === "toggle" && isOn)) {
                 return await tz.light_onoff_brightness.convertSet(entity, key, value, meta);
             }
@@ -145,11 +155,9 @@ const tzLocal = {
                 (await tz.light_color_colortemp.convertSet(entity, colorKey, meta.message[colorKey], meta)) as KeyValueAny | undefined;
             const setLevel = async (message: KeyValue) =>
                 (await tz.light_onoff_brightness.convertSet(entity, key, value, {...meta, message})) as KeyValueAny | undefined;
-            const setsLevel = tz.light_onoff_brightness.key.some((k) => meta.message[k] !== undefined);
-            // The white ring and RGB strip share one on/off state, the one that gets its color set while off is the one that turns on.
-            const switchesPart = isOn && (colorKey === "color") === (meta.state.color_mode === "color_temp");
 
-            if (!switchesPart && (isOn || !setsLevel)) {
+            // A color command lights up a light that is off, turn it on properly to keep the state correct.
+            if (!switchesPart && isOn) {
                 const level = setsLevel ? await setLevel(meta.message) : undefined;
                 const color = await setColor();
                 return {state: {...level?.state, ...color?.state}};
