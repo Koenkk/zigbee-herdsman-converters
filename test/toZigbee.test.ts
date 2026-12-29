@@ -1,4 +1,5 @@
 import {beforeEach, describe, expect, test, vi} from "vitest";
+import {Group} from "zigbee-herdsman/dist/controller/model";
 import * as zhc from "../src";
 import type {KeyValue, Tz} from "../src/lib/types";
 import {mockDevice} from "./utils";
@@ -709,6 +710,19 @@ describe("toZigbee converters", () => {
 
             expect(device.endpoints[0].write).toHaveBeenCalledWith("hvacThermostat", {acLouverPosition: expected});
             expect(result).toStrictEqual({state: {ac_louver_position: value}});
+        });
+    });
+
+    describe("zcl_command", () => {
+        test("should send a cluster-specific command to a group", async () => {
+            const group = Group.create(1);
+            vi.spyOn(group, "command").mockResolvedValue(undefined);
+            const payload = {groupid: 1, sceneid: 4};
+            const options = {srcEndpoint: 2};
+
+            await zhc.toZigbee.zcl_command.convertSet(group, "zclcommand", {cluster: "genScenes", command: "recall", payload, options}, null);
+
+            expect(group.command).toHaveBeenCalledWith("genScenes", "recall", payload, options);
         });
     });
 });

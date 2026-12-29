@@ -265,22 +265,23 @@ export const zcl_command: Tz.Converter = {
     key: ["zclcommand"],
     convertSet: async (entity, key, value, meta) => {
         utils.assertObject(value, key);
-        const payload = value.payload != null ? value.payload : {};
-        utils.assertEndpoint(entity);
-        await entity.zclCommand(
-            value.cluster,
-            value.command,
-            payload,
-            value.options ?? {},
-            value.log_payload ?? {},
-            value.check_status ?? false,
-            value.frametype ?? Zcl.FrameType.SPECIFIC,
-        );
+        const payload = value.payload ?? {};
+        const options = value.options ?? {};
+        const frameType = value.frametype ?? Zcl.FrameType.SPECIFIC;
+        if (utils.isGroup(entity)) {
+            if (frameType !== Zcl.FrameType.SPECIFIC) {
+                throw new Error("Groups require a cluster-specific ZCL frame");
+            }
+            await entity.command(value.cluster, value.command, payload, options);
+        } else {
+            await entity.zclCommand(value.cluster, value.command, payload, options, value.log_payload ?? {}, value.check_status ?? false, frameType);
+        }
         if (value.logging ?? false) {
             logger.info(`Invoked ZCL command ${value.cluster}.${value.command} with payload '${JSON.stringify(payload)}'`, NS);
         }
     },
 };
+
 export const arm_mode: Tz.Converter = {
     key: ["arm_mode"],
     convertSet: async (entity, key, value, meta) => {
