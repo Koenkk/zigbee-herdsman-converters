@@ -7,6 +7,6 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZB250",
         vendor: "Micro Matic Norge AS",
         description: "Zigbee dimmer for LED",
-        extend: [m.light({configureReporting: true}), m.electricityMeter()],
+        extend: [m.light({configureReporting: true}), m.electricityMeter({voltage: {min: 60}})],
     },
 ];
