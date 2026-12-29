@@ -1543,7 +1543,9 @@ const tzLocal = {
                 const {message} = meta;
                 const wantedState = message.state != null ? (typeof message.state === "string" ? message.state.toLowerCase() : null) : undefined;
                 newMeta = {...meta}; // Clone meta to avoid modifying the original
-                if (wantedState === "off") {
+                // Zbeacon ignores on shortly after a plain off, https://github.com/Koenkk/zigbee2mqtt/issues/34137
+                const isZbeacon = (utils.isGroup(entity) ? entity.members : [entity]).some((e) => e.getDevice().manufacturerName === "Zbeacon");
+                if (wantedState === "off" && !isZbeacon) {
                     // Erase transition because that way we get actual instant turn off
                     newMeta.message = {state: "OFF"};
                 } else {
