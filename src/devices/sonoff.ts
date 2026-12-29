@@ -12454,7 +12454,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_yesterday",
                 label: "Energy yesterday",
-                homeassistant: {name: "Energy yesterday"},
+                homeassistant: {name: "Energy yesterday", stateClass: null},
                 cluster: "customClusterEwelink",
                 attribute: "energyYesterday",
                 description: "Electricity consumption for the yesterday",
@@ -12597,7 +12597,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_yesterday",
                 label: "Energy yesterday",
-                homeassistant: {name: "Energy yesterday"},
+                homeassistant: {name: "Energy yesterday", stateClass: null},
                 cluster: "customClusterEwelink",
                 attribute: "energyYesterday",
                 description: "Electricity consumption for the yesterday",
@@ -14183,7 +14183,7 @@ export const definitions: DefinitionWithExtend[] = [
             ),
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_yesterday",
-                homeassistant: {name: "Energy yesterday"},
+                homeassistant: {name: "Energy yesterday", stateClass: null},
                 cluster: "customClusterEwelink",
                 attribute: "energyYesterday",
                 description: "Electricity consumption for the yesterday",
@@ -15371,7 +15371,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_yesterday",
-                homeassistant: {name: "Energy yesterday"},
+                homeassistant: {name: "Energy yesterday", stateClass: null},
                 cluster: "customClusterEwelink",
                 attribute: "energyYesterday",
                 description: "Electricity consumption for the yesterday",
