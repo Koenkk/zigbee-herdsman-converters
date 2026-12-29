@@ -1011,9 +1011,6 @@ export const definitions: DefinitionWithExtend[] = [
         model: "WISZB-137",
         vendor: "Develco",
         description: "Vibration sensor",
-        fromZigbee: [fz.ias_vibration_alarm_1],
-        toZigbee: [],
-        exposes: [e.battery_low(), e.vibration(), e.tamper()],
         endpoint: (device) => {
             return {default: 38};
         },
@@ -1028,6 +1025,29 @@ export const definitions: DefinitionWithExtend[] = [
                 lowStatus: false,
                 voltageReporting: true,
                 percentageReporting: false,
+            }),
+            m.iasZoneAlarm({
+                zoneType: "vibration",
+                zoneAttributes: ["alarm_2", "tamper", "battery_low"],
+                manufacturerZoneAttributes: [
+                    {
+                        bit: 0,
+                        name: "movement",
+                        valueOn: true,
+                        valueOff: false,
+                        description: "Indicates whether the device detected movement",
+                    },
+                ],
+            }),
+            m.numeric({
+                name: "sensitivity",
+                cluster: "ssIasZone",
+                attribute: "currentZoneSensitivityLevel",
+                description: "Vibration sensitivity level. Shake the device right before changing this.",
+                valueMin: 1,
+                valueMax: 15,
+                valueStep: 1,
+                entityCategory: "config",
             }),
         ],
     },
