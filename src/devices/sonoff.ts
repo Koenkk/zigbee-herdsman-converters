@@ -10816,6 +10816,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "SNZB-01P",
         vendor: "SONOFF",
         description: "Wireless button",
+        version: "0.0.1",
         extend: [
             ewelinkAction(),
             m.battery({
@@ -10824,6 +10825,7 @@ export const definitions: DefinitionWithExtend[] = [
                 voltageReporting: true,
                 voltageReportingConfig: {min: 3600, max: 7200, change: 0},
             }),
+            m.forcePowerSource({powerSource: "Battery"}),
         ],
         ota: true,
     },
