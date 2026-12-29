@@ -1,4 +1,5 @@
 import type {TClusterAttributeKeys} from "zigbee-herdsman/dist/zspec/zcl/definition/clusters-types";
+import {ColorMode} from "./constants";
 import {logger} from "./logger";
 import type {Tz, Zh} from "./types";
 import * as utils from "./utils";
@@ -11,6 +12,21 @@ export async function readColorCapabilities(endpoint: Zh.Endpoint) {
 
 export async function readColorTempMinMax(endpoint: Zh.Endpoint) {
     await endpoint.read("lightingColorCtrl", ["colorTempPhysicalMin", "colorTempPhysicalMax"]);
+}
+
+export async function readColorState(endpoint: Zh.Endpoint) {
+    const result = await endpoint.read("lightingColorCtrl", ["colorMode"]);
+    switch (result?.colorMode) {
+        case ColorMode.HS:
+            await endpoint.read("lightingColorCtrl", ["currentHue", "currentSaturation"]);
+            break;
+        case ColorMode.XY:
+            await endpoint.read("lightingColorCtrl", ["currentX", "currentY"]);
+            break;
+        case ColorMode.ColorTemp:
+            await endpoint.read("lightingColorCtrl", ["colorTemperature"]);
+            break;
+    }
 }
 
 export function readColorAttributes(
@@ -110,6 +126,12 @@ export async function configure(device: Zh.Device, coordinatorEndpoint: Zh.Endpo
             }
         } catch {
             /* Fails for some, e.g. https://github.com/Koenkk/zigbee2mqtt/issues/5717 */
+        }
+
+        try {
+            await readColorState(endpoint);
+        } catch {
+            /* Fails for some devices that do not support reading colorMode or color state */
         }
     }
 }
