@@ -462,7 +462,7 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.batteryVoltage(endpoint);
         },
     },
- {
+    {
         zigbeeModel: ["CLZ-3371-C"],
         model: "CLZ-3371-C",
         vendor: "Centralite",
