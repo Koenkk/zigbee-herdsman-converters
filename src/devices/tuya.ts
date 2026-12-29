@@ -28167,7 +28167,11 @@ export const definitions: DefinitionWithExtend[] = [
             e.current(),
             e.energy(),
             e.numeric("energy_today", ea.STATE).withUnit("kWh").withDescription("Energy consumed today"),
-            e.numeric("energy_yesterday", ea.STATE).withUnit("kWh").withDescription("Energy consumed yesterday"),
+            e
+                .numeric("energy_yesterday", ea.STATE)
+                .withUnit("kWh")
+                .withDescription("Energy consumed yesterday")
+                .withHomeAssistant({stateClass: null}),
             e
                 .enum("device_mode_type", ea.STATE, ["four", "six", "switch"])
                 .withDescription("Indicates the actual pilot wire mode of the thermostat")
@@ -28276,7 +28280,11 @@ export const definitions: DefinitionWithExtend[] = [
             e.current(),
             e.energy(),
             e.numeric("energy_today", ea.STATE).withUnit("kWh").withDescription("Energy consumed today"),
-            e.numeric("energy_yesterday", ea.STATE).withUnit("kWh").withDescription("Energy consumed yesterday"),
+            e
+                .numeric("energy_yesterday", ea.STATE)
+                .withUnit("kWh")
+                .withDescription("Energy consumed yesterday")
+                .withHomeAssistant({stateClass: null}),
             e.binary("device_mode_type", ea.STATE_SET, "ON", "OFF").withDescription("Set pilot wire mode to 6 modes (includes comfort 1 & 2)."),
         ],
         meta: {
