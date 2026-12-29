@@ -123,11 +123,19 @@ const tzLocal = {
         convertSet: async (entity, key, value, meta) => {
             // The white ring and RGB strip keep their own level, which only changes while lit. A color command lights a part at
             // that level, so it is parked at 1 before the part goes off, otherwise the old color flashes at the next turn on.
+            // Remembered per bulb, so turning on does not have to park again. This also holds between a group and its members.
+            const bulbs = utils.isGroup(entity) ? entity.members : [entity];
+            const setParked = (parked: boolean | "pending") => {
+                for (const bulb of bulbs) globalStore.putValue(bulb, "parked", parked);
+            };
             const moveToLevel = async (level: number, transtime: number) => {
                 const payload = {level, transtime, optionsMask: 1, optionsOverride: 1};
+                const start = Date.now();
                 await entity.command("genLevelCtrl", "moveToLevel", payload, utils.getOptions(meta.mapped, entity));
-                // Commands sent too quickly after each other are dropped.
-                await utils.sleep(Math.max(transtime * 100, 250));
+                // Commands sent too quickly after each other are dropped. A group command resolves only after the adapter's pause,
+                // the transition already runs by then; waiting all of it again leaves the light lingering at level 1.
+                const elapsed = transtime > 0 && utils.isGroup(entity) ? Math.min(Date.now() - start, 500) : 0;
+                await utils.sleep(Math.max(Math.max(transtime * 100 + 100, 250) - elapsed, 0));
             };
 
             // Switching takes a while and would overwrite what a later message sets, so that one has to wait for it.
@@ -146,6 +154,8 @@ const tzLocal = {
                 // The level stays at 1 after OFF, let the next ON restore the previous brightness.
                 globalStore.putValue(entity, "brightness", meta.state.brightness);
                 globalStore.putValue(entity, "turnedOffWithTransition", true);
+                // Cleared by a message turning a bulb on meanwhile, also one sent to its group or to a single member.
+                setParked("pending");
                 const transtime = utils.getTransition(entity, "brightness", meta).time;
                 if (transtime > 0) {
                     await moveToLevel(1, transtime);
@@ -156,6 +166,9 @@ const tzLocal = {
                 const off = (await tz.on_off.convertSet(entity, "state", "off", {...meta, message: offMessage})) as KeyValueAny | undefined;
                 // Without a transition park only after the off, so the dimming is not visible.
                 if (transtime === 0 && globalStore.getValue(entity, "lastOn") === lastOn) await moveToLevel(1, 0);
+                for (const bulb of bulbs) {
+                    if (globalStore.getValue(bulb, "parked") === "pending") globalStore.putValue(bulb, "parked", true);
+                }
                 // The reported level 1 must not replace the brightness to turn on with.
                 return {state: {...off?.state, ...(meta.state.brightness !== undefined && {brightness: meta.state.brightness})}};
             }
@@ -168,6 +181,8 @@ const tzLocal = {
             if (state !== "off" && state !== "toggle" && (setsLevel || switchesPart)) {
                 globalStore.putValue(entity, "lastOn", meta.message);
             }
+            const parked = bulbs.every((bulb) => globalStore.getValue(bulb, "parked") === true);
+            if (state !== "off") setParked(false);
 
             if (!colorKey || state === "off" || (state === "toggle" && isOn)) {
                 return await tz.light_onoff_brightness.convertSet(entity, key, value, meta);
@@ -190,8 +205,9 @@ const tzLocal = {
                     await tz.on_off.convertSet(entity, "state", "off", {...meta, message: {state: "off"}});
                     await utils.sleep(250);
                 }
-                // Parks the part that is off now: the one switched away from, or one turned off elsewhere, e.g. by a remote.
-                await moveToLevel(1, 0);
+                // Parks the part that is off now: the one switched away from, or one this converter did not park. A level changed
+                // later by e.g. a remote goes unnoticed, the old color can then flash once.
+                if (switchesPart || !parked) await moveToLevel(1, 0);
                 const color = await setColor({...meta.message, transition: 0});
                 // Both parts have their own level, so always set it.
                 const brightness = meta.message.brightness_percent === undefined ? (meta.state.brightness ?? 254) : undefined;
@@ -459,12 +475,15 @@ export const definitions: DefinitionWithExtend[] = [
         model: "EBF_RGB_Zm",
         vendor: "AwoX",
         description: "LED with adjustable color temp on main ring; extra RGB strip for full colors.",
-        version: "0.0.1",
+        version: "0.0.2",
         toZigbee: [tzLocal.light_onoff_brightness_color],
         extend: [m.light({colorTemp: {range: [153, 370]}, color: {modes: ["xy", "hs"]}}), m.commandsOnOff()],
         configure: async (device) => {
+            const endpoint = device.getEndpoint(1);
             // Enable execute_if_off, the color is set while the light is off.
-            await device.getEndpoint(1).write("lightingColorCtrl", {options: 1});
+            await endpoint.write("lightingColorCtrl", {options: 1});
+            // Any other value makes the firmware overwrite the color temperature on every level change.
+            await endpoint.write("genLevelCtrl", {options: 0});
         },
         whiteLabel: [
             {vendor: "EGLO", model: "900566"},
