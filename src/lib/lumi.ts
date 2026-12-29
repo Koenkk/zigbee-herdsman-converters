@@ -6113,10 +6113,8 @@ const W600_MANUAL_CUSTOM_PRESET_SUPPRESSION_UNTIL_STORE_KEY = "w600ManualCustomP
 const W600_WEEKLY_SCHEDULE_DRAFT_STORE_KEY = "w600WeeklyScheduleDraft";
 const W600_WEEKLY_SCHEDULE_OTA_STAGE_STORE_KEY = "w600WeeklyScheduleOtaStage";
 const W600_WEEKLY_SCHEDULE_UPLOAD_STATE_STORE_KEY = "w600WeeklyScheduleUploadState";
-const W600_HEARTBEAT_LAST_RECEIVED_STORE_KEY = "w600HeartbeatLastReceived";
 const W600_MANUAL_CUSTOM_PRESET_SUPPRESSION_MS = 15_000;
 const W600_WEEKLY_SCHEDULE_OTA_STAGE_TTL_MS = 5 * 60 * 1000;
-const W600_HEARTBEAT_MAX_AGE_MS = 23.5 * 60 * 60 * 1000;
 const W600_WEEKLY_SCHEDULE_UPLOAD_TIMEOUTS = new Map<string, NodeJS.Timeout>();
 const W600_SENSOR_BINDING_MARKER = Buffer.from([0x00, 0x01, 0x00, 0x55]);
 const W600_EXTERNAL_TEMP_SENSOR_DESCRIPTOR = Buffer.from([
@@ -6611,13 +6609,11 @@ function writeW600ExternalSensorSample(entity: Zh.Endpoint, channel: W600Externa
 
 function createW600Heartbeat(): ModernExtend {
     return {
-        // The W600 often doesn't report the heartbeat by itself, but it does answer a read.
+        // Heartbeat is often not reported by the device itself, but can be read.
         ...modernExtend.poll({
             key: "w600_heartbeat",
-            defaultIntervalSeconds: 60 * 60,
+            defaultIntervalSeconds: 6 * 60 * 60,
             poll: async (device) => {
-                const lastReceived = globalStore.getValue(device, W600_HEARTBEAT_LAST_RECEIVED_STORE_KEY, 0) as number;
-                if (Date.now() - lastReceived < W600_HEARTBEAT_MAX_AGE_MS) return;
                 await readW600LumiAttribute(device.getEndpoint(1), W600_ATTR_HEARTBEAT);
             },
         }),
@@ -6640,8 +6636,6 @@ function createW600Heartbeat(): ModernExtend {
                     if (!Buffer.isBuffer(value)) {
                         return;
                     }
-
-                    globalStore.putValue(msg.device, W600_HEARTBEAT_LAST_RECEIVED_STORE_KEY, Date.now());
 
                     const heartbeat = decodeW600Heartbeat(value);
                     const result: KeyValue = {};
