@@ -71,4 +71,15 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.activePower(endpoint);
         },
     },
+    {
+        zigbeeModel: [" NLIB - 2wire Light switch\u0000\u0000\u0000\u0000\u0000"],
+        model: "K4006C",
+        vendor: "BTicino",
+        description: "Living Now wired switch without neutral",
+        ota: true,
+        extend: [legrandExtend.addLegrandDevicesCluster(), m.identify(), m.light({brightness: false, configureReporting: true}), m.commandsOnOff()],
+        fromZigbee: [fzLegrand.cluster_fc01],
+        toZigbee: [tzLegrand.led_mode],
+        exposes: [eLegrand.ledInDark(), eLegrand.ledIfOn()],
+    },
 ];

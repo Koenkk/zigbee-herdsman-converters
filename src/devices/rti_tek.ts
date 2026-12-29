@@ -122,7 +122,7 @@ function normalizeProductName(value: unknown): string {
 }
 
 function isSth2z(device: Zh.Device | undefined): boolean {
-    return device?.meta?.[productNameMetaKey] === "STH2Z";
+    return device?.modelID === "STH2Z" || device?.meta?.[productNameMetaKey] === "STH2Z";
 }
 
 function setProductName(device: Zh.Device | undefined, productName: string) {
@@ -1165,10 +1165,11 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
-        zigbeeModel: ["STHZB"],
+        zigbeeModel: ["STHZB", "STH2Z"],
         model: "STHZB",
         vendor: "Rti-Tek",
         description: "Temperature and humidity sensor",
+        whiteLabel: [{model: "STH2Z", fingerprint: [{modelID: "STH2Z"}]}],
         ota: true,
         // Zigbee2MQTT consumes this OTA policy even though the local converter type has not exposed it yet.
         meta: {

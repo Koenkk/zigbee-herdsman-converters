@@ -7374,4 +7374,16 @@ export const definitions: DefinitionWithExtend[] = [
         description: "LED strip T2",
         extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), lumi.lumiModernExtend.lumiZigbeeOTA()],
     },
+    {
+        zigbeeModel: ["lumi.models.4447_14469"],
+        model: "CD-M15D",
+        vendor: "Aqara",
+        description: "Curtain controller C100",
+        extend: [
+            lumi.modernExtend.addManuSpecificLumiCluster(),
+            m.windowCovering({controls: ["lift"], coverMode: true}),
+            m.identify(),
+            lumi.lumiModernExtend.lumiZigbeeOTA(),
+        ],
+    },
 ];

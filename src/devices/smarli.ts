@@ -1,8 +1,36 @@
 import {Zcl} from "zigbee-herdsman";
+import * as fz from "../converters/fromZigbee";
+import * as exposes from "../lib/exposes";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
+import * as globalStore from "../lib/store";
 import * as sunricher from "../lib/sunricher";
-import type {DefinitionWithExtend} from "../lib/types";
+import type {DefinitionWithExtend, Fz, KeyValueAny} from "../lib/types";
+
+const e = exposes.presets;
+const ea = exposes.access;
+
+const fzLocal = {
+    // Device doesn't report whether it is moving, derive it from position/tilt changes.
+    cover_moving: {
+        cluster: "closuresWindowCovering",
+        type: ["attributeReport"],
+        convert: (model, msg, publish, options, meta) => {
+            const current = fz.cover_position_tilt.convert(model, msg, publish, options, meta) as KeyValueAny;
+            const delta = current.position - Number(meta.state.position) || current.tilt - Number(meta.state.tilt);
+            if (!delta) return;
+
+            // Reports can be delayed by up to 2.3 seconds while moving.
+            clearTimeout(globalStore.getValue(msg.device, "moving_timer"));
+            globalStore.putValue(
+                msg.device,
+                "moving_timer",
+                setTimeout(() => publish({moving: "STOP"}), 3000),
+            );
+            return {moving: delta > 0 ? "UP" : "DOWN"};
+        },
+    } satisfies Fz.Converter<"closuresWindowCovering", undefined, ["attributeReport"]>,
+};
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -53,6 +81,8 @@ export const definitions: DefinitionWithExtend[] = [
             sunricher.extend.motorControl(),
             m.identify(),
         ],
+        fromZigbee: [fzLocal.cover_moving],
+        exposes: [e.enum("moving", ea.STATE, ["UP", "STOP", "DOWN"]).withHomeAssistant({enabledByDefault: false})],
         meta: {
             coverPositionTiltDisableReport: true,
         },

@@ -24,6 +24,21 @@ interface EasyiotDoorLock {
     commandResponses: Record<string, never>;
 }
 
+interface EasyiotCustomClusterDoorLock {
+    attributes: never;
+    commands: never;
+    commandResponses: {
+        operationEventNotification: {
+            opereventsrc: number;
+            opereventcode: number;
+            userid: number;
+            pin: number;
+            zigbeelocaltime: number;
+            data?: string;
+        };
+    };
+}
+
 interface EasyiotGenOnOff {
     attributes: {childLock: boolean; switchMode: boolean};
     commands: never;
@@ -444,6 +459,32 @@ const fzLocal = {
             }
         },
     } satisfies Fz.Converter<"occupancySensing", undefined, ["attributeReport", "readResponse"]>,
+
+    easyiot_zl01_operation_event: {
+        cluster: "customClusterDoorLock",
+        type: "commandOperationEventNotification",
+        convert: (model, msg, publish, options, meta) => {
+            const sourceLookup: KeyValueAny = {
+                1: "admin_password",
+                2: "normal_password",
+                3: "ephemeral_pin",
+                4: "card",
+                5: "fingerprint",
+                128: "too_many_errors",
+            };
+            const eventCodeLookup: KeyValueAny = {
+                2: "unlock",
+            };
+            const source = msg.data.opereventsrc;
+
+            return {
+                action: eventCodeLookup[msg.data.opereventcode] ?? "unknown",
+                action_user: msg.data.userid,
+                action_source: source,
+                action_source_name: sourceLookup[source] ?? "unknown",
+            };
+        },
+    } satisfies Fz.Converter<"customClusterDoorLock", EasyiotCustomClusterDoorLock, "commandOperationEventNotification">,
 
     easyiot_action: {
         cluster: "genOnOff",
@@ -945,8 +986,8 @@ const tzLocal = {
             if (typeof payload.end_time !== "number") {
                 throw new Error("end_time must be a number (UNIX timestamp in seconds)");
             }
-            if (typeof payload.userid !== "number") {
-                throw new Error("userid must be a number (0-65535)");
+            if (typeof payload.userid !== "number" || !Number.isInteger(payload.userid) || payload.userid < 1 || payload.userid > 20) {
+                throw new Error("userid must be an integer between 1 and 20");
             }
             if (typeof payload.valid_times !== "number") {
                 throw new Error("valid_times must be a number (0-255)");
@@ -955,15 +996,20 @@ const tzLocal = {
                 throw new Error("pincode must be a string");
             }
 
+            const timezone = payload.timezone ?? 0;
+            if (typeof timezone !== "number" || !Number.isFinite(timezone) || timezone < -12 || timezone > 14) {
+                throw new Error("timezone must be a number between -12 and 14 (offset in hours from UTC)");
+            }
+            const timezoneOffsetSeconds = Math.round(timezone * 3600);
+
             logger.debug(
-                `Adding ephemeral pin - startTime: ${payload.start_time}, endTime: ${payload.end_time}, userid: ${payload.userid}, validTimes: ${payload.valid_times}, pincode: ${payload.pincode}`,
+                `Adding ephemeral pin - startTime: ${payload.start_time}, endTime: ${payload.end_time}, timezone: ${timezone}, userid: ${payload.userid}, validTimes: ${payload.valid_times}, pincode: ${payload.pincode}`,
                 NS,
             );
 
             // Convert UNIX timestamps to Zigbee 2000-based local time seconds
-            // Use UTC (offset 0) as default timezone for temporary passwords
-            const startTimeZigbee = utcToDeviceLocal2000Seconds(payload.start_time, 0);
-            const endTimeZigbee = utcToDeviceLocal2000Seconds(payload.end_time, 0);
+            const startTimeZigbee = utcToDeviceLocal2000Seconds(payload.start_time, timezoneOffsetSeconds);
+            const endTimeZigbee = utcToDeviceLocal2000Seconds(payload.end_time, timezoneOffsetSeconds);
 
             // Convert pincode string to buffer
             const pincodeBuffer = Buffer.from(payload.pincode, "utf-8");
@@ -980,6 +1026,59 @@ const tzLocal = {
             });
         },
     } satisfies Tz.Converter,
+    easyiot_zl01_add_card: {
+        key: ["card_code"],
+        convertSet: async (entity, key, value, meta) => {
+            assertObject(value, "card_code requires an object with start_time, end_time, userid, valid_times, and card_number");
+            const payload = value as KeyValueAny;
+
+            if (typeof payload.start_time !== "number") {
+                throw new Error("start_time must be a number (UNIX timestamp in seconds)");
+            }
+            if (typeof payload.end_time !== "number") {
+                throw new Error("end_time must be a number (UNIX timestamp in seconds)");
+            }
+            if (typeof payload.userid !== "number" || !Number.isInteger(payload.userid) || payload.userid < 501 || payload.userid > 520) {
+                throw new Error("userid must be an integer between 501 and 520");
+            }
+            if (typeof payload.valid_times !== "number") {
+                throw new Error("valid_times must be a number (0-255)");
+            }
+            if (typeof payload.card_number !== "string") {
+                throw new Error("card_number must be a 4-byte hexadecimal string");
+            }
+            const cardNumber = payload.card_number.trim().replace(/^0x/i, "");
+            if (!/^[0-9a-fA-F]{8}$/.test(cardNumber)) {
+                throw new Error("card_number must be an 8-character hexadecimal string (4 bytes)");
+            }
+
+            const timezone = payload.timezone ?? 0;
+            if (typeof timezone !== "number" || !Number.isFinite(timezone) || timezone < -12 || timezone > 14) {
+                throw new Error("timezone must be a number between -12 and 14 (offset in hours from UTC)");
+            }
+            const timezoneOffsetSeconds = Math.round(timezone * 3600);
+
+            logger.debug(
+                `Adding card - startTime: ${payload.start_time}, endTime: ${payload.end_time}, timezone: ${timezone}, userid: ${payload.userid}, validTimes: ${payload.valid_times}, cardNumber: ${cardNumber}`,
+                NS,
+            );
+
+            const startTimeZigbee = utcToDeviceLocal2000Seconds(payload.start_time, timezoneOffsetSeconds);
+            const endTimeZigbee = utcToDeviceLocal2000Seconds(payload.end_time, timezoneOffsetSeconds);
+            const cardBuffer = Buffer.from(cardNumber, "hex");
+
+            const commandPayload: EasyiotDoorLock["commands"]["setEphemeralPin"] = {
+                startTime: startTimeZigbee,
+                endTime: endTimeZigbee,
+                userid: payload.userid,
+                validTimes: payload.valid_times,
+                pincodevalue: cardBuffer,
+            };
+            await entity.command<"closuresDoorLock", "setEphemeralPin", EasyiotDoorLock>("closuresDoorLock", "setEphemeralPin", commandPayload, {
+                disableDefaultResponse: true,
+            });
+        },
+    } satisfies Tz.Converter,
     easyiot_zl01_clear_ephemeral_pin: {
         key: ["ephemeral_clear_pin_code"],
         convertSet: async (entity, key, value, meta) => {
@@ -987,8 +1086,8 @@ const tzLocal = {
             const payload = value as KeyValueAny;
 
             // Validate required parameter
-            if (typeof payload.userid !== "number") {
-                throw new Error("userid must be a number (0-65535)");
+            if (typeof payload.userid !== "number" || !Number.isInteger(payload.userid) || payload.userid < 1 || payload.userid > 20) {
+                throw new Error("userid must be an integer between 1 and 20");
             }
 
             await entity.command<"closuresDoorLock", "clearEphemeralPin", EasyiotDoorLock>(
@@ -1613,11 +1712,12 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZB-ZL01",
         vendor: "easyiot",
         description: "Smart door lock",
-        fromZigbee: [],
+        fromZigbee: [fzLocal.easyiot_zl01_operation_event],
         toZigbee: [
             tzLocal.easyiot_zl01_open_door,
             tzLocal.easyiot_zl01_open_door_with_timeout,
             tzLocal.easyiot_zl01_add_ephemeral_pin,
+            tzLocal.easyiot_zl01_add_card,
             tzLocal.easyiot_zl01_clear_ephemeral_pin,
             tzLocal.easyiot_zl01_clear_all_ephemeral_pin,
         ],
@@ -1667,12 +1767,41 @@ export const definitions: DefinitionWithExtend[] = [
                     setEphemeralPinRsp: {ID: 182, name: "setEphemeralPinRsp", parameters: [{name: "status", type: Zcl.DataType.UINT8}]},
                     clearEphemeralPinRsp: {ID: 184, name: "clearEphemeralPinRsp", parameters: [{name: "status", type: Zcl.DataType.UINT8}]},
                     clearAllEphemeralPinsRsp: {ID: 185, name: "clearAllEphemeralPinsRsp", parameters: [{name: "status", type: Zcl.DataType.UINT8}]},
+                    operationEventNotification: {
+                        name: "operationEventNotification",
+                        ID: 0x20,
+                        parameters: [
+                            {name: "opereventsrc", type: Zcl.DataType.UINT8},
+                            {name: "opereventcode", type: Zcl.DataType.UINT8},
+                            {name: "userid", type: Zcl.DataType.UINT16},
+                            {name: "pin", type: Zcl.DataType.UINT8},
+                            {name: "zigbeelocaltime", type: Zcl.DataType.UINT32},
+                            {
+                                name: "data",
+                                type: Zcl.DataType.CHAR_STR,
+                                conditions: [{type: Zcl.ParameterCondition.MINIMUM_REMAINING_BUFFER_BYTES, value: 1}],
+                            },
+                        ],
+                    },
                 },
             }),
             m.battery({percentageReportingConfig: {min: 30, max: 1800, change: 1}}),
         ],
         exposes: [
             e.numeric("lock_status", ea.STATE | ea.GET).withDescription("Lock status reported by the lock, 0 means locked, 1 means unlocked"),
+            e.action(["unlock", "unknown"]).withDescription("Triggered operation event on the lock"),
+            e.numeric("action_user", ea.STATE).withDescription("User ID that triggered the lock operation event"),
+            e
+                .enum("action_source_name", ea.STATE, [
+                    "admin_password",
+                    "normal_password",
+                    "ephemeral_pin",
+                    "card",
+                    "fingerprint",
+                    "too_many_errors",
+                    "unknown",
+                ])
+                .withDescription("Source of the lock operation event"),
             e.text("unlock_door", ea.SET).withDescription("Enter password to unlock door"),
             e
                 .composite("unlock_door_with_timeout", "unlock_door_with_timeout", ea.ALL)
@@ -1682,6 +1811,14 @@ export const definitions: DefinitionWithExtend[] = [
                 .composite("ephemeral_pin_code", "ephemeral_pin_code", ea.SET)
                 .withFeature(e.numeric("start_time", ea.SET).withDescription("Temporary PIN start time (UNIX timestamp in seconds)"))
                 .withFeature(e.numeric("end_time", ea.SET).withDescription("Temporary PIN end time (UNIX timestamp in seconds)"))
+                .withFeature(
+                    e
+                        .numeric("timezone", ea.SET)
+                        .withDescription("Timezone offset in hours from UTC (e.g. 8 for UTC+8, -5 for UTC-5)")
+                        .withValueMin(-12)
+                        .withValueMax(14)
+                        .withValueStep(0.25),
+                )
                 .withFeature(e.numeric("userid", ea.SET).withDescription("User ID for the temporary PIN (1-20)").withValueMin(1).withValueMax(20))
                 .withFeature(
                     e
@@ -1691,6 +1828,33 @@ export const definitions: DefinitionWithExtend[] = [
                         .withValueMax(255),
                 )
                 .withFeature(e.text("pincode", ea.SET).withDescription("The temporary PIN code (numeric string)")),
+            e
+                .composite("card_code", "card_code", ea.SET)
+                .withFeature(e.numeric("start_time", ea.SET).withDescription("Card start time (UNIX timestamp in seconds)"))
+                .withFeature(e.numeric("end_time", ea.SET).withDescription("Card end time (UNIX timestamp in seconds)"))
+                .withFeature(
+                    e
+                        .numeric("timezone", ea.SET)
+                        .withDescription("Timezone offset in hours from UTC (e.g. 8 for UTC+8, -5 for UTC-5)")
+                        .withValueMin(-12)
+                        .withValueMax(14)
+                        .withValueStep(0.25),
+                )
+                .withFeature(e.numeric("userid", ea.SET).withDescription("User ID for the card (501-520)").withValueMin(501).withValueMax(520))
+                .withFeature(
+                    e
+                        .numeric("valid_times", ea.SET)
+                        .withDescription("Number of times the card can be used (0-255, 0 means unlimited)")
+                        .withValueMin(0)
+                        .withValueMax(255),
+                )
+                .withFeature(
+                    e
+                        .text("card_number", ea.SET)
+                        .withDescription(
+                            "Card number as a 4-byte hexadecimal string (8 hex characters, e.g. 01020304, Usually, you can use an Android phone that supports NFC and install NFC software to obtain it.)",
+                        ),
+                ),
             e
                 .composite("ephemeral_clear_pin_code", "ephemeral_clear_pin_code", ea.SET)
                 .withFeature(e.numeric("userid", ea.SET).withDescription("User ID for the temporary PIN (1-20)").withValueMin(1).withValueMax(20)),

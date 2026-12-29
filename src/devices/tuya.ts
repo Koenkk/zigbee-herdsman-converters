@@ -3838,7 +3838,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("Tuya", "19DZT", "Door sensor", ["_TZ3000_n2egfsli"]),
             tuya.whitelabel("Tuya", "DS04", "Door sensor", ["_TZ3000_yfekcy3n"]),
             tuya.whitelabel("Moes", "ZSS-JM-GWM-C-MS", "Smart door and window sensor", ["_TZ3000_decxrtwa"]),
-            tuya.whitelabel("Moes", "ZSS-S01-GWM-C-MS", "Door/window alarm sensor", ["_TZ3000_8yhypbo7"]),
+            tuya.whitelabel("Moes", "ZSS-S01-GWM-C-MS", "Door/window sensor", ["_TZ3000_8yhypbo7"]),
             tuya.whitelabel("Moes", "ZSS-X-GWM-C", "Door/window magnetic sensor", ["_TZ3000_gntwytxo"]),
             tuya.whitelabel("Luminea", "ZX-5232", "Smart door and window sensor", ["_TZ3000_4ugnzsli"]),
             tuya.whitelabel("QA", "QASD1", "Door sensor", ["_TZ3000_udyjylt7"]),
@@ -3861,6 +3861,7 @@ export const definitions: DefinitionWithExtend[] = [
                 "_TZ3000_4ugnzsli", // Luminea ZX-5232
                 "_TZ3000_timx9ivq", //Woox R7047
                 "_TZ3000_t3vvhrmh",
+                "_TZ3000_8yhypbo7",
             ];
             if (!device || !noTamperModels.includes(device.manufacturerName)) {
                 exps.push(e.tamper());
@@ -5732,21 +5733,17 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "EyZEE",
         description: "Zigbee double power outlet",
         extend: [
+            tuya.modernExtend.tuyaBase(),
             tuya.modernExtend.tuyaOnOff({
                 endpoints: ["left", "right"],
+                onOffCountdown: true,
                 powerOutageMemory: true,
+                powerOnBehavior2: true,
                 indicatorMode: true,
                 childLock: true,
             }),
         ],
-        fromZigbee: [tuya.fz.datapoints],
-        meta: {
-            multiEndpoint: true,
-            tuyaDatapoints: [
-                [1, "state_left", tuya.valueConverter.onOff],
-                [2, "state_right", tuya.valueConverter.onOff],
-            ],
-        },
+        meta: {multiEndpoint: true, multiEndpointSkip: ["power_outage_memory", "indicator_mode", "child_lock"]},
         endpoint: () => ({right: 1, left: 2}),
         configure: async (device, coordinatorEndpoint) => {
             await tuya.configureMagicPacket(device, coordinatorEndpoint);
@@ -6413,6 +6410,7 @@ export const definitions: DefinitionWithExtend[] = [
                 "_TZ3000_n0lphcok",
                 "_TZ3000_r80pzsb9",
                 "_TZ3000_sgpbz53b",
+                "_TZ3000_9dtcgbqs",
             ]),
             ...tuya.fingerprint("TS0001", ["_TZ3000_n0lphcok", "_TZ3000_wn65ixz9", "_TZ3000_trdx8uxs", "_TZ3000_gdsvhfao"]),
         ],
@@ -19086,6 +19084,7 @@ export const definitions: DefinitionWithExtend[] = [
                 electricalMeasurements: true,
                 electricalMeasurementsFzConverter: tuya.fz.TS011F_electrical_measurement,
                 powerOutageMemory: true,
+                backlightModeOffOn: (manufacturerName) => manufacturerName === "_TZ3000_cayepv1a",
                 indicatorMode: true,
                 onOffCountdown: true,
                 childLock: true,
@@ -19233,6 +19232,15 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.modernExtend.tuyaOnOff({
                 switchType: true,
                 endpoints: ["l1", "l2"],
+            }),
+            m.enumLookup<"genOnOff", tuya.TuyaGenOnOff>({
+                name: "indicator_mode",
+                cluster: "genOnOff",
+                attribute: "tuyaBacklightMode",
+                lookup: {off: 0, "off/on": 1, "on/off": 2, on: 3},
+                description: "LED indicator mode",
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
             }),
         ],
         endpoint: (device) => {
@@ -28313,7 +28321,7 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_r3szw0xr"]),
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_r3szw0xr", "_TZE2841000000_r3szw0xr"]),
         model: "TS0601_cover_11",
         vendor: "Tuya",
         description: "Cover motor",
@@ -33355,6 +33363,21 @@ export const definitions: DefinitionWithExtend[] = [
                 [125, null, t3eAction("air_conditioner_off")],
                 [126, null, t3eAction("air_conditioner_cooling")],
                 [127, null, t3eAction("air_conditioner_heating")],
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE204_hi5qczzt", "_TZE200_hi5qczzt"]),
+        model: "MD-2105R-ZB",
+        vendor: "Meian",
+        description: "Smoke detector",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [e.smoke(), e.battery_low(), tuya.exposes.selfTestResult()],
+        meta: {
+            tuyaDatapoints: [
+                [1, "smoke", tuya.valueConverter.trueFalse0],
+                [9, "self_test_result", tuya.valueConverter.selfTestResult],
+                [14, "battery_low", tuya.valueConverter.trueFalse0],
             ],
         },
     },
