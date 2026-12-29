@@ -219,7 +219,88 @@ const storeLocal = {
     },
 };
 
+const ht22Mode = (meta: Fz.Meta | Tz.Meta): "heat" | "cool" | undefined => {
+    const stored = globalStore.getValue(meta.device, "ht22Mode");
+    if (stored !== undefined) return stored;
+    return meta.state?.system_mode === "heat" || meta.state?.system_mode === "cool" ? meta.state.system_mode : undefined;
+};
+
+const ht22IsOn = (meta: Fz.Meta | Tz.Meta): boolean => globalStore.getValue(meta.device, "ht22IsOn", meta.state?.system_mode !== "off");
+
 const convLocal = {
+    // HT-22 reports power (DP 1), heat/cool (DP 28) and relay (DP 14) separately;
+    // they are combined into system_mode (off/heat/cool) and running_state (idle/heat/cool).
+    ht22Power: {
+        from: (value: boolean, meta: Fz.Meta) => {
+            globalStore.putValue(meta.device, "ht22IsOn", value);
+            if (!value) return {system_mode: "off"};
+            const mode = ht22Mode(meta);
+            return mode === undefined ? {} : {system_mode: mode};
+        },
+    },
+    ht22RunningState: {
+        from: (value: number, meta: Fz.Meta) => {
+            if (!value) return {running_state: "idle"};
+            const mode = ht22Mode(meta);
+            return mode === undefined ? {} : {running_state: mode};
+        },
+    },
+    ht22SystemMode: {
+        from: (value: number, meta: Fz.Meta) => {
+            const mode = value === 1 ? "cool" : "heat";
+            globalStore.putValue(meta.device, "ht22Mode", mode);
+            return ht22IsOn(meta) ? mode : "off";
+        },
+        to: async (value: unknown, meta: Tz.Meta) => {
+            const entity = meta.device.endpoints[0];
+            if (value === "off") {
+                await tuya.sendDataPointBool(entity, 1, false, "dataRequest", 1);
+            } else if (value === "heat" || value === "cool") {
+                if (!ht22IsOn(meta)) {
+                    await tuya.sendDataPointBool(entity, 1, true, "dataRequest", 1);
+                    // The device ignores the mode when it is sent right after powering on
+                    await utils.sleep(1000);
+                }
+                await tuya.sendDataPointEnum(entity, 28, value === "cool" ? 1 : 0, "dataRequest", 1);
+            } else {
+                throw new Error(`Invalid system mode: ${value}`);
+            }
+        },
+    },
+    ht22Schedule: {
+        // 4 transitions of 4 bytes each: minutes since midnight (uint16 BE), temperature * 10 (uint16 BE)
+        from: (value: number[]) => {
+            const transitions = [];
+            for (let index = 0; index + 3 < value.length; index += 4) {
+                const minutes = (value[index] << 8) | value[index + 1];
+                const temperature = ((value[index + 2] << 8) | value[index + 3]) / 10;
+                const hh = String(Math.floor(minutes / 60)).padStart(2, "0");
+                const mm = String(minutes % 60).padStart(2, "0");
+                transitions.push(`${hh}:${mm}/${temperature.toFixed(1)}`);
+            }
+            return transitions.join(" ");
+        },
+        to: (value: string) => {
+            const payload = [];
+            const transitions = value.trim().split(/\s+/);
+            if (transitions.length !== 4) {
+                throw new Error("Invalid schedule: there should be 4 transitions");
+            }
+            for (const transition of transitions) {
+                const match = transition.match(/^(\d{1,2}):(\d{2})\/(\d+(?:\.\d+)?)$/);
+                if (!match) {
+                    throw new Error(`Invalid schedule: wrong transition format: ${transition}`);
+                }
+                const minutes = Number.parseInt(match[1], 10) * 60 + Number.parseInt(match[2], 10);
+                const temperature = Math.round(Number.parseFloat(match[3]) * 10);
+                if (minutes >= 24 * 60 || Number.parseInt(match[2], 10) > 59 || temperature < 50 || temperature > 350) {
+                    throw new Error(`Invalid hour, minute or temperature of: ${transition}`);
+                }
+                payload.push(minutes >> 8, minutes & 0xff, temperature >> 8, temperature & 0xff);
+            }
+            return payload;
+        },
+    },
     mgDim02zBrightness: {
         from: (value: number) => {
             return tvc.scale0_254to0_1000.from(value);
@@ -16412,6 +16493,48 @@ export const definitions: DefinitionWithExtend[] = [
                 [103, "factory_reset", tuya.valueConverter.onOff],
                 [107, "temperature_delta", tuya.valueConverter.divideBy10],
                 [113, "battery", tuya.valueConverter.raw],
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_ayfp4go8"]),
+        model: "HT-22",
+        vendor: "ETOP",
+        description: "Heating/cooling wall thermostat",
+        extend: [tuya.modernExtend.tuyaBase({dp: true, timeStart: "1970"})],
+        exposes: [
+            e.child_lock(),
+            e
+                .climate()
+                .withSystemMode(["off", "heat", "cool"], ea.STATE_SET)
+                .withRunningState(["idle", "heat", "cool"], ea.STATE)
+                .withPreset(["manual", "auto", "eco"])
+                .withSetpoint("current_heating_setpoint", 5, 35, 0.5, ea.STATE_SET)
+                .withLocalTemperature(ea.STATE),
+            e.text("schedule_monday", ea.STATE_SET).withDescription("Schedule for monday, 4 transitions of `hh:mm/cc.c`"),
+            e.text("schedule_tuesday", ea.STATE_SET).withDescription("Schedule for tuesday, 4 transitions of `hh:mm/cc.c`"),
+            e.text("schedule_wednesday", ea.STATE_SET).withDescription("Schedule for wednesday, 4 transitions of `hh:mm/cc.c`"),
+            e.text("schedule_thursday", ea.STATE_SET).withDescription("Schedule for thursday, 4 transitions of `hh:mm/cc.c`"),
+            e.text("schedule_friday", ea.STATE_SET).withDescription("Schedule for friday, 4 transitions of `hh:mm/cc.c`"),
+            e.text("schedule_saturday", ea.STATE_SET).withDescription("Schedule for saturday, 4 transitions of `hh:mm/cc.c`"),
+            e.text("schedule_sunday", ea.STATE_SET).withDescription("Schedule for sunday, 4 transitions of `hh:mm/cc.c`"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, null, convLocal.ht22Power],
+                [2, "current_heating_setpoint", tuya.valueConverter.divideBy10],
+                [3, "local_temperature", tuya.valueConverter.divideBy10],
+                [4, "preset", tuya.valueConverterBasic.lookup({manual: tuya.enum(0), eco: tuya.enum(1), auto: tuya.enum(2)})],
+                [7, "child_lock", tuya.valueConverter.lockUnlock],
+                [14, null, convLocal.ht22RunningState],
+                [28, "system_mode", convLocal.ht22SystemMode],
+                [101, "schedule_monday", convLocal.ht22Schedule],
+                [102, "schedule_tuesday", convLocal.ht22Schedule],
+                [103, "schedule_wednesday", convLocal.ht22Schedule],
+                [104, "schedule_thursday", convLocal.ht22Schedule],
+                [105, "schedule_friday", convLocal.ht22Schedule],
+                [106, "schedule_saturday", convLocal.ht22Schedule],
+                [107, "schedule_sunday", convLocal.ht22Schedule],
             ],
         },
     },
