@@ -135,7 +135,7 @@ const futurehomeExtend = {
                         const wasPlugConnected = (meta.state.is_plug_connected as boolean) ?? false;
 
                         const isCharging = status === 0x02;
-                        const isPlugConnected = status !== 0x00;
+                        const isPlugConnected = status !== 0x00 && status !== 0x08;
 
                         // Charging started
                         if (isCharging && !wasCharging) {
@@ -416,6 +416,7 @@ export const definitions: DefinitionWithExtend[] = [
                     plugged_in_paused: 0x03,
                     plugged_in: 0x04,
                     stopped: 0x05,
+                    disconnecting: 0x08,
                 },
                 access: "STATE_GET",
                 reporting: {min: "5_SECONDS", max: "1_HOUR", change: 1},
@@ -434,6 +435,15 @@ export const definitions: DefinitionWithExtend[] = [
                 valueStep: 1,
                 reporting: {min: "10_SECONDS", max: "1_HOUR", change: 1},
                 homeassistant: {icon: "mdi:target"},
+                fzConvert: (model, msg) => {
+                    const value = msg.data.presentValue;
+                    if (value !== undefined) {
+                        utils.assertNumber(value);
+                        if (value >= 6) {
+                            return {setpoint_charging_current: value};
+                        }
+                    }
+                },
                 zigbeeCommandOptions: {manufacturerCode: Zcl.ManufacturerCode.FUTUREHOME_AS},
             }),
             m.binary<"haApplianceControl", FuturehomeHaApplianceControl>({

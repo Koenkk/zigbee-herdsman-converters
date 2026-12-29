@@ -73,6 +73,7 @@ interface ThirdAcceleration {
         xAngle: number;
         yAngle: number;
         zAngle: number;
+        sirenZoneid: number;
     };
     commands: never;
     commandResponses: never;
@@ -111,6 +112,7 @@ interface ThirdMotionSensorGen2 {
 interface ThirdMotionSpecialCluster {
     attributes: {
         coolDownTime: number;
+        sirenZoneid: number;
     };
     commands: never;
     commandResponses: never;
@@ -144,6 +146,7 @@ interface ThirdAirQualitySensor {
 interface ThirdDoorSensor {
     attributes: {
         delayOpenAttrId: number;
+        sirenZoneid: number;
     };
     commands: never;
     commandResponses: never;
@@ -197,6 +200,7 @@ interface ThirdWaterSensor {
     attributes: {
         sirenOnOff: number;
         sirenMinutes: number;
+        sirenZoneid: number;
     };
     commands: never;
     commandResponses: never;
@@ -454,6 +458,7 @@ export const definitions: DefinitionWithExtend[] = [
                 attributes: {
                     sirenOnOff: {name: "sirenOnOff", ID: 0x0010, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                     sirenMinutes: {name: "sirenMinutes", ID: 0x0011, type: Zcl.DataType.UINT8, write: true, max: 0xff},
+                    sirenZoneid: {name: "sirenZoneid", ID: 0x0004, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
@@ -482,6 +487,17 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "3rWaterSensorcluster",
                 attribute: "sirenMinutes",
                 description: "Sets the buzzers beeping mode for water-leak alerts.(0 = continuous;values = beeping duration (minutes).)",
+                access: "ALL",
+            }),
+            m.numeric<"3rWaterSensorcluster", ThirdWaterSensor>({
+                name: "siren_zone_id",
+                unit: "",
+                valueMin: 0,
+                valueMax: 255,
+                scale: 1,
+                cluster: "3rWaterSensorcluster",
+                attribute: "sirenZoneid",
+                description: "Siren zone ID",
                 access: "ALL",
             }),
         ],
@@ -517,6 +533,7 @@ export const definitions: DefinitionWithExtend[] = [
                 manufacturerCode: 0x1233,
                 attributes: {
                     coolDownTime: {name: "coolDownTime", ID: 0x0001, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    sirenZoneid: {name: "sirenZoneid", ID: 0x0004, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
@@ -529,6 +546,17 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "3rMotionSpecialCluster",
                 attribute: "coolDownTime",
                 description: "Cooldown time between motion detections (seconds, 5–3600, default: 30)",
+                access: "ALL",
+            }),
+            m.numeric<"3rMotionSpecialCluster", ThirdMotionSpecialCluster>({
+                name: "siren_zone_id",
+                unit: "",
+                valueMin: 0,
+                valueMax: 255,
+                scale: 1,
+                cluster: "3rMotionSpecialCluster",
+                attribute: "sirenZoneid",
+                description: "Siren zone ID",
                 access: "ALL",
             }),
         ],
@@ -797,6 +825,7 @@ export const definitions: DefinitionWithExtend[] = [
                 manufacturerCode: 0x1233,
                 attributes: {
                     delayOpenAttrId: {name: "delayOpenAttrId", ID: 0x0000, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    sirenZoneid: {name: "sirenZoneid", ID: 0x0004, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
@@ -810,6 +839,17 @@ export const definitions: DefinitionWithExtend[] = [
                 cluster: "3rDoorSpecialCluster",
                 attribute: "delayOpenAttrId",
                 description: "Delay open time",
+                access: "ALL",
+            }),
+            m.numeric<"3rDoorSpecialCluster", ThirdDoorSensor>({
+                name: "siren_zone_id",
+                unit: "",
+                valueMin: 0,
+                valueMax: 255,
+                scale: 1,
+                cluster: "3rDoorSpecialCluster",
+                attribute: "sirenZoneid",
+                description: "Siren zone ID",
                 access: "ALL",
             }),
         ],
@@ -1541,12 +1581,15 @@ export const definitions: DefinitionWithExtend[] = [
         ota: true,
     },
     {
-        zigbeeModel: ["3RDP01072Z", "3RWP01073Z"],
+        zigbeeModel: ["3RDP01072Z", "3RWP01073Z", "3RWP2073Z"],
         model: "3RDP01072Z",
         vendor: "Third Reality",
         description: "Smart Dual Plug ZP1",
         ota: true,
-        whiteLabel: [{vendor: "Third Reality", model: "3RWP01073Z", description: "Smart Wall Plug ZW1", fingerprint: [{modelID: "3RWP01073Z"}]}],
+        whiteLabel: [
+            {vendor: "Third Reality", model: "3RWP01073Z", description: "Smart Wall Plug ZW1", fingerprint: [{modelID: "3RWP01073Z"}]},
+            {vendor: "Third Reality", model: "3RWP2073Z", description: "Smart Wall Outlet PZ21", fingerprint: [{modelID: "3RWP2073Z"}]},
+        ],
         extend: [
             m.deviceEndpoints({endpoints: {1: 1, 2: 2}}),
             m.onOff({endpointNames: ["1"], description: "On/off state of the switch left/bottom"}),
@@ -1699,6 +1742,7 @@ export const definitions: DefinitionWithExtend[] = [
                     xAngle: {name: "xAngle", ID: 0x0005, type: Zcl.DataType.INT16},
                     yAngle: {name: "yAngle", ID: 0x0006, type: Zcl.DataType.INT16},
                     zAngle: {name: "zAngle", ID: 0x0007, type: Zcl.DataType.INT16},
+                    sirenZoneid: {name: "sirenZoneid", ID: 0x0008, type: Zcl.DataType.UINT8, write: true, max: 0xff},
                 },
                 commands: {},
                 commandsResponse: {},
@@ -1738,6 +1782,17 @@ export const definitions: DefinitionWithExtend[] = [
                 attribute: "zAxis",
                 description: "Z axis acceleration",
                 access: "STATE_GET",
+            }),
+            m.numeric<"3rVirationSpecialcluster", ThirdAcceleration>({
+                name: "siren_zone_id",
+                unit: "",
+                valueMin: 0,
+                valueMax: 255,
+                scale: 1,
+                cluster: "3rVirationSpecialcluster",
+                attribute: "sirenZoneid",
+                description: "Siren zone ID",
+                access: "ALL",
             }),
         ],
     },

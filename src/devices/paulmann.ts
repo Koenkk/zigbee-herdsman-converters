@@ -375,6 +375,7 @@ export const definitions: DefinitionWithExtend[] = [
         fromZigbee: [fzLocal.paulmann50141ColorTemperatureStopCommand],
         extend: [
             m.battery({percentageReporting: false}),
+            m.forcePowerSource({powerSource: "Battery"}),
             m.commandsOnOff({
                 commands: ["on", "off"],
             }),

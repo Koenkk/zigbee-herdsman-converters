@@ -13302,6 +13302,15 @@ export const definitions: DefinitionWithExtend[] = [
                 valueStep: 0.5,
                 unit: "seconds",
                 scale: 2,
+                fzConvert: (model, msg, publish, options, meta) => {
+                    const rawValue = msg.data.delayedPowerOnTime;
+
+                    if (rawValue === undefined) return undefined;
+                    if (rawValue === 0) return {delayed_power_on_time: null};
+
+                    // scale: 2, the attribute is reported in half seconds
+                    return {delayed_power_on_time: rawValue / 2};
+                },
             }),
             sonoffExtend.inchingControlSet({}, 86399.5),
             m.enumLookup<"customClusterEwelink", SonoffEwelink>({
