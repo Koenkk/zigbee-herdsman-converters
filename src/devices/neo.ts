@@ -1,3 +1,4 @@
+import {Zcl} from "zigbee-herdsman";
 import * as fz from "../converters/fromZigbee";
 import * as exposes from "../lib/exposes";
 import * as legacy from "../lib/legacy";
@@ -11,6 +12,45 @@ const te = tuya.exposes;
 
 const NAS_PS10B2_PRESENCE_TIME_MIN = 3; // seconds, per device spec
 const NAS_PS10B2_PRESENCE_TIME_MAX = 600; // seconds, per device spec
+
+interface NeoValveCluster {
+    attributes: {otaLedMode: number; directionSwap: number};
+    commands: never;
+    commandResponses: never;
+}
+
+const neoValveExtend = [
+    m.deviceAddCustomCluster("neoValve", {
+        name: "neoValve",
+        ID: 0xfe01,
+        manufacturerCode: 0x137f,
+        attributes: {
+            otaLedMode: {name: "otaLedMode", ID: 0x0002, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+            directionSwap: {name: "directionSwap", ID: 0x0003, type: Zcl.DataType.ENUM8, write: true, max: 0xff},
+        },
+        commands: {},
+        commandsResponse: {},
+    }),
+    m.onOff({powerOnBehavior: false}),
+    m.battery(),
+    m.enumLookup<"neoValve", NeoValveCluster>({
+        name: "ota_led_mode",
+        cluster: "neoValve",
+        attribute: "otaLedMode",
+        lookup: {off: 0, blink: 1},
+        description: "OTA LED indicator mode",
+        entityCategory: "config",
+    }),
+    m.binary<"neoValve", NeoValveCluster>({
+        name: "direction_swap",
+        cluster: "neoValve",
+        attribute: "directionSwap",
+        valueOn: ["ON", 1],
+        valueOff: ["OFF", 0],
+        description: "Swap valve open/close direction",
+        entityCategory: "config",
+    }),
+];
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -486,5 +526,19 @@ export const definitions: DefinitionWithExtend[] = [
                 ],
             ],
         },
+    },
+    {
+        zigbeeModel: ["NAS-WV10B6"],
+        model: "NAS-WV10B6",
+        vendor: "NEO",
+        description: "Smart water valve with temperature sensor",
+        extend: [...neoValveExtend, m.temperature()],
+    },
+    {
+        zigbeeModel: ["NAS-WV11B6"],
+        model: "NAS-WV11B6",
+        vendor: "NEO",
+        description: "Smart water valve",
+        extend: neoValveExtend,
     },
 ];

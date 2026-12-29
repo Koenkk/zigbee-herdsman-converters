@@ -1451,6 +1451,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "KEYZB-110",
         vendor: "Develco",
         description: "Keypad",
+        version: "0.0.1",
         whiteLabel: [{vendor: "Frient", model: "KEPZB-110"}],
         fromZigbee: [
             fz.command_arm_with_transaction,
@@ -1473,12 +1474,11 @@ export const definitions: DefinitionWithExtend[] = [
             develcoModernExtend.addCustomClusterManuSpecificDevelcoGenBasic(),
             develcoModernExtend.readGenBasicPrimaryVersions(),
             m.battery({
-                voltageToPercentage: {min: 3000, max: 4200},
                 percentage: true,
                 voltage: true,
                 lowStatus: false,
                 voltageReporting: true,
-                percentageReporting: false,
+                percentageReporting: true,
             }),
             m.iasGetPanelStatusResponse({audiblenotif: 1}),
         ],

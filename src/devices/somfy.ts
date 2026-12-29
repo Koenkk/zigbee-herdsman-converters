@@ -262,6 +262,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "1003296",
         vendor: "Somfy",
         description: "Sonesse2 28 WF roller shades",
+        whiteLabel: [{vendor: "Somfy", model: "5175514", description: "Sonesse2 28 Zigbee HP roller shade"}],
         extend: [m.battery(), m.windowCovering({controls: ["lift"]})],
     },
     {
@@ -269,13 +270,22 @@ export const definitions: DefinitionWithExtend[] = [
         model: "1245943",
         vendor: "Somfy",
         description: "Sonesse2 28 WF Li-Ion roller shades",
+        whiteLabel: [{vendor: "Somfy", model: "5176122", description: "Sonesse2 28 Zigbee HP Li-ion roller shade"}],
         extend: [m.battery(), m.windowCovering({controls: ["lift"]})],
     },
     {
-        zigbeeModel: ["Sonesse Ultra 30 WF Li-Ion Rolle", "Sonesse2 ULTRA 30 WF Li-ion Roll"],
+        zigbeeModel: ["Sonesse Ultra 30 WF Li-Ion Rolle"],
         model: "SOMFY-1241752",
         vendor: "Somfy",
         description: "Blinds",
+        extend: [m.windowCovering({controls: ["lift"]}), m.battery()],
+    },
+    {
+        zigbeeModel: ["Sonesse2 ULTRA 30 WF Li-ion Roll"],
+        model: "1245934",
+        vendor: "Somfy",
+        description: "Sonesse 2 Ultra 30 WireFree Li-ion roller shade",
+        whiteLabel: [{vendor: "Somfy", model: "5175515", description: "Sonesse 2 Ultra 30 Zigbee HP Li-ion roller shade"}],
         extend: [m.windowCovering({controls: ["lift"]}), m.battery()],
     },
     {
@@ -407,5 +417,23 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Somfy",
         description: "Sonesse 40 WireFree Zigbee Li-ion USB-C roller shade",
         extend: [m.windowCovering({controls: ["lift"]}), m.battery()],
+    },
+    {
+        zigbeeModel: ["Linky Energy Sensor"],
+        model: "9029425",
+        vendor: "Somfy",
+        description: "Linky energy sensor",
+        extend: [
+            m.electricityMeter({voltage: false, producedEnergy: false, power: {cluster: "metering"}}),
+            m.numeric({
+                name: "available_power",
+                cluster: "seMeterIdentification",
+                attribute: "availablePower",
+                description: "Subscribed power",
+                unit: "VA",
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
+            }),
+        ],
     },
 ];

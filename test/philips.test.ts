@@ -1,13 +1,14 @@
 import {describe, expect, test} from "vitest";
+import {ColorRGB} from "../src/lib/color";
 import {decodeGradientColors, encodeGradientColors} from "../src/lib/philips";
 
 describe("lib/philips", () => {
     describe("decodeGradientColors", () => {
         test.each([
-            ["4b0101b2875a25411350000000b3474def153e2ad42e98232c7483292800", true, ["#0d31ff", "#1135ff", "#2536ff", "#784dff", "#ff72fb"]],
-            ["4b0101b2875a25411350000000b3474def153e2ad42e98232c7483292800", false, ["#ff72fb", "#784dff", "#2536ff", "#1135ff", "#0d31ff"]],
-            ["4b010164fb74346b1350000000f3297fda7d55da7d55f3297fda7d552800", true, ["#ff0318", "#ff9f30", "#ff0318", "#ff0318", "#ff9f30"]],
-            ["4b010127a0526f5410400000000727640e9f5d0727640e9f5d2000", true, ["#ff0301", "#fbf3ff", "#ff0301", "#fbf3ff"]],
+            ["4b0101b2875a25411350000000b3474def153e2ad42e98232c7483292800", true, ["#3f79ff", "#497eff", "#6a7fff", "#b695ff", "#ffb2fd"]],
+            ["4b0101b2875a25411350000000b3474def153e2ad42e98232c7483292800", false, ["#ffb2fd", "#b695ff", "#6a7fff", "#497eff", "#3f79ff"]],
+            ["4b010164fb74346b1350000000f3297fda7d55da7d55f3297fda7d552800", true, ["#ff1b57", "#ffcf78", "#ff1b57", "#ff1b57", "#ffcf78"]],
+            ["4b010127a0526f5410400000000727640e9f5d0727640e9f5d2000", true, ["#ff1b10", "#fdfaff", "#ff1b10", "#fdfaff"]],
         ])("colors(%s) should be %s", (input, optsReverse, expected) => {
             const ret = decodeGradientColors(input, {reverse: optsReverse});
             expect(ret.colors).toStrictEqual(expected);
@@ -96,19 +97,33 @@ describe("lib/philips", () => {
 
     describe("encodeGradientColors", () => {
         test.each([
-            [["#0c32ff", "#1137ff", "#2538ff", "#7951ff", "#ff77f8"], {reverse: true}, "500104001350000000b2a74ef0553f29b42f98f32c70032a2800"],
-            [["#0c32ff", "#1137ff", "#2538ff", "#7951ff", "#ff77f8"], {reverse: false}, "50010400135000000070032a98f32c29b42ff0553fb2a74e2800"],
-            [["#ff0517", "#ffa52c", "#ff0517", "#ff0517", "#ffa52c"], {reverse: true}, "500104001350000000f37981d5ed56d5ed56f37981d5ed562800"],
+            [["#0c32ff", "#1137ff", "#2538ff", "#7951ff", "#ff77f8"], {reverse: true}, "5001040013500000003aa83e87842125b31307c31201b3112800"],
+            [["#0c32ff", "#1137ff", "#2538ff", "#7951ff", "#ff77f8"], {reverse: false}, "50010400135000000001b31107c31225b3138784213aa83e2800"],
+            [["#ff0517", "#ffa52c", "#ff0517", "#ff0517", "#ffa52c"], {reverse: true}, "500104001350000000075c7e1b1f5c1b1f5c075c7e1b1f5c2800"],
             [
                 ["#ff0517", "#ffa52c", "#ff0517", "#ff0517", "#ffa52c"],
                 {reverse: true, offset: 2},
-                "500104001350000000f37981d5ed56d5ed56f37981d5ed562810",
+                "500104001350000000075c7e1b1f5c1b1f5c075c7e1b1f5c2810",
             ],
             [["#ffffff"], {reverse: true}, "50010400071000000007e7650800"],
             [["#ffffff"], {reverse: false}, "50010400071000000007e7650800"],
         ])("colors(%s) opts(%s) should be %s", (colors, opts, expected) => {
             const ret = encodeGradientColors(colors, opts);
             expect(ret).toStrictEqual(expected);
+        });
+
+        test("round-trips mid-tone colors through decodeGradientColors", () => {
+            const colors = ["#e53935", "#ffb300", "#1e88e5", "#43a047"];
+            // Swap the encoder's header for a gradient state header (mode, on, brightness, unknown) so the decoder can read it back.
+            const state = `4b0101fe00000000${encodeGradientColors(colors, {}).slice(8)}`;
+            const decoded = decodeGradientColors(state, {});
+            for (const [i, hex] of colors.entries()) {
+                const expected = ColorRGB.fromHex(hex);
+                const actual = ColorRGB.fromHex(decoded.colors[i]);
+                // Gradient XY is quantized to 12 bits and drops brightness, so compare hue and saturation loosely.
+                expect(actual.toHSV().hue).toBeCloseTo(expected.toHSV().hue, -1);
+                expect(actual.toHSV().saturation).toBeCloseTo(expected.toHSV().saturation, -1);
+            }
         });
     });
 });

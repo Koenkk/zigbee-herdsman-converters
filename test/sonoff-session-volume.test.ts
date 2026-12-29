@@ -1,5 +1,4 @@
 import {describe, expect, it} from "vitest";
-import {definitions} from "../src/devices/sonoff";
 import {findByDevice} from "../src/index";
 import type {Fz} from "../src/lib/types";
 import {mockDevice} from "./utils";
@@ -134,21 +133,43 @@ describe("Sonoff irrigation session volume", () => {
     });
 
     it("configures flow reporting on its input cluster endpoint without an initial read", async () => {
-        const {definition, device} = await setup();
-        const rawDefinition = definitions.find((d) => d.model === "SWV-ZF2");
-        if (!("extend" in rawDefinition)) throw new Error("Missing device extends");
-        const flow = rawDefinition.extend.find(
-            (extend) => "exposes" in extend && Array.isArray(extend.exposes) && extend.exposes.some((expose) => expose.name === "flow"),
-        );
-        if (!("configure" in flow)) throw new Error("Missing flow configuration");
+        const device = mockDevice({
+            modelID: "SWV-ZF2",
+            softwareBuildID: "1.0.9",
+            powerSource: "Battery",
+            endpoints: [
+                {ID: 1, inputClusters: ["genPowerCfg", "genOnOff", "genPollCtrl", 0xfc11, "msFlowMeasurement"]},
+                {ID: 2, inputClusters: ["genOnOff"]},
+            ],
+        });
+        const definition = await findByDevice(device);
         const coordinatorEndpoint = mockDevice({modelID: "coordinator", endpoints: [{ID: 1}]}).getEndpoint(1);
-        for (const configure of flow.configure) await configure(device, coordinatorEndpoint, definition);
+        await definition.configure(device, coordinatorEndpoint, definition);
         expect(device.getEndpoint(1).bind).toHaveBeenCalledWith("msFlowMeasurement", coordinatorEndpoint);
         expect(device.getEndpoint(1).configureReporting).toHaveBeenCalledWith("msFlowMeasurement", [
             {attribute: "measuredValue", minimumReportInterval: 10, maximumReportInterval: 3600, reportableChange: 1},
         ]);
-        expect(device.getEndpoint(1).read).not.toHaveBeenCalled();
-        expect(device.getEndpoint(2).bind).not.toHaveBeenCalled();
-        expect(device.getEndpoint(2).configureReporting).not.toHaveBeenCalled();
+        expect(device.getEndpoint(1).read).not.toHaveBeenCalledWith("msFlowMeasurement", expect.anything());
+        expect(device.getEndpoint(2).bind).not.toHaveBeenCalledWith("msFlowMeasurement", expect.anything());
+        expect(device.getEndpoint(2).configureReporting).not.toHaveBeenCalledWith("msFlowMeasurement", expect.anything());
+    });
+
+    it("skips flow reporting on firmware without msFlowMeasurement so remaining extends still configure", async () => {
+        const device = mockDevice({
+            modelID: "SWV-ZF2",
+            softwareBuildID: "1.0.7",
+            powerSource: "Battery",
+            endpoints: [
+                {ID: 1, inputClusters: ["genPowerCfg", "genOnOff", "genPollCtrl", 0xfc11]},
+                {ID: 2, inputClusters: ["genOnOff"]},
+            ],
+        });
+        const definition = await findByDevice(device);
+        const coordinatorEndpoint = mockDevice({modelID: "coordinator", endpoints: [{ID: 1}]}).getEndpoint(1);
+        await definition.configure(device, coordinatorEndpoint, definition);
+        expect(device.getEndpoint(1).bind).not.toHaveBeenCalledWith("msFlowMeasurement", expect.anything());
+        expect(device.getEndpoint(1).configureReporting).not.toHaveBeenCalledWith("msFlowMeasurement", expect.anything());
+        expect(device.getEndpoint(1).bind).toHaveBeenCalledWith("genPowerCfg", coordinatorEndpoint);
+        expect(device.getEndpoint(1).bind).toHaveBeenCalledWith("genPollCtrl", coordinatorEndpoint);
     });
 });

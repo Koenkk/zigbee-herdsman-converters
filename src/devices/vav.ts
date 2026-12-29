@@ -2,14 +2,18 @@ import * as m from "../lib/modernExtend";
 import {nodonPilotWire} from "../lib/nodon";
 import type {DefinitionWithExtend} from "../lib/types";
 
+const VAV_MANUFACTURER_CODE = 0x153a;
+
 export const definitions: DefinitionWithExtend[] = [
     {
         zigbeeModel: ["VAV-256215-MOD1"],
         model: "VAV-256215-MOD1",
         vendor: "VAV",
         description: "Pilot wire heating module",
-        extend: [m.onOff({powerOnBehavior: true}), m.electricityMeter({cluster: "metering"}), ...nodonPilotWire(true)],
+        extend: [m.onOff({powerOnBehavior: true}), m.electricityMeter({cluster: "metering"}), ...nodonPilotWire(true, VAV_MANUFACTURER_CODE)],
         ota: true,
+        endpoint: (device) => ({default: 1}),
+        version: "0.0.1",
     },
     {
         zigbeeModel: ["VAV-256215-MOD2"],

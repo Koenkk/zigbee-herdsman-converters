@@ -1859,6 +1859,11 @@ const fromZigbee = {
             /* See tuyaThermostat above for message structure comment */
             switch (dp) {
                 case dataPoints.moesSchedule:
+                    if (meta.device.manufacturerName === "_TZE284_ye5jkfsb") {
+                        // This firmware reports the floor probe temperature (integer, °C) on DP 101 instead of the schedule
+                        if (typeof value === "number" && value > -40 && value < 100) return {floor_temperature: value};
+                        return;
+                    }
                     return {
                         program: {
                             weekdays_p1_hour: value[0],
@@ -4814,6 +4819,10 @@ const toZigbee2 = {
         key: ["program"],
         // biome-ignore lint/suspicious/noExplicitAny: ignored using `--suppress`
         convertSet: async (entity, key, value: any, meta) => {
+            if (meta.device.manufacturerName === "_TZE284_ye5jkfsb") {
+                // DP 101 is the floor probe temperature on this firmware, writing a schedule to it is unsafe
+                throw new Error("Program schedule is not supported by this device");
+            }
             if (!meta.state.program) {
                 logger.warning("Existing program state not set.", "zhc:legacy:tz:moes_bht_002");
                 return;

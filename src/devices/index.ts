@@ -115,6 +115,7 @@ import {definitions as feibit} from "./feibit";
 import {definitions as fireangel} from "./fireangel";
 import {definitions as fontastic} from "./fontastic";
 import {definitions as frankever} from "./frankever";
+import {definitions as freelux} from "./freelux";
 import {definitions as frient} from "./frient";
 import {definitions as futurehome} from "./futurehome";
 import {definitions as ge} from "./ge";
@@ -209,6 +210,7 @@ import {definitions as livingwise} from "./livingwise";
 import {definitions as livolo} from "./livolo";
 import {definitions as lixee} from "./lixee";
 import {definitions as lonsonho} from "./lonsonho";
+import {definitions as loocam} from "./loocam";
 import {definitions as ls} from "./ls";
 import {definitions as lubeez} from "./lubeez";
 import {definitions as lumi} from "./lumi";
@@ -237,6 +239,7 @@ import {definitions as msh} from "./msh";
 import {definitions as mullerLicht} from "./muller_licht";
 import {definitions as multir} from "./multir";
 import {definitions as multiterm} from "./multiterm";
+import {definitions as nabuCasa} from "./nabu_casa";
 import {definitions as namron} from "./namron";
 import {definitions as nanoleaf} from "./nanoleaf";
 import {definitions as nedis} from "./nedis";
@@ -353,6 +356,7 @@ import {definitions as stuckatprototype} from "./stuckatprototype";
 import {definitions as sunricher} from "./sunricher";
 import {definitions as superled} from "./superled";
 import {definitions as swann} from "./swann";
+import {definitions as sygonix} from "./sygonix";
 import {definitions as sylvania} from "./sylvania";
 import {definitions as tapestry} from "./tapestry";
 import {definitions as taskLighting} from "./task_lighting";
@@ -528,6 +532,7 @@ const definitions: DefinitionWithExtend[] = [
     ...fireangel,
     ...fontastic,
     ...frankever,
+    ...freelux,
     ...frient,
     ...futurehome,
     ...ge,
@@ -621,6 +626,7 @@ const definitions: DefinitionWithExtend[] = [
     ...livolo,
     ...lixee,
     ...lonsonho,
+    ...loocam,
     ...ls,
     ...lubeez,
     ...lupus,
@@ -647,6 +653,7 @@ const definitions: DefinitionWithExtend[] = [
     ...mullerLicht,
     ...multir,
     ...multiterm,
+    ...nabuCasa,
     ...namron,
     ...nanoleaf,
     ...neo,
@@ -763,6 +770,7 @@ const definitions: DefinitionWithExtend[] = [
     ...sunricher,
     ...superled,
     ...swann,
+    ...sygonix,
     ...sylvania,
     ...taskLighting,
     ...tapestry,

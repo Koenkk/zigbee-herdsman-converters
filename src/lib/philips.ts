@@ -27,7 +27,7 @@ const GRADIENT_COLORS_MAX_X = 0.7347;
 const GRADIENT_COLORS_MAX_Y = 0.8264;
 
 const encodeRGBToScaledGradient = (hex: string) => {
-    const xy = ColorRGB.fromHex(hex).toXY();
+    const xy = ColorRGB.fromHex(hex).gammaCorrected().toXY();
     const x = (xy.x * 4095) / GRADIENT_COLORS_MAX_X;
     const y = (xy.y * 4095) / GRADIENT_COLORS_MAX_Y;
     const xx = Math.round(x).toString(16).padStart(3, "0");
@@ -43,7 +43,7 @@ const decodeScaledGradientToRGB = (p: string) => {
     const xx = Number(((Number.parseInt(x, 16) * GRADIENT_COLORS_MAX_X) / 4095).toFixed(4));
     const yy = Number(((Number.parseInt(y, 16) * GRADIENT_COLORS_MAX_Y) / 4095).toFixed(4));
 
-    return new ColorXY(xx, yy).toRGB().toHEX();
+    return new ColorXY(xx, yy).toRGB().gammaUncorrected().toHEX();
 };
 
 const COLOR_MODE_GRADIENT = "4b01";
@@ -80,7 +80,7 @@ const HUE_TAP_LOOKUP: Record<number, string> = {
     101: "release_1_and_2",
 };
 
-interface PhilipsGenBasic {
+export interface PhilipsGenBasic {
     attributes: {
         ledIndication: boolean;
         deviceMode: number;
@@ -185,7 +185,7 @@ export const manuSpecificPhilips2Fz: Fz.Converter<"manuSpecificPhilips2", ManuSp
             }
             if (decoded.gradientColors !== undefined) {
                 // RGB hex for backward compat with z2m frontend and existing automations
-                retval["gradient"] = decoded.gradientColors.colors.map((c: ColorXY) => c.toRGB().toHEX());
+                retval["gradient"] = decoded.gradientColors.colors.map((c: ColorXY) => c.toRGB().gammaUncorrected().toHEX());
                 // Lossless XY coordinates for clients that need device-independent color
                 retval["gradient_xy"] = decoded.gradientColors.colors.map((c: ColorXY) => c.toObject());
                 retval["gradient_style"] = gradientStyleNames[decoded.gradientColors.style] ?? "unknown";
@@ -1015,6 +1015,13 @@ const philipsTz = {
                     data.effectSpeed = clamp(Number(msg.effect_speed), 0, 1);
                 }
 
+                // Include brightness if provided alongside effect, otherwise the effect starts at its own level
+                if (msg.brightness != null) {
+                    data.brightness = clamp(Number(msg.brightness), 1, 254);
+                } else if (msg.brightness_percent != null) {
+                    data.brightness = clamp(utils.mapNumberRange(Number(msg.brightness_percent), 0, 100, 0, 255), 1, 254);
+                }
+
                 const payload = {data: Buffer.from(EncodeManuSpecificPhilips2(data))};
                 if (utils.isGroup(entity)) {
                     await entity.command<"manuSpecificPhilips2", "multiColor", ManuSpecificPhilips2>(philips2Cluster, "multiColor", payload);
@@ -1023,6 +1030,7 @@ const philipsTz = {
                 }
                 const state: KeyValueAny = {effect: lower};
                 if (data.effectSpeed !== undefined) state.effect_speed = data.effectSpeed;
+                if (data.brightness !== undefined) state.brightness = data.brightness;
 
                 if (utils.isEndpoint(entity)) {
                     // Effects modulate brightness internally (e.g. candle dims to 30-60%).
@@ -1166,10 +1174,13 @@ const philipsTz = {
             utils.assertString(value);
             const values = ["single_rocker", "single_push_button", "dual_rocker", "dual_push_button"];
             utils.validateValue(value, values);
-            await entity.write("genBasic", {52: {value: values.indexOf(value), type: 48}}, manufacturerOptions);
+            const endpoint = meta.device.getEndpoint(1);
+            await endpoint.write("genBasic", {52: {value: values.indexOf(value), type: 48}}, manufacturerOptions);
+            return {state: {device_mode: value}};
         },
         convertGet: async (entity, key, meta) => {
-            await entity.read<"genBasic", PhilipsGenBasic>("genBasic", ["deviceMode"], manufacturerOptions);
+            const endpoint = meta.device.getEndpoint(1);
+            await endpoint.read<"genBasic", PhilipsGenBasic>("genBasic", ["deviceMode"], manufacturerOptions);
         },
     } satisfies Tz.Converter,
 };

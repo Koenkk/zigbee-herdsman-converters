@@ -188,6 +188,27 @@ describe("lib/lumi", () => {
         });
     });
 
+    describe("Lumi cluster reporting configuration", () => {
+        const configure = async (modelID: string, error: Error) => {
+            const device = mockDevice({modelID, endpoints: [{ID: 1, inputClusterIDs: [0xfcc0, 1024, 1029, 1026]}]}, "EndDevice");
+            const coordinatorEndpoint = mockDevice({modelID: "coordinator", endpoints: [{ID: 1}]}).getEndpoint(1);
+            const definition = await findByDevice(device);
+            vi.mocked(device.getEndpoint(1).configureReporting).mockRejectedValueOnce(error);
+            return definition.configure?.(device, coordinatorEndpoint, definition);
+        };
+
+        it.each(["lumi.sensor_occupy.agl8", "lumi.sensor_occupy.acn1"])(
+            "%s: newer firmware rejecting it does not fail configure",
+            async (modelID) => {
+                await expect(configure(modelID, new Zcl.StatusError(Zcl.Status.UNSUPPORTED_ATTRIBUTE))).resolves.toBeUndefined();
+            },
+        );
+
+        it("other errors still fail configure", async () => {
+            await expect(configure("lumi.sensor_occupy.agl8", new Error("Timeout"))).rejects.toThrow("Timeout");
+        });
+    });
+
     describe("PS-S04D battery", () => {
         it("decodes battery percentage (tag 24) and voltage (tag 23) from the 0x00F7 struct", () => {
             const extend = lumiModernExtend.lumiBattery({voltageAttribute: 0x0017, percentageAttribute: 0x0018});
@@ -1516,6 +1537,26 @@ describe("TH-S04D (W100) thermostat", () => {
         const result = await report({65522: Buffer.from([0xaa, 0x71, 0, 0x84, 0x12, 0, 5, 0x41, 0, 0x08, 0x00, 0x08, 0x44])});
         expect(result).toMatchObject({action: "W100_PMTSD_request"});
         expect(frames(write)[1].subarray(22).toString()).toStrictEqual("P0_M1_T20_S0_D0");
+    });
+
+    it("external sensor: sends the last value when the W100 requests it", async () => {
+        // Frame captured from a W100 (firmware 1643), kind 1 = temperature, 2 = humidity.
+        const request = (kind: number) => ({
+            65522: Buffer.from(`aa710f84163c06410f00158d00019d1b98000${kind}0055`, "hex"),
+        });
+        const {write, report, state} = setup({}, {}, {sensor: "external", external_humidity: 89});
+        await report(request(2));
+        const [ack, value] = frames(write);
+        expect([ack[3], ack[4]]).toStrictEqual([0x24, 0x16]);
+        expectValid(value);
+        expect(value.subarray(6).toString("hex")).toStrictEqual("05411000158d00019d1b9800020055460b1000");
+
+        // No value known yet, or internal sensor: only the acknowledgement.
+        write.mockClear();
+        await report(request(1));
+        state.sensor = "internal";
+        await report(request(2));
+        expect(frames(write).map((f) => f[3])).toStrictEqual([0x24, 0x24]);
     });
 
     it("0x0174: decodes the thermostat state", async () => {

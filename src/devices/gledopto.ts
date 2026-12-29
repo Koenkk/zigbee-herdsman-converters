@@ -709,7 +709,10 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Gledopto",
         ota: true,
         description: "Zigbee LED Controller W (pro)",
-        whiteLabel: [{vendor: "Gledopto", model: "GL-C-009P_mini", description: "Zigbee LED Controller W (pro) (mini)"}],
+        whiteLabel: [
+            {vendor: "Gledopto", model: "GL-C-009P_mini", description: "Zigbee LED Controller W (pro) (mini)"},
+            {vendor: "Gledopto", model: "GL-C-203P", description: "Zigbee 2in1 LED Controller CCT/DIM (pro+)"},
+        ],
         extend: [m.light({configureReporting: true}), m.identify(), gledoptoConfigureReadModelID()],
     },
     {

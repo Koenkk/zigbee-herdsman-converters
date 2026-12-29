@@ -150,21 +150,13 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Wireless shutter switch",
         ota: true,
         meta: {battery: {voltageToPercentage: {min: 2500, max: 3000}}, publishDuplicateTransaction: true},
-        fromZigbee: [
-            fz.identify,
-            fz.command_cover_open,
-            fz.command_cover_close,
-            fz.command_cover_stop,
-            fz.battery,
-            fzLegrand.binary_input_moving,
-            fzLegrand.stop_poll_on_checkin,
-        ],
+        fromZigbee: [fz.identify, fz.command_cover_open, fz.command_cover_close, fz.command_cover_stop, fz.battery, fzLegrand.stop_poll_on_checkin],
         toZigbee: [],
-        exposes: [e.battery(), e.action(["identify", "open", "close", "stop", "moving", "stopped"])],
+        exposes: [e.battery(), e.action(["identify", "open", "close", "stop"])],
         onEvent: readInitialBatteryState,
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
-            await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg", "genBinaryInput", "closuresWindowCovering", "genIdentify"]);
+            await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg", "closuresWindowCovering", "genIdentify"]);
         },
     },
     {
@@ -921,13 +913,16 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Legrand",
         description: "Céliane with Netatmo indoor temperature and humidity sensor",
         extend: [
-            m.temperature(),
-            m.humidity(),
+            m.temperature({reporting: {min: "1_MINUTE", max: 600, change: 10}}),
+            m.humidity({reporting: {min: "1_MINUTE", max: 600, change: 100}}),
             m.battery({
                 percentage: true,
+                // batteryPercentageRemaining is UNSUPPORTED_ATTRIBUTE, the percentage is estimated from the voltage
                 percentageReporting: false,
                 voltage: true,
-                voltageReporting: false,
+                // batteryVoltage is in units of 100 mV, a change of 1 = 0.1 V (the default of 10 would never trigger)
+                voltageReporting: true,
+                voltageReportingConfig: {min: "1_HOUR", max: 43200, change: 1},
                 voltageToPercentage: "3V_2100",
             }),
         ],
@@ -956,5 +951,49 @@ export const definitions: DefinitionWithExtend[] = [
                 voltageToPercentage: "3V_2100",
             }),
         ],
+    },
+    {
+        // Leading space: the trimmed form catches any NUL-padded variant via normalizeModelID
+        zigbeeModel: [" MGSO - Outdoor Sensor", "MGSO - Outdoor Sensor"],
+        model: "069502L",
+        vendor: "Legrand",
+        description: "Outdoor illuminance sensor with solar panel, with Netatmo",
+        // Temperature is not exposed: firmware 000f always reports msTemperatureMeasurement.measuredValue = 0x8000 (invalid).
+        // Battery percentage is unsupported, only the voltage is available.
+        extend: [
+            m.illuminance({reporting: false}),
+            m.battery({percentage: false, voltage: true, percentageReporting: false, voltageReporting: false}),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            const endpoint = device.getEndpoint(1);
+            // The sensor only starts measuring illuminance once a reporting is configured (otherwise it stays at 0).
+            // Sleepy end device, awake ~20 s after an announce or a short button press: configure the reportings first,
+            // with an immediate send policy, and bind afterwards (a pending bind could use up the whole wake window).
+            await endpoint.configureReporting(
+                "msIlluminanceMeasurement",
+                [{attribute: "measuredValue", minimumReportInterval: 10, maximumReportInterval: 300, reportableChange: 10}],
+                {sendPolicy: "immediate"},
+            );
+            await endpoint.configureReporting(
+                "genPowerCfg",
+                [{attribute: "batteryVoltage", minimumReportInterval: 3600, maximumReportInterval: 43200, reportableChange: 1}],
+                {sendPolicy: "immediate"},
+            );
+            await reporting.bind(endpoint, coordinatorEndpoint, ["msIlluminanceMeasurement", "genPowerCfg"]);
+        },
+    },
+    {
+        zigbeeModel: [" Dimmer switch w/o neutral rota"],
+        model: "CN1408",
+        vendor: "Legrand",
+        description: "Céliane with Netatmo rotary dimmer with or without neutral, black",
+        whiteLabel: [
+            {vendor: "Legrand", model: "CB1408", description: "Céliane with Netatmo rotary dimmer with or without neutral, white"},
+            {vendor: "Legrand", model: "CT1408", description: "Céliane with Netatmo rotary dimmer with or without neutral, titanium"},
+        ],
+        ota: true,
+        // The Legrand cluster 0xFC01 is listed but answers UNSUPPORTED_CLUSTER (also with manufacturer code 0x1021):
+        // no device_mode / LED options, unlike 067771 and 199182.
+        extend: [m.identify(), m.light({configureReporting: true, levelConfig: {}}), m.lightingBallast()],
     },
 ];
