@@ -8078,13 +8078,9 @@ export const definitions: DefinitionWithExtend[] = [
         description: "6 gang switch",
         extend: [tuya.modernExtend.tuyaBase({dp: true})],
         configure: async (device, coordinatorEndpoint) => {
-            if (["_TZE204_gxbdnfrh", "_TZE28C1000000_gxbdnfrh", "_TZE284_znkkcauq"].includes(device.manufacturerName)) {
-                // DP only devices, the genOnOff bind fails with INVALID_EP on some units
-                await tuya.configureMagicPacket(device, coordinatorEndpoint);
-            } else {
-                const endpoint = device.getEndpoint(1);
-                await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff"]);
-            }
+            const endpoint = device.getEndpoint(1);
+            // Some units (e.g. _TZE284_r731zlxk) are DP only and don't support genOnOff, binding fails with INVALID_EP
+            if (endpoint.supportsInputCluster("genOnOff")) await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff"]);
             device.powerSource = "Mains (single phase)";
             device.save();
         },
