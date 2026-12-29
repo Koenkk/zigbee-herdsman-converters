@@ -30146,7 +30146,7 @@ export const definitions: DefinitionWithExtend[] = [
         fingerprint: tuya.fingerprint("TS0601", ["_TZE200_fphxkxue"]),
         model: "ZVL-PRO",
         vendor: "Nova Digital",
-        description: "Water walve",
+        description: "Water valve",
         extend: [tuya.modernExtend.tuyaBase({dp: true})],
         exposes: [
             e.switch().setAccess("state", ea.STATE_SET),
@@ -30160,7 +30160,7 @@ export const definitions: DefinitionWithExtend[] = [
                 [1, "state", tuya.valueConverter.onOff],
                 [7, "battery", tuya.valueConverter.raw],
                 [11, "countdown", tuya.valueConverter.raw],
-                [12, "work_state", tuya.valueConverter.raw],
+                [12, "work_state", tuya.valueConverterBasic.lookup({auto: tuya.enum(0), manual: tuya.enum(1), idle: tuya.enum(2)})],
                 [5, "water_once", tuya.valueConverter.raw],
                 [4, "fault", tuya.valueConverter.raw],
             ],
