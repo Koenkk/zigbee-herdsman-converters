@@ -417,7 +417,9 @@ export const fzLocal = {
                         setTimeout(() => {
                             // armRsp is an IAS ACE server->client command; it must be sent via commandResponse,
                             // using endpoint.command would get UNSUP_COMMAND back from the device.
-                            endpoint.commandResponse("ssIasAce", "armRsp", {armnotification: 4}, {}, msg.meta.zclTransactionSequenceNumber).catch(() => {});
+                            endpoint
+                                .commandResponse("ssIasAce", "armRsp", {armnotification: 4}, {}, msg.meta.zclTransactionSequenceNumber)
+                                .catch(() => {});
                         }, 200);
                         return {}; // ← return empty object, the frontend state won't change
                     }
