@@ -55,6 +55,8 @@ const attrThermManufName = 0xf00e;
 const attrThermScreenOffTime = 0xf00f;
 const attrThermLedIndicator = 0xf010;
 const attrFanCtrlControl = 0xf000;
+const attrFaultBitmap = 0x0000;
+const attrPaymentControl = 0x0000;
 
 const switchSensorUsed = ["Inner (IN)", "All (AL)", "Outer (OU)"];
 
@@ -106,6 +108,7 @@ const attrDoorOffCmdOff = 0xf006;
 
 const attrSceneId = 0xf000;
 const attrGroupId = 0xf001;
+const attrKeyepType = 0xf003;
 
 interface SlackyDiyThermostat {
     attributes: {
@@ -120,6 +123,16 @@ interface SlackyDiyScene {
     attributes: {
         customSceneId: number;
         customGroupId: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
+interface SlackyDiySceneKeyep {
+    attributes: {
+        customSceneId: number;
+        customGroupId: number;
+        customKeyepType: number;
     };
     commands: never;
     commandResponses: never;
@@ -168,6 +181,44 @@ interface SlackyDiyLevel {
     commandResponses: never;
 }
 
+interface SlackyDiyCircuitBreaker {
+    attributes: {
+        faultBitmap: number;
+        faultBitmap2: number;
+        tempMode: number;
+        overcurrentMode: number;
+        overvoltageMode: number;
+        undervoltageMode: number;
+        balanceMode: number;
+        overcurrentThreshold: number;
+        overcurrentDelayMode: number;
+        overvoltageDelayMode: number;
+        undervoltageDelayMode: number;
+        overcurrentDelay: number;
+        overvoltageDelay: number;
+        undervoltageDelay: number;
+        lcdEnabled: number;
+        overvoltageRecoveryTime: number;
+        powerOnDelay: number;
+        deviceTag: string;
+        modelString: string;
+        unknown63: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
+interface SlackyDiyCircuitBreakerPrepay {
+    attributes: {
+        paymentControlConfiguration: number;
+        creditRemaining: number;
+        lowCreditWarning: number;
+        prepaymentAlarmStatus: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
 const osThermostatAlarmNames: Record<number, string> = {
     128: "unknown_fault",
     129: "internal_sensor_open",
@@ -197,6 +248,32 @@ const osThermostatAlarmOrder = [
 ];
 
 const osThermostatAlarmPending = new Map<string, Set<string>>();
+
+const circuitBreakerFaultLabels: string[] = [
+    "short_circuit",
+    "surge",
+    "overload",
+    "leakage_current",
+    "temperature_difference",
+    "fire",
+    "high_power",
+    "self_test",
+    "over_current",
+    "phase_unbalance",
+    "over_voltage",
+    "under_voltage",
+    "missing_phase",
+    "power_outage",
+    "magnetic_interference",
+    "credit",
+    "no_balance",
+    "leakage_warning",
+    "over_current_warning",
+    "over_voltage_warning",
+    "over_power_warning",
+    "under_voltage_warning",
+    "high_temperature_warning",
+];
 
 const fzLocal = {
     thermostat_custom_fw: {
@@ -364,6 +441,43 @@ const fzLocal = {
             return result;
         },
     } satisfies Fz.Converter<"msRelativeHumidity", undefined, ["attributeReport", "readResponse"]>,
+    circuit_breaker_fault_bitmap: {
+        cluster: "zclCustom0xFC65",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            const bitmap = msg.data.faultBitmap;
+            if (bitmap === undefined) return;
+            const faults: string[] = [];
+            if (bitmap) {
+                for (let bit = 0; bit < 32; bit++) {
+                    if (bitmap & (1 << bit)) {
+                        faults.push(circuitBreakerFaultLabels[bit] ?? `fault_bit_${bit}`);
+                    }
+                }
+            }
+            return {alarm: faults.length > 0 ? faults.join(",") : "none", alarm_active: bitmap ? "ON" : "OFF"};
+        },
+    } satisfies Fz.Converter<"zclCustom0xFC65", SlackyDiyCircuitBreaker, ["attributeReport", "readResponse"]>,
+    circuit_breaker_last_alarm: {
+        cluster: "genAlarms",
+        type: ["commandAlarm"],
+        convert: (model, msg, publish, options, meta) => {
+            const code = Number(msg.data.alarmcode ?? 0);
+            const clusterId = Number(msg.data.clusterid ?? 0);
+            return {
+                last_alarm: `code=0x${code.toString(16).padStart(2, "0")}, cluster=0x${clusterId.toString(16).padStart(4, "0")}`,
+            };
+        },
+    } satisfies Fz.Converter<"genAlarms", undefined, ["commandAlarm"]>,
+    circuit_breaker_payment_control: {
+        cluster: "prepayment",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            const value = msg.data.paymentControlConfiguration;
+            if (value === undefined) return;
+            return {prepayment_switch: value & 0x0002 ? "ON" : "OFF"};
+        },
+    } satisfies Fz.Converter<"prepayment", SlackyDiyCircuitBreakerPrepay, ["attributeReport", "readResponse"]>,
 };
 
 const tzLocal = {
@@ -665,6 +779,48 @@ const tzLocal = {
         },
         convertGet: async (entity, key, meta) => {
             await entity.read("genOnOffSwitchCfg", [attrDeviceModelNumber]);
+        },
+    } satisfies Tz.Converter,
+    circuit_breaker_prepayment_switch: {
+        key: ["prepayment_switch"],
+        convertSet: async (entity, key, value, meta) => {
+            const enabled = value === "ON" || value === "on" || value === true || value === 1;
+            await entity.command(
+                "prepayment",
+                "changePaymentMode",
+                {proposedPaymentControlConfiguration: enabled ? 0x0002 : 0x0000} as unknown as never,
+                {},
+            );
+            return {state: {[key]: enabled ? "ON" : "OFF"}};
+        },
+        convertGet: async (entity, key, meta) => {
+            await entity.read("prepayment", [attrPaymentControl]);
+        },
+    } satisfies Tz.Converter,
+    circuit_breaker_energy_charge: {
+        key: ["energy_charge"],
+        convertSet: async (entity, key, value, meta) => {
+            utils.assertNumber(value);
+            const amount = Math.round(value * 100);
+            if (amount <= 0) {
+                throw new Error(`Invalid energy_charge value '${String(value)}'`);
+            }
+            await entity.command("prepayment", "creditAdjustment", {type: 0x00, value: amount} as unknown as never, {});
+            return {};
+        },
+    } satisfies Tz.Converter,
+    circuit_breaker_zeroing_energy: {
+        key: ["zeroing_energy"],
+        convertSet: async (entity, key, value, meta) => {
+            await entity.command("prepayment", "creditAdjustment", {type: 0x01, value: 0} as unknown as never, {});
+            return {};
+        },
+    } satisfies Tz.Converter,
+    circuit_breaker_reset_total_energy: {
+        key: ["reset_total_energy"],
+        convertSet: async (entity, key, value, meta) => {
+            await entity.command("zclCustom0xFC65", "resetEnergy", {} as unknown as never, {});
+            return {};
         },
     } satisfies Tz.Converter,
 };
@@ -1590,6 +1746,37 @@ const osThermostatScheduleText = (fetch = false): ModernExtend => {
     }
 
     return result;
+};
+
+const circuitBreakerConfigure: ModernExtend = {
+    isModernExtend: true,
+    configure: [
+        async (device, coordinatorEndpoint) => {
+            const endpoint1 = device.getEndpoint(1);
+            await reporting.bind(endpoint1, coordinatorEndpoint, [
+                "genOnOff",
+                "seMetering",
+                "haElectricalMeasurement",
+                "genDeviceTempCfg",
+                "genAlarms",
+                "prepayment",
+                "zclCustom0xFC65",
+            ]);
+            await endpoint1.read("seMetering", ["multiplier", "divisor"]);
+            await endpoint1.read("haElectricalMeasurement", [
+                "acVoltageMultiplier",
+                "acVoltageDivisor",
+                "acCurrentMultiplier",
+                "acCurrentDivisor",
+                "acPowerMultiplier",
+                "acPowerDivisor",
+                "acFrequencyMultiplier",
+                "acFrequencyDivisor",
+            ]);
+            await endpoint1.read("prepayment", [attrPaymentControl]);
+            await endpoint1.read("zclCustom0xFC65", [attrFaultBitmap]);
+        },
+    ],
 };
 
 export const definitions: DefinitionWithExtend[] = [
@@ -7508,6 +7695,35 @@ export const definitions: DefinitionWithExtend[] = [
                 commands: {},
                 commandsResponse: {},
             }),
+            m.deviceAddCustomCluster("genScenes", {
+                name: "genScenes",
+                ID: 0x0005,
+                attributes: {
+                    customSceneId: {
+                        name: "customSceneId",
+                        ID: attrSceneId,
+                        type: 0x20,
+                        write: true,
+                        max: 0xff,
+                    },
+                    customGroupId: {
+                        name: "customGroupId",
+                        ID: attrGroupId,
+                        type: 0x21,
+                        write: true,
+                        max: 0xffff,
+                    },
+                    customKeyepType: {
+                        name: "customKeyepType",
+                        ID: attrKeyepType,
+                        type: 0x30,
+                        write: true,
+                        max: 0xff,
+                    },
+                },
+                commands: {},
+                commandsResponse: {},
+            }),
             m.deviceEndpoints({
                 endpoints: {
                     "1": 1,
@@ -7531,6 +7747,39 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.commandsColorCtrl({
                 endpointNames: ["1", "2", "3", "4", "5", "6", "7", "8"],
+            }),
+            m.commandsScenes({
+                endpointNames: ["1", "2", "3", "4", "5", "6", "7", "8"],
+            }),
+            ...["1", "2", "3", "4", "5", "6", "7", "8"].map((ep) =>
+                m.enumLookup<"genScenes", SlackyDiySceneKeyep>({
+                    name: "keyep_action",
+                    lookup: {select_endpoint: 0, recall_scene: 1},
+                    cluster: "genScenes",
+                    attribute: "customKeyepType",
+                    endpointName: ep,
+                    description: "Button action: select active endpoint or recall scene",
+                }),
+            ),
+            m.numeric<"genScenes", SlackyDiySceneKeyep>({
+                name: "scene_id",
+                endpointNames: ["1", "2", "3", "4", "5", "6", "7", "8"],
+                access: "ALL",
+                cluster: "genScenes",
+                attribute: "customSceneId",
+                valueMin: 0,
+                valueMax: 255,
+                description: "Scene ID",
+            }),
+            m.numeric<"genScenes", SlackyDiySceneKeyep>({
+                name: "group_id",
+                endpointNames: ["1", "2", "3", "4", "5", "6", "7", "8"],
+                access: "ALL",
+                cluster: "genScenes",
+                attribute: "customGroupId",
+                valueMin: 0,
+                valueMax: 65535,
+                description: "Group ID for scenes",
             }),
             m.numeric<"genLevelCtrl">({
                 name: "min_level",
@@ -7599,7 +7848,273 @@ export const definitions: DefinitionWithExtend[] = [
         model: "OS_Thermostat_r0b",
         vendor: "Slacky-DIY",
         description: "Open source thermostat based on Tuya",
-        extend: osThermostat(["setpoint", "schedule"], {alarms: false}),
+        extend: osThermostat(["setpoint", "schedule"]),
+        ota: true,
+    },
+    {
+        zigbeeModel: ["JGQW01-63-SlD"],
+        model: "JGQW01-63-SlD",
+        vendor: "Slacky-DIY",
+        description: "Tuya Zigbee circuit breaker 63A with custom firmware",
+        fromZigbee: [fzLocal.circuit_breaker_fault_bitmap, fzLocal.circuit_breaker_last_alarm, fzLocal.circuit_breaker_payment_control],
+        toZigbee: [
+            tzLocal.circuit_breaker_prepayment_switch,
+            tzLocal.circuit_breaker_energy_charge,
+            tzLocal.circuit_breaker_zeroing_energy,
+            tzLocal.circuit_breaker_reset_total_energy,
+        ],
+        extend: [
+            m.deviceAddCustomCluster("zclCustom0xFC65", {
+                name: "zclCustom0xFC65",
+                ID: 0xfc65,
+                attributes: {
+                    faultBitmap: {name: "faultBitmap", ID: 0x0000, type: 0x23},
+                    faultBitmap2: {name: "faultBitmap2", ID: 0x0001, type: 0x21},
+                    tempMode: {name: "tempMode", ID: 0x0002, type: 0x20, write: true},
+                    overcurrentMode: {name: "overcurrentMode", ID: 0x0003, type: 0x20, write: true},
+                    overvoltageMode: {name: "overvoltageMode", ID: 0x0004, type: 0x20, write: true},
+                    undervoltageMode: {name: "undervoltageMode", ID: 0x0005, type: 0x20, write: true},
+                    balanceMode: {name: "balanceMode", ID: 0x0006, type: 0x20, write: true},
+                    overcurrentThreshold: {name: "overcurrentThreshold", ID: 0x0007, type: 0x21, write: true},
+                    overcurrentDelayMode: {name: "overcurrentDelayMode", ID: 0x0008, type: 0x20, write: true},
+                    overvoltageDelayMode: {name: "overvoltageDelayMode", ID: 0x0009, type: 0x20, write: true},
+                    undervoltageDelayMode: {name: "undervoltageDelayMode", ID: 0x000a, type: 0x20, write: true},
+                    overcurrentDelay: {name: "overcurrentDelay", ID: 0x000b, type: 0x21, write: true},
+                    overvoltageDelay: {name: "overvoltageDelay", ID: 0x000c, type: 0x21, write: true},
+                    undervoltageDelay: {name: "undervoltageDelay", ID: 0x000d, type: 0x21, write: true},
+                    lcdEnabled: {name: "lcdEnabled", ID: 0x000e, type: 0x10, write: true},
+                    overvoltageRecoveryTime: {name: "overvoltageRecoveryTime", ID: 0x000f, type: 0x21, write: true},
+                    powerOnDelay: {name: "powerOnDelay", ID: 0x0010, type: 0x23, write: true},
+                    deviceTag: {name: "deviceTag", ID: 0x0011, type: 0x42},
+                    modelString: {name: "modelString", ID: 0x0012, type: 0x42},
+                    unknown63: {name: "unknown63", ID: 0x0013, type: 0x41},
+                },
+                commands: {},
+                commandsResponse: {},
+            }),
+            m.deviceAddCustomCluster("prepayment", {
+                name: "prepayment",
+                ID: 0x0705,
+                attributes: {
+                    paymentControlConfiguration: {name: "paymentControlConfiguration", ID: 0x0000, type: 0x19},
+                    creditRemaining: {name: "creditRemaining", ID: 0x0001, type: 0x2b},
+                    lowCreditWarning: {name: "lowCreditWarning", ID: 0x0031, type: 0x23},
+                    prepaymentAlarmStatus: {name: "prepaymentAlarmStatus", ID: 0x0400, type: 0x19},
+                },
+                commands: {
+                    creditAdjustment: {
+                        name: "creditAdjustment",
+                        ID: 0x05,
+                        parameters: [
+                            {name: "type", type: 0x30},
+                            {name: "value", type: 0x2b},
+                        ],
+                        required: true,
+                    },
+                    changePaymentMode: {
+                        name: "changePaymentMode",
+                        ID: 0x06,
+                        parameters: [{name: "proposedPaymentControlConfiguration", type: 0x19}],
+                        required: true,
+                    },
+                    setLowCreditWarningLevel: {
+                        name: "setLowCreditWarningLevel",
+                        ID: 0x09,
+                        parameters: [{name: "threshold", type: 0x23}],
+                        required: true,
+                    },
+                },
+                commandsResponse: {},
+            }),
+            circuitBreakerConfigure,
+            m.onOff({configureReporting: false}),
+            m.electricityMeter({acFrequency: true, powerFactor: true, configureReporting: false}),
+            m.numeric({
+                name: "temperature",
+                cluster: "genDeviceTempCfg",
+                attribute: "currentTemperature",
+                description: "Measured device temperature",
+                unit: "°C",
+                access: "STATE_GET",
+                reporting: false,
+            }),
+            m.numeric({
+                name: "temperature_threshold",
+                cluster: "genDeviceTempCfg",
+                attribute: "highTempThres",
+                description: "High-temperature trip threshold",
+                unit: "°C",
+                valueMin: 1,
+                valueMax: 200,
+                valueStep: 1,
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.enumLookup<"zclCustom0xFC65", SlackyDiyCircuitBreaker>({
+                name: "temperature_breaker",
+                lookup: {alarm_only: 0, alarm_and_trip: 1, off: 2},
+                cluster: "zclCustom0xFC65",
+                attribute: "tempMode",
+                description: "High-temperature protection mode: alarm_only, alarm_and_trip or off",
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.numeric({
+                name: "over_voltage_protection",
+                cluster: "haElectricalMeasurement",
+                attribute: "rmsExtremeOverVoltage",
+                description: "Overvoltage trip threshold",
+                unit: "V",
+                scale: 10,
+                valueMin: 0,
+                valueMax: 655,
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.numeric({
+                name: "under_voltage_protection",
+                cluster: "haElectricalMeasurement",
+                attribute: "rmsExtremeUnderVoltage",
+                description: "Undervoltage trip threshold",
+                unit: "V",
+                scale: 10,
+                valueMin: 0,
+                valueMax: 655,
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.numeric<"zclCustom0xFC65", SlackyDiyCircuitBreaker>({
+                name: "over_current_protection",
+                cluster: "zclCustom0xFC65",
+                attribute: "overcurrentThreshold",
+                description: "Overcurrent trip threshold",
+                unit: "A",
+                valueMin: 1,
+                valueMax: 63,
+                valueStep: 1,
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.enumLookup<"zclCustom0xFC65", SlackyDiyCircuitBreaker>({
+                name: "over_voltage_protection_enable",
+                lookup: {alarm_only: 0, alarm_and_trip: 1, off: 2},
+                cluster: "zclCustom0xFC65",
+                attribute: "overvoltageMode",
+                description: "Overvoltage protection mode: alarm_only, alarm_and_trip or off",
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.enumLookup<"zclCustom0xFC65", SlackyDiyCircuitBreaker>({
+                name: "under_voltage_protection_enable",
+                lookup: {alarm_only: 0, alarm_and_trip: 1, off: 2},
+                cluster: "zclCustom0xFC65",
+                attribute: "undervoltageMode",
+                description: "Undervoltage protection mode: alarm_only, alarm_and_trip or off",
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.enumLookup<"zclCustom0xFC65", SlackyDiyCircuitBreaker>({
+                name: "over_current_protection_enable",
+                lookup: {alarm_only: 0, alarm_and_trip: 1, off: 2},
+                cluster: "zclCustom0xFC65",
+                attribute: "overcurrentMode",
+                description: "Overcurrent protection mode: alarm_only, alarm_and_trip or off",
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.numeric<"zclCustom0xFC65", SlackyDiyCircuitBreaker>({
+                name: "over_current_delay",
+                cluster: "zclCustom0xFC65",
+                attribute: "overcurrentDelay",
+                description: "Overcurrent trip delay",
+                unit: "s",
+                scale: 10,
+                valueMin: 0,
+                valueMax: 6553,
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.numeric<"zclCustom0xFC65", SlackyDiyCircuitBreaker>({
+                name: "over_voltage_delay",
+                cluster: "zclCustom0xFC65",
+                attribute: "overvoltageDelay",
+                description: "Overvoltage trip delay",
+                unit: "s",
+                scale: 10,
+                valueMin: 0,
+                valueMax: 6553,
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.numeric<"zclCustom0xFC65", SlackyDiyCircuitBreaker>({
+                name: "under_voltage_delay",
+                cluster: "zclCustom0xFC65",
+                attribute: "undervoltageDelay",
+                description: "Undervoltage trip delay",
+                unit: "s",
+                scale: 10,
+                valueMin: 0,
+                valueMax: 6553,
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.numeric<"zclCustom0xFC65", SlackyDiyCircuitBreaker>({
+                name: "over_vol_recovery_time",
+                cluster: "zclCustom0xFC65",
+                attribute: "overvoltageRecoveryTime",
+                description: "Delay before closing the breaker after a voltage fault",
+                unit: "s",
+                valueMin: 0,
+                valueMax: 65535,
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.numeric<"zclCustom0xFC65", SlackyDiyCircuitBreaker>({
+                name: "power_on_delay",
+                cluster: "zclCustom0xFC65",
+                attribute: "powerOnDelay",
+                description: "Delay before closing the breaker after power-up",
+                unit: "s",
+                valueMin: 0,
+                valueMax: 86400,
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.binary<"zclCustom0xFC65", SlackyDiyCircuitBreaker>({
+                name: "lcd_switch",
+                cluster: "zclCustom0xFC65",
+                attribute: "lcdEnabled",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "LCD display",
+                entityCategory: "config",
+                reporting: false,
+            }),
+            m.numeric<"prepayment", SlackyDiyCircuitBreakerPrepay>({
+                name: "balance_energy",
+                cluster: "prepayment",
+                attribute: "creditRemaining",
+                description: "Remaining prepaid energy",
+                unit: "kWh",
+                scale: 100,
+                access: "STATE_GET",
+                reporting: false,
+            }),
+        ],
+        exposes: [
+            e.text("alarm", ea.STATE).withDescription("Active protection faults (decoded from the fault bitmap)").withCategory("diagnostic"),
+            e.binary("alarm_active", ea.STATE, "ON", "OFF").withDescription("Any protection fault is currently active").withCategory("diagnostic"),
+            e.text("last_alarm", ea.STATE).withDescription("Last alarm event received from the device").withCategory("diagnostic"),
+            e.binary("prepayment_switch", ea.ALL, "ON", "OFF").withDescription("Trip the breaker when the prepaid balance is empty"),
+            e
+                .enum("zeroing_energy", ea.SET, ["zeroing_energy"])
+                .withCategory("config")
+                .withDescription("Zero the prepaid balance (DP12, Tuya app: Zeroing Energy)"),
+            e
+                .enum("reset_total_energy", ea.SET, ["reset_total_energy"])
+                .withCategory("config")
+                .withDescription("Reset the total energy counter (DP34)"),
+        ],
         ota: true,
     },
 ];
