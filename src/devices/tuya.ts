@@ -12274,6 +12274,17 @@ export const definitions: DefinitionWithExtend[] = [
             device.save();
         },
         meta: {
+            // In tilt mode there is no position, only the slat angle: offer just the tilt controls,
+            // with stop mapped to the tilt stop, so Home Assistant shows a single tilt control
+            // instead of an additional open/close/stop one.
+            overrideHaDiscoveryPayload: (payload) => {
+                if (payload.tilt_command_topic && payload.command_topic && !payload.set_position_topic) {
+                    payload.tilt_command_topic = payload.command_topic;
+                    payload.tilt_command_template = '{"tilt": {{ tilt_position }}}';
+                    payload.payload_stop_tilt = '{"state": "STOP"}';
+                    delete payload.command_topic;
+                }
+            },
             tuyaDatapoints: [
                 // last control command, not the actual state, which is derived from the position instead
                 [1, null, am43Moving({0: "UP", 1: "STOP", 2: "DOWN"})],
