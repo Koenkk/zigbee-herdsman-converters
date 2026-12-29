@@ -1,5 +1,6 @@
 import {Zcl} from "zigbee-herdsman";
 import type {TClusterCommandPayload} from "zigbee-herdsman/dist/zspec/zcl/definition/clusters-types";
+import type {Cluster} from "zigbee-herdsman/dist/zspec/zcl/definition/tstype";
 import * as libColor from "../lib/color";
 import * as constants from "../lib/constants";
 import * as exposes from "../lib/exposes";
@@ -265,16 +266,26 @@ export const zcl_command: Tz.Converter = {
     key: ["zclcommand"],
     convertSet: async (entity, key, value, meta) => {
         utils.assertObject(value, key);
-        const payload = value.payload ?? {};
+        const bytes = value.payload_bytes;
+        const payload = bytes != null ? {data: bytes} : (value.payload ?? {});
         const options = value.options ?? {};
         const frameType = value.frametype ?? Zcl.FrameType.SPECIFIC;
+        let cluster: Cluster | number | string = value.cluster;
+        if (bytes != null) {
+            if (frameType !== Zcl.FrameType.SPECIFIC) {
+                throw new Error("payload_bytes requires a cluster-specific ZCL frame");
+            }
+            const commands = {bytes: {ID: value.command, name: "bytes", parameters: [{name: "data", type: Zcl.BuffaloZclDataType.BUFFER}]}};
+            cluster = {ID: value.cluster, name: utils.printNumberAsHex(value.cluster, 4), attributes: {}, commands, commandsResponse: commands};
+        }
+
         if (utils.isGroup(entity)) {
             if (frameType !== Zcl.FrameType.SPECIFIC) {
                 throw new Error("Groups require a cluster-specific ZCL frame");
             }
-            await entity.command(value.cluster, value.command, payload, options);
+            await entity.command(cluster, value.command, payload, options);
         } else {
-            await entity.zclCommand(value.cluster, value.command, payload, options, value.log_payload ?? {}, value.check_status ?? false, frameType);
+            await entity.zclCommand(cluster, value.command, payload, options, value.log_payload ?? {}, value.check_status ?? false, frameType);
         }
         if (value.logging ?? false) {
             logger.info(`Invoked ZCL command ${value.cluster}.${value.command} with payload '${JSON.stringify(payload)}'`, NS);
