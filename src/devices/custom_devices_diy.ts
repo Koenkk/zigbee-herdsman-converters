@@ -1673,7 +1673,7 @@ function zbeeParseCustomImage(val: unknown, maxCustomImageBytes: number): {bytes
     } else {
         throw new Error("custom_image must contain base64 string or byte array");
     }
-    if (bytes.length > 7 && bytes[0] === 0x5a && bytes[1] === 0x42) {
+    if (bytes.length > 7 && bytes[0] === 0x5a && bytes[1] === 0x42 && (bytes[2] === 1 || bytes[2] === 2)) {
         const hdrFmt = bytes[2];
         if (hdrFmt !== 1 && hdrFmt !== 2) {
             throw new Error(`Unsupported custom_image format ${hdrFmt} (expected 1 or 2)`);
