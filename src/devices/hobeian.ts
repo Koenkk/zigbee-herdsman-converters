@@ -26,6 +26,32 @@ const tzZosung = zosung.tzZosung;
 const ez = zosung.presetsZosung;
 const te = tuya.exposes;
 
+const zg223zRainDatapoints = {
+    ...tuya.fz.datapoints,
+    convert: (model, msg, publish, options, meta) => {
+        const result = tuya.fz.datapoints.convert(model, msg, publish, options, meta);
+
+        if (result?.rainwater !== undefined) {
+            result.rain = result.rainwater === "raining";
+        }
+
+        return result;
+    },
+} satisfies Fz.Converter<
+    "manuSpecificTuya",
+    undefined,
+    ["commandDataResponse", "commandDataReport", "commandDataReportAlt", "commandActiveStatusReport", "commandActiveStatusReportAlt"]
+>;
+
+function zg223zTuyaBase() {
+    const base = tuya.modernExtend.tuyaBase({dp: true});
+
+    return {
+        ...base,
+        fromZigbee: base.fromZigbee.map((converter) => (converter === tuya.fz.datapoints ? zg223zRainDatapoints : converter)),
+    };
+}
+
 // Device reports the temperature in the selected temperature_unit instead of always in Celsius. Convert it back
 // so `temperature` (exposed with a fixed °C unit) stays consistent.
 // https://github.com/Koenkk/zigbee2mqtt/issues/32984
@@ -1574,8 +1600,9 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZG-223Z",
         vendor: "HOBEIAN",
         description: "Rainwater detection sensor",
-        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        extend: [zg223zTuyaBase()],
         exposes: [
+            e.rain().withHomeAssistant({deviceClass: "moisture"}),
             e.enum("rainwater", ea.STATE, ["none", "raining"]).withDescription("Sensor rainwater status"),
             e.illuminance(),
             e
