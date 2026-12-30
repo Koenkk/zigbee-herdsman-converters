@@ -476,6 +476,8 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "AwoX",
         description: "LED with adjustable color temp on main ring; extra RGB strip for full colors.",
         version: "0.0.2",
+        // The firmware turns an off light on when it gets an off with a transition (moveToLevelWithOnOff).
+        meta: {noOffTransitionWhenOff: true},
         toZigbee: [tzLocal.light_onoff_brightness_color],
         extend: [m.light({colorTemp: {range: [153, 370]}, color: {modes: ["xy", "hs"]}}), m.commandsOnOff()],
         configure: async (device) => {
