@@ -241,10 +241,24 @@ function runQueued(task: () => Promise<void>) {
     return running;
 }
 
+function seqMatches(entity: Zh.Endpoint | Zh.Group, expected: number, seq: number) {
+    if (expected === seq) {
+        return true;
+    }
+    // ZG-IR01 firmware bug: once its internal sequence counter passes 255, the
+    // learning transfer's data messages carry only the low byte, while the start
+    // message (Code00) carries the full 16-bit value (e.g. 4041 -> 201).
+    if (isEndpoint(entity) && entity.getDevice().modelID === "ZG-IR01" && seq === (expected & 0xff)) {
+        logger.debug(`ZG-IR01 low-byte sequence accepted (expected: ${expected} current: ${seq})`, NS);
+        return true;
+    }
+    return false;
+}
+
 function messagesGet(entity: Zh.Endpoint | Zh.Group, seq: number) {
     const info = globalStore.getValue(entity, "irMessageInfo");
     const expected = info?.seq || 0;
-    if (expected !== seq) {
+    if (!seqMatches(entity, expected, seq)) {
         throw new Error(`Unexpected sequence value (expected: ${expected} current: ${seq}).`);
     }
     if (info) {
@@ -260,7 +274,7 @@ function messagesSet(entity: Zh.Endpoint | Zh.Group, seq: number, data: unknown)
 function messagesClear(entity: Zh.Endpoint | Zh.Group, seq: number) {
     const info = globalStore.getValue(entity, "irMessageInfo");
     const expected = info?.seq || 0;
-    if (expected !== seq) {
+    if (!seqMatches(entity, expected, seq)) {
         throw new Error(`Unexpected sequence value (expected: ${expected} current: ${seq}).`);
     }
     globalStore.clearValue(entity, "irMessageInfo");
