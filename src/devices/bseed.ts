@@ -7,7 +7,7 @@ import type {DefinitionWithExtend, Fz, KeyValue} from "../lib/types";
 const te = tuya.exposes;
 
 const fzLocal = {
-    GDG16_electrical_measurement: {
+    gdg16_electrical_measurement: {
         cluster: "haElectricalMeasurement",
         type: ["attributeReport", "readResponse"],
         convert: (model, msg, publish, options, meta) => {
@@ -44,7 +44,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.modernExtend.tuyaOnOff({
                 endpoints: ["left", "right"],
                 electricalMeasurements: true,
-                electricalMeasurementsFzConverter: fzLocal.GDG16_electrical_measurement,
+                electricalMeasurementsFzConverter: fzLocal.gdg16_electrical_measurement,
                 powerOutageMemory: true,
                 indicatorMode: true,
                 childLock: true,
