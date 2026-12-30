@@ -14934,6 +14934,10 @@ export const definitions: DefinitionWithExtend[] = [
         exposes: [
             tuya.exposes.switch(),
             e.energy(),
+            e
+                .numeric("energy_today", ea.STATE)
+                .withUnit("kWh")
+                .withDescription("Energy consumed today, reported when the day of the meter clock ends"),
             e.power(),
             e.voltage(),
             e.current(),
@@ -14965,7 +14969,14 @@ export const definitions: DefinitionWithExtend[] = [
             tuyaDatapoints: [
                 [1, "energy", tuya.valueConverter.divideBy100],
                 [3, null, null], // Monthly, but sends data only after request
-                [4, null, null], // Dayly, but sends data only after request
+                [
+                    4,
+                    "energy_today",
+                    {
+                        // Start month, start day, end month, end day, energy (4 bytes)
+                        from: (v: Buffer) => v.readUInt32BE(4) / 100,
+                    },
+                ],
                 [6, null, tuya.valueConverter.phaseVariant2], // voltage and current
                 [
                     10,
