@@ -392,4 +392,46 @@ describe("converters/fromZigbee", () => {
             }
         });
     });
+
+    describe("cover_position_tilt", () => {
+        const convert = (currentPositionLiftPercentage: number, options: Record<string, unknown> = {}) =>
+            fromZigbee.cover_position_tilt.convert(
+                // @ts-expect-error mock
+                {meta: {}},
+                {
+                    data: {currentPositionLiftPercentage},
+                    endpoint: null,
+                    device: null,
+                    meta: null,
+                    groupID: 0,
+                    type: "attributeReport",
+                    cluster: "closuresWindowCovering",
+                    linkquality: 0,
+                },
+                null,
+                options,
+                {state: {}, device: null, deviceExposesChanged: () => {}},
+            );
+
+        it("keeps standard 0-100 mapping when cover_position_min/max are unset", () => {
+            expect(convert(100)).toStrictEqual({position: 0, state: "CLOSE"});
+            expect(convert(0)).toStrictEqual({position: 100, state: "OPEN"});
+            expect(convert(50)).toStrictEqual({position: 50, state: "OPEN"});
+        });
+
+        it("rescales and clamps reported position when cover_position_min/max are set", () => {
+            const opts = {cover_position_min: 1, cover_position_max: 98};
+            expect(convert(99, opts)).toStrictEqual({position: 0, state: "CLOSE"});
+            expect(convert(100, opts)).toStrictEqual({position: 0, state: "CLOSE"});
+            expect(convert(2, opts)).toStrictEqual({position: 100, state: "OPEN"});
+            expect(convert(0, opts)).toStrictEqual({position: 100, state: "OPEN"});
+            expect(convert(50, opts)).toStrictEqual({position: 51, state: "OPEN"});
+        });
+
+        it("applies cover_position_min/max after invert_cover", () => {
+            const opts = {invert_cover: true, cover_position_min: 2, cover_position_max: 99};
+            expect(convert(2, opts)).toStrictEqual({position: 0, state: "CLOSE"});
+            expect(convert(99, opts)).toStrictEqual({position: 100, state: "OPEN"});
+        });
+    });
 });
