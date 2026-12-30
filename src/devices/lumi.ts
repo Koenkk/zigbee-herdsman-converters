@@ -4091,7 +4091,9 @@ export const definitions: DefinitionWithExtend[] = [
             e.current(),
             e
                 .enum("state_change_source", ea.STATE, ["manual", "zigbee", "unknown"])
-                .withDescription("What switched the output last. manual: the switch wired to the module, zigbee: a command received over Zigbee"),
+                .withDescription(
+                    "Who made the last state change. manual: a person using the wall switch, zigbee: a remote command (app, automation...)",
+                ),
         ],
         toZigbee: [lumi.toZigbee.lumi_switch_type, tz.on_off, lumi.toZigbee.lumi_switch_power_outage_memory, lumi.toZigbee.lumi_led_disabled_night],
         configure: async (device, coordinatorEndpoint) => {
@@ -4156,7 +4158,9 @@ export const definitions: DefinitionWithExtend[] = [
             e.device_temperature(),
             e
                 .enum("state_change_source", ea.STATE, ["manual", "zigbee", "unknown"])
-                .withDescription("What switched the output last. manual: the switch wired to the module, zigbee: a command received over Zigbee"),
+                .withDescription(
+                    "Who made the last state change. manual: a person using the wall switch, zigbee: a remote command (app, automation...)",
+                ),
         ],
         toZigbee: [lumi.toZigbee.lumi_switch_type, tz.on_off, lumi.toZigbee.lumi_switch_power_outage_memory],
         extend: [lumi.modernExtend.addManuSpecificLumiCluster(), m.forcePowerSource({powerSource: "Mains (single phase)"})],
