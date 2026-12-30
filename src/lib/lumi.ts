@@ -9398,6 +9398,18 @@ export const fromZigbee = {
             }
         },
     } satisfies Fz.Converter<"genOnOff", undefined, ["attributeReport", "readResponse"]>,
+    lumi_state_change_source: {
+        cluster: "genOnOff",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            const value = msg.data["245"] as number;
+            if (value !== undefined) {
+                // The most significant byte is the source. For Zigbee commands, the least significant byte is the ZCL transaction number.
+                const lookup: KeyValueAny = {3: "manual", 7: "zigbee"};
+                return {state_change_source: lookup[value >>> 24] ?? "unknown"};
+            }
+        },
+    } satisfies Fz.Converter<"genOnOff", undefined, ["attributeReport", "readResponse"]>,
     lumi_curtain_status: {
         cluster: "genMultistateOutput",
         type: ["attributeReport"],
