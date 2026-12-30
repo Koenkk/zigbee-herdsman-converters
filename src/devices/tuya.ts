@@ -6720,7 +6720,17 @@ export const definitions: DefinitionWithExtend[] = [
         meta: {
             tuyaDatapoints: [
                 [2, "preset", tuya.valueConverterBasic.lookup({auto: tuya.enum(0), manual: tuya.enum(1), leave: tuya.enum(2)})],
-                [3, "running_state", tuya.valueConverterBasic.lookup({idle: tuya.enum(0), heat: tuya.enum(1)})],
+                [
+                    3,
+                    null,
+                    {
+                        // Heat-only device without a datapoint for system_mode
+                        from: (v: number) => ({
+                            running_state: v === 1 ? "heat" : "idle",
+                            system_mode: "heat",
+                        }),
+                    },
+                ],
                 [
                     4,
                     "current_heating_setpoint",
