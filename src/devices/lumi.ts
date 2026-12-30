@@ -4089,7 +4089,9 @@ export const definitions: DefinitionWithExtend[] = [
             e.switch_type(),
             e.voltage(),
             e.current(),
-            e.enum("state_change_source", ea.STATE, ["manual", "zigbee", "unknown"]).withDescription("Source of the last state change"),
+            e
+                .enum("state_change_source", ea.STATE, ["manual", "zigbee", "unknown"])
+                .withDescription("What switched the output last. manual: the switch wired to the module, zigbee: a command received over Zigbee"),
         ],
         toZigbee: [lumi.toZigbee.lumi_switch_type, tz.on_off, lumi.toZigbee.lumi_switch_power_outage_memory, lumi.toZigbee.lumi_led_disabled_night],
         configure: async (device, coordinatorEndpoint) => {
@@ -4152,7 +4154,9 @@ export const definitions: DefinitionWithExtend[] = [
             e.switch_type(),
             e.power_outage_count(),
             e.device_temperature(),
-            e.enum("state_change_source", ea.STATE, ["manual", "zigbee", "unknown"]).withDescription("Source of the last state change"),
+            e
+                .enum("state_change_source", ea.STATE, ["manual", "zigbee", "unknown"])
+                .withDescription("What switched the output last. manual: the switch wired to the module, zigbee: a command received over Zigbee"),
         ],
         toZigbee: [lumi.toZigbee.lumi_switch_type, tz.on_off, lumi.toZigbee.lumi_switch_power_outage_memory],
         extend: [lumi.modernExtend.addManuSpecificLumiCluster(), m.forcePowerSource({powerSource: "Mains (single phase)"})],
