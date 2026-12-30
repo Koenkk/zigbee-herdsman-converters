@@ -19,6 +19,7 @@ export interface HomeAssistant {
     schema?: "emitter" | "receiver";
     entityCategory?: "config" | "diagnostic";
     deviceClass?: string;
+    stateClass?: "measurement" | "total" | "total_increasing" | null;
     enabledByDefault?: boolean;
     icon?: string;
     name?: string | null;
