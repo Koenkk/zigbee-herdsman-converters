@@ -9425,7 +9425,7 @@ export const fromZigbee = {
             const value = msg.data["245"] as number;
             if (value !== undefined) {
                 // The most significant byte is the source. For Zigbee commands, the least significant byte is the ZCL transaction number.
-                const lookup: KeyValueAny = {3: "manual", 7: "zigbee"};
+                const lookup: KeyValueAny = {2: "power_restored", 3: "manual", 7: "zigbee"};
                 return {state_change_source: lookup[value >>> 24] ?? "unknown"};
             }
         },
