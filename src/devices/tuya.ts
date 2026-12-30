@@ -6704,7 +6704,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "AR331",
         vendor: "Tuya",
         description: "Thermostatic radiator valve",
-        extend: [tuya.modernExtend.tuyaBase({dp: true, timeStart: "1970"})],
+        extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnDeviceAnnounce: true, timeStart: "1970"})],
         exposes: [
             e.battery().withUnit("%"),
             e.child_lock(),
@@ -6867,7 +6867,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Tuya",
         description: "Thermostatic radiator valve",
         fromZigbee: [fzLocal.ar331ProDp114Corrector],
-        extend: [tuya.modernExtend.tuyaBase({dp: true, timeStart: "1970"})],
+        extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnDeviceAnnounce: true, timeStart: "1970"})],
         exposes: [
             e.battery().withUnit("%"),
             e.binary("battery_status", ea.STATE, true, false).withDescription("Battery low warning"),
