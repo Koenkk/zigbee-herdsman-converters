@@ -1,4 +1,4 @@
-import {beforeEach, describe, expect, test, vi} from "vitest";
+import {beforeAll, beforeEach, describe, expect, test, vi} from "vitest";
 import {Zcl} from "zigbee-herdsman";
 import {Group} from "zigbee-herdsman/dist/controller/model";
 import * as zhc from "../src";
@@ -715,53 +715,52 @@ describe("toZigbee converters", () => {
     });
 
     describe("zcl_command", () => {
-        test("should send a cluster-specific command to a group", async () => {
-            const group = Group.create(1);
-            vi.spyOn(group, "command").mockResolvedValue(undefined);
+        const convertSet = zhc.toZigbee.zcl_command.convertSet;
+        const options = {manufacturerCode: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V};
+        const endpoint = mockDevice({modelID: "test_device", endpoints: [{ID: 1}]}).endpoints[0];
+        let group: Group;
+
+        beforeAll(() => {
+            group = Group.create(1);
+        });
+
+        beforeEach(() => {
+            group.command = vi.fn();
+            endpoint.zclCommand = vi.fn();
+        });
+
+        // biome-ignore lint/suspicious/noExplicitAny: mock call arguments
+        const encode = ([cluster, command, payload, opts]: any[]) =>
+            Zcl.Frame.create(Zcl.FrameType.SPECIFIC, Zcl.Direction.CLIENT_TO_SERVER, true, opts.manufacturerCode, 1, command, cluster, payload, {});
+
+        test("sends command to group", async () => {
             const payload = {groupid: 1, sceneid: 4};
-            const options = {srcEndpoint: 2};
-
-            await zhc.toZigbee.zcl_command.convertSet(group, "zclcommand", {cluster: "genScenes", command: "recall", payload, options}, null);
-
-            expect(group.command).toHaveBeenCalledWith("genScenes", "recall", payload, options);
+            await convertSet(group, "zclcommand", {cluster: "genScenes", command: "recall", payload}, null);
+            expect(group.command).toHaveBeenCalledWith("genScenes", "recall", payload, {});
         });
 
-        test("should send raw payload bytes to an endpoint", async () => {
-            const device = mockDevice({modelID: "test_device", endpoints: [{ID: 1}]});
-            vi.spyOn(device.endpoints[0], "zclCommand").mockResolvedValue(undefined);
-            const bytes = [0x00, 0xff, 0x80];
-            const options = {manufacturerCode: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V};
+        test.each([5, "genScenes"])("sends payload_bytes as-is with cluster %s", async (cluster) => {
+            const value = {cluster, command: 2, payload_bytes: [0x00, 0xff, 0x80], options};
+            await convertSet(group, "zclcommand", value, null);
+            await convertSet(endpoint, "zclcommand", value, null);
 
-            await zhc.toZigbee.zcl_command.convertSet(
-                device.endpoints[0],
-                "zclcommand",
-                {cluster: 5, command: 2, payload_bytes: bytes, options},
-                null,
-            );
-
-            expect(device.endpoints[0].zclCommand).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    ID: 5,
-                    commands: {bytes: {ID: 2, name: "bytes", parameters: [{name: "data", type: Zcl.BuffaloZclDataType.BUFFER}]}},
-                }),
-                2,
-                {data: bytes},
-                options,
-                {},
-                false,
-                Zcl.FrameType.SPECIFIC,
-            );
+            for (const mock of [vi.mocked(group.command), vi.mocked(endpoint.zclCommand)]) {
+                const frame = encode(mock.mock.calls[0]);
+                expect(frame.cluster.ID).toStrictEqual(5);
+                // frame control, manufacturer code (2), transaction, command, payload
+                expect(frame.toBuffer()).toStrictEqual(Buffer.from([0x15, 0x0b, 0x10, 1, 2, 0x00, 0xff, 0x80]));
+            }
         });
 
-        test("should send raw payload bytes to a group", async () => {
-            const group = Group.create(2);
-            vi.spyOn(group, "command").mockResolvedValue(undefined);
-            const bytes = [0x00, 0xff, 0x80];
-            const options = {manufacturerCode: Zcl.ManufacturerCode.SIGNIFY_NETHERLANDS_B_V};
-
-            await zhc.toZigbee.zcl_command.convertSet(group, "zclcommand", {cluster: 5, command: 2, payload_bytes: bytes, options}, null);
-
-            expect(group.command).toHaveBeenCalledWith(expect.objectContaining({ID: 5}), 2, {data: bytes}, options);
+        test.each([
+            ["hex string", {payload_bytes: "00ff80"}],
+            ["out of range byte", {payload_bytes: [256]}],
+            ["command name", {command: "recall", payload_bytes: [1]}],
+            ["unknown cluster", {cluster: "unknown", payload_bytes: [1]}],
+            ["global frame", {frametype: Zcl.FrameType.GLOBAL}],
+        ])("rejects %s", async (_name, value) => {
+            await expect(convertSet(group, "zclcommand", {cluster: 5, command: 2, ...value}, null)).rejects.toThrow();
+            expect(group.command).not.toHaveBeenCalled();
         });
     });
 });

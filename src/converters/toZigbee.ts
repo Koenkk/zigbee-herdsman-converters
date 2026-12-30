@@ -1,6 +1,5 @@
 import {Zcl} from "zigbee-herdsman";
 import type {TClusterCommandPayload} from "zigbee-herdsman/dist/zspec/zcl/definition/clusters-types";
-import type {Cluster} from "zigbee-herdsman/dist/zspec/zcl/definition/tstype";
 import * as libColor from "../lib/color";
 import * as constants from "../lib/constants";
 import * as exposes from "../lib/exposes";
@@ -266,23 +265,28 @@ export const zcl_command: Tz.Converter = {
     key: ["zclcommand"],
     convertSet: async (entity, key, value, meta) => {
         utils.assertObject(value, key);
-        const bytes = value.payload_bytes;
-        const payload = bytes != null ? {data: bytes} : (value.payload ?? {});
         const options = value.options ?? {};
         const frameType = value.frametype ?? Zcl.FrameType.SPECIFIC;
-        let cluster: Cluster | number | string = value.cluster;
+        const bytes = value.payload_bytes;
+        let cluster = value.cluster;
+        let payload = value.payload ?? {};
+
+        if (frameType !== Zcl.FrameType.SPECIFIC && (bytes != null || utils.isGroup(entity))) {
+            throw new Error("Groups and 'payload_bytes' only support cluster-specific frames");
+        }
+
         if (bytes != null) {
-            if (frameType !== Zcl.FrameType.SPECIFIC) {
-                throw new Error("payload_bytes requires a cluster-specific ZCL frame");
+            // Send the bytes as-is, bypassing the command definition of the cluster (if any)
+            utils.assertNumber(value.command, "command");
+            if (!Array.isArray(bytes) || !bytes.every((b) => Number.isInteger(b) && utils.isInRange(0, 255, b))) {
+                throw new Error("'payload_bytes' must be an array of bytes (0-255)");
             }
-            const commands = {bytes: {ID: value.command, name: "bytes", parameters: [{name: "data", type: Zcl.BuffaloZclDataType.BUFFER}]}};
-            cluster = {ID: value.cluster, name: utils.printNumberAsHex(value.cluster, 4), attributes: {}, commands, commandsResponse: commands};
+            const commands = {raw: {ID: value.command, name: "raw", parameters: [{name: "data", type: Zcl.BuffaloZclDataType.BUFFER}]}};
+            cluster = {...Zcl.Utils.getCluster(cluster, options.manufacturerCode), commands, commandsResponse: commands};
+            payload = {data: bytes};
         }
 
         if (utils.isGroup(entity)) {
-            if (frameType !== Zcl.FrameType.SPECIFIC) {
-                throw new Error("Groups require a cluster-specific ZCL frame");
-            }
             await entity.command(cluster, value.command, payload, options);
         } else {
             await entity.zclCommand(cluster, value.command, payload, options, value.log_payload ?? {}, value.check_status ?? false, frameType);
@@ -292,7 +296,6 @@ export const zcl_command: Tz.Converter = {
         }
     },
 };
-
 export const arm_mode: Tz.Converter = {
     key: ["arm_mode"],
     convertSet: async (entity, key, value, meta) => {
