@@ -5,6 +5,7 @@ import * as tz from "../converters/toZigbee";
 import * as exposes from "../lib/exposes";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
+import * as store from "../lib/store";
 import type {
     Configure,
     Definition,
@@ -19,10 +20,6 @@ import type {
     Zh,
 } from "../lib/types";
 import * as utils from "../lib/utils";
-
-// Keypad (3RAK1099Z) arm/disarm state — kept at module scope so it persists between messages.
-let savedArmCode = "";
-let isArmed = false;
 
 const e = exposes.presets;
 const ea = exposes.access;
@@ -404,11 +401,15 @@ export const fzLocal = {
                 let notif: number;
                 let resultText: string;
 
+                // 状态按设备（IEEE 地址）隔离存储，多台 Keypad 互不影响。
+                const isArmed = store.getValue(meta.device, "isArmed", false) as boolean;
+                const savedArmCode = store.getValue(meta.device, "savedArmCode", "") as string;
+
                 if (mode === 0) {
                     // disarm
                     if (!isArmed || code === savedArmCode) {
-                        isArmed = false;
-                        savedArmCode = "";
+                        store.putValue(meta.device, "isArmed", false);
+                        store.clearValue(meta.device, "savedArmCode");
                         notif = 0;
                         resultText = "disarm successful";
                     } else {
@@ -417,16 +418,14 @@ export const fzLocal = {
                         setTimeout(() => {
                             // armRsp is an IAS ACE server->client command; it must be sent via commandResponse,
                             // using endpoint.command would get UNSUP_COMMAND back from the device.
-                            endpoint
-                                .commandResponse("ssIasAce", "armRsp", {armnotification: 4}, {}, msg.meta.zclTransactionSequenceNumber)
-                                .catch(() => {});
+                            endpoint.commandResponse("ssIasAce", "armRsp", {armnotification: 4}, {}, msg.meta.zclTransactionSequenceNumber).catch(() => {});
                         }, 200);
                         return {}; // ← return empty object, the frontend state won't change
                     }
                 } else {
                     // arm
-                    savedArmCode = code;
-                    isArmed = true;
+                    store.putValue(meta.device, "savedArmCode", code);
+                    store.putValue(meta.device, "isArmed", true);
                     notif = mode;
                     resultText = lookup[mode];
                 }
@@ -444,7 +443,7 @@ export const fzLocal = {
             if (msg.type === "commandGetPanelStatus") {
                 // Keypad sends this after reboot to query panel status; reply with armRsp to sync state.
                 // Don't overwrite arm_action, to avoid clobbering the previously saved arm/disarm state.
-                const notif = isArmed ? 1 : 0;
+                const notif = store.getValue(meta.device, "isArmed", false) ? 1 : 0;
                 const endpoint = msg.endpoint;
                 const seq = msg.meta.zclTransactionSequenceNumber;
                 setTimeout(() => {
