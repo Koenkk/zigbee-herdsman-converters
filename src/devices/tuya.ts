@@ -1003,6 +1003,36 @@ const spm02Thresholds: Tuya.ValueConverterSingle = {
     },
 };
 
+// For covers that ignore the go to position datapoint: when `calibration_time` is set the position is calculated from the travel time.
+const simulatedPosition = {
+    options: [
+        exposes.options.invert_cover(),
+        e
+            .numeric("calibration_time", ea.SET)
+            .withUnit("s")
+            .withValueMin(0)
+            .withValueMax(300)
+            .withDescription(
+                "Time in seconds the cover needs to fully open. When set, the position is calculated from the travel time (open=100, close=0, invert_cover is not used) (default 0: disabled).",
+            ),
+    ],
+    // Current position (0 = closed, 100 = open), also while moving
+    current: (entity: Zh.Endpoint | Zh.Group, state: KeyValue, options: KeyValue): number | undefined => {
+        const move = globalStore.getValue(entity, "move");
+        if (!move) return typeof state.position === "number" ? state.position : undefined;
+        const travelled = ((Date.now() - move.start) / (Number(options.calibration_time) * 1000)) * 100;
+        return Math.min(100, Math.max(0, move.open ? move.from + travelled : move.from - travelled));
+    },
+    startMove: (entity: Zh.Endpoint | Zh.Group, open: boolean, from: number, timer?: NodeJS.Timeout) => {
+        simulatedPosition.endMove(entity);
+        globalStore.putValue(entity, "move", {open, from, start: Date.now(), timer});
+    },
+    endMove: (entity: Zh.Endpoint | Zh.Group) => {
+        clearTimeout(globalStore.getValue(entity, "move")?.timer);
+        globalStore.clearValue(entity, "move");
+    },
+};
+
 const tzLocal = {
     dualRailDatapoints: {
         convertSet: async (entity, key, value, meta) => {
@@ -1749,6 +1779,40 @@ const tzLocal = {
         },
     } satisfies Tz.Converter,
     // biome-ignore lint/style/useNamingConvention: ignored using `--suppress`
+    TS0601_cover_simulated_position: {
+        key: ["state", "position"],
+        options: simulatedPosition.options,
+        convertSet: async (entity, key, value, meta) => {
+            const {calibration_time: calibrationTime} = meta.options;
+            if (!calibrationTime) return await legacy.tz.tuya_cover_control.convertSet(entity, key, value, meta);
+
+            const send = async (state: string) => await legacy.tz.tuya_cover_control.convertSet(entity, "state", state, meta);
+            // A new valid command replaces the pending stop
+            const cancelStop = () => clearTimeout(globalStore.getValue(entity, "move")?.timer);
+            if (key === "state") {
+                utils.validateValue(String(value).toLowerCase(), ["open", "close", "stop"]);
+                cancelStop();
+                return await send(value as string);
+            }
+
+            const target = Number(value);
+            if (!(target >= 0 && target <= 100)) throw new Error("Position must be between 0 and 100");
+            cancelStop();
+            if (target === 0 || target === 100) return await send(target === 0 ? "close" : "open");
+
+            const current = simulatedPosition.current(entity, meta.state, meta.options);
+            if (current === undefined) throw new Error("Position unknown, fully open or close the cover first");
+            if (Math.abs(target - current) < 2) return await send("stop");
+
+            const timer = setTimeout(
+                () => send("stop").catch((error) => logger.error(`Failed to stop cover at position ${value}: ${error.message}`, NS)),
+                (Math.abs(target - current) / 100) * Number(calibrationTime) * 1000,
+            );
+            simulatedPosition.startMove(entity, target > current, current, timer);
+            await send(target > current ? "open" : "close");
+        },
+    } satisfies Tz.Converter,
+    // biome-ignore lint/style/useNamingConvention: ignored using `--suppress`
     TS0601_cover_1_tilt: {
         key: ["tilt", "flip_angle"],
         convertSet: async (entity, key, value, meta) => {
@@ -2456,6 +2520,46 @@ const fzLocal = {
                 const corrected = Math.round(Math.max(5, Math.min(40, temp)) * 10);
                 tuya.sendDataPointValue(msg.endpoint as Zh.Endpoint, 114, corrected).catch(() => {});
             }
+        },
+    } satisfies Fz.Converter<"manuSpecificTuya", undefined, ["commandDataReport", "commandDataResponse"]>,
+    // biome-ignore lint/style/useNamingConvention: ignored using `--suppress`
+    TS0601_cover_simulated_position: {
+        cluster: "manuSpecificTuya",
+        type: ["commandDataReport", "commandDataResponse"],
+        options: simulatedPosition.options,
+        convert: (model, msg, publish, options, meta) => {
+            if (!options.calibration_time) return legacy.fz.tuya_cover.convert(model, msg, publish, options, meta);
+
+            const result: KeyValueAny = {};
+            for (const dpValue of msg.data.dpValues) {
+                const value = tuya.getDataValue(dpValue) as number;
+                const move = globalStore.getValue(msg.endpoint, "move");
+                let position: number;
+                if (dpValue.dp === 1 && (value === 0 || value === 2)) {
+                    // Started moving, already tracked when triggered by a position command
+                    const open = value === 0;
+                    if (move?.open !== open) {
+                        simulatedPosition.startMove(
+                            msg.endpoint,
+                            open,
+                            simulatedPosition.current(msg.endpoint, meta.state, options) ?? (open ? 0 : 100),
+                        );
+                    }
+                    continue;
+                }
+                if (dpValue.dp === 1 && value === 1 && move) {
+                    position = simulatedPosition.current(msg.endpoint, meta.state, options);
+                } else if (dpValue.dp === 3 && (value === 0 || value === 100)) {
+                    // Only the end positions are reliable, the device reports 0 = open and 100 = closed
+                    position = 100 - value;
+                } else {
+                    continue;
+                }
+                simulatedPosition.endMove(msg.endpoint);
+                result.position = Math.round(position);
+                result.state = result.position === 0 ? "CLOSE" : "OPEN";
+            }
+            return result;
         },
     } satisfies Fz.Converter<"manuSpecificTuya", undefined, ["commandDataReport", "commandDataResponse"]>,
     // biome-ignore lint/style/useNamingConvention: ignored using `--suppress`
@@ -28422,6 +28526,15 @@ export const definitions: DefinitionWithExtend[] = [
                 [103, "battery", tuya.valueConverter.raw],
             ],
         },
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_yenbr4om"]),
+        model: "TS0601_cover_simulated_position",
+        vendor: "BSEED",
+        description: "Zigbee curtain switch",
+        fromZigbee: [fzLocal.TS0601_cover_simulated_position],
+        toZigbee: [tzLocal.TS0601_cover_simulated_position],
+        exposes: [te.coverPosition()],
     },
     {
         fingerprint: tuya.fingerprint("TS0601", ["_TZE200_bjzrowv2", "_TZE204_bjzrowv2", "_TZE284_bjzrowv2"]),
