@@ -979,6 +979,7 @@ function sth1zDiagnostics(): ModernExtend {
 interface RtiTekEtrvCluster {
     attributes: {
         childLock: number;
+        faultCode: number;
         screenDirection: number;
         screenDisplayDuration: number;
         screenBrightness: number;
@@ -988,10 +989,14 @@ interface RtiTekEtrvCluster {
         temperatureControlMode: number;
         valveSwitchingDifference: number;
         frostProtectionEnabled: number;
+        comfortTemperature: number;
+        ecoTemperature: number;
         lowBatteryValveState: number;
         motorTravelCalibration: number;
+        motorTravelCalibrationError: number;
         holidayDuration: number;
         boostDuration: number;
+        temporaryManualMode: number;
     };
     commands: never;
     commandResponses: never;
@@ -1010,6 +1015,7 @@ export const definitions: DefinitionWithExtend[] = [
                 ID: rtiTekFd22Id,
                 attributes: {
                     childLock: {name: "childLock", ID: 0x0001, type: Zcl.DataType.BOOLEAN, write: true},
+                    faultCode: {name: "faultCode", ID: 0x0002, type: Zcl.DataType.BITMAP32},
                     screenDirection: {name: "screenDirection", ID: 0x0008, type: Zcl.DataType.UINT8, write: true},
                     screenDisplayDuration: {name: "screenDisplayDuration", ID: 0x0009, type: Zcl.DataType.UINT16, write: true},
                     screenBrightness: {name: "screenBrightness", ID: 0x000a, type: Zcl.DataType.UINT8, write: true},
@@ -1019,10 +1025,14 @@ export const definitions: DefinitionWithExtend[] = [
                     temperatureControlMode: {name: "temperatureControlMode", ID: 0x1004, type: Zcl.DataType.ENUM8, write: true},
                     valveSwitchingDifference: {name: "valveSwitchingDifference", ID: 0x1005, type: Zcl.DataType.INT16, write: true},
                     frostProtectionEnabled: {name: "frostProtectionEnabled", ID: 0x1007, type: Zcl.DataType.BOOLEAN, write: true},
+                    comfortTemperature: {name: "comfortTemperature", ID: 0x1008, type: Zcl.DataType.INT16, write: true},
+                    ecoTemperature: {name: "ecoTemperature", ID: 0x1009, type: Zcl.DataType.INT16, write: true},
                     lowBatteryValveState: {name: "lowBatteryValveState", ID: 0x1013, type: Zcl.DataType.UINT8, write: true},
                     motorTravelCalibration: {name: "motorTravelCalibration", ID: 0x1016, type: Zcl.DataType.BOOLEAN, write: true},
+                    motorTravelCalibrationError: {name: "motorTravelCalibrationError", ID: 0x1017, type: Zcl.DataType.UINT8},
                     holidayDuration: {name: "holidayDuration", ID: 0x1018, type: Zcl.DataType.UINT32, write: true},
                     boostDuration: {name: "boostDuration", ID: 0x1019, type: Zcl.DataType.UINT32, write: true},
+                    temporaryManualMode: {name: "temporaryManualMode", ID: 0x101f, type: Zcl.DataType.UINT8},
                 },
                 commands: {},
                 commandsResponse: {},
@@ -1161,6 +1171,57 @@ export const definitions: DefinitionWithExtend[] = [
                 access: "SET",
                 entityCategory: "config",
                 description: "Start valve travel calibration",
+            }),
+            m.numeric<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "comfort_temperature",
+                cluster: rtiTekFd22,
+                attribute: "comfortTemperature",
+                valueMin: 5,
+                valueMax: 35,
+                valueStep: 0.5,
+                unit: "°C",
+                scale: 100,
+                entityCategory: "config",
+                description: "Comfort temperature",
+            }),
+            m.numeric<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "eco_temperature",
+                cluster: rtiTekFd22,
+                attribute: "ecoTemperature",
+                valueMin: 5,
+                valueMax: 35,
+                valueStep: 0.5,
+                unit: "°C",
+                scale: 100,
+                entityCategory: "config",
+                description: "Eco temperature",
+            }),
+            m.enumLookup<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "temporary_manual_mode",
+                cluster: rtiTekFd22,
+                attribute: "temporaryManualMode",
+                lookup: {inactive: 0, active: 1},
+                access: "STATE",
+                entityCategory: "diagnostic",
+                description: "Temporary manual temperature status",
+            }),
+            m.enumLookup<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "motor_calibration_error",
+                cluster: rtiTekFd22,
+                attribute: "motorTravelCalibrationError",
+                lookup: {success: 0, failed: 1},
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
+                description: "Motor travel calibration status",
+            }),
+            m.numeric<"rtiTekFd22", RtiTekEtrvCluster>({
+                name: "error_code",
+                cluster: rtiTekFd22,
+                attribute: "faultCode",
+                access: "STATE_GET",
+                entityCategory: "diagnostic",
+                description:
+                    "Error bitmap (bit0=internal sensor fault, bit1=motor operation fault, bit2=critical battery level, bit3=firmware upgrade disabled due to low battery, bit4=battery)",
             }),
         ],
     },
