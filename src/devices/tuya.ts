@@ -33471,7 +33471,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .numeric("ec_calibration", ea.STATE_SET)
                 .withValueMin(0.2)
                 .withValueMax(2)
-                .withValueStep(0.01)
+                .withValueStep(0.001)
                 .withDescription("EC calibration coefficient"),
             tuya.exposes.temperatureUnit(),
             e
@@ -33488,7 +33488,7 @@ export const definitions: DefinitionWithExtend[] = [
                 [110, "temperature_calibration", tuya.valueConverter.divideBy100],
                 [111, "humidity_calibration", tuya.valueConverter.divideBy100],
                 [112, "probe_temperature_calibration", tuya.valueConverter.divideBy10],
-                [114, "ec_calibration", tuya.valueConverter.divideBy100],
+                [114, "ec_calibration", tuya.valueConverter.divideBy1000],
                 [118, "humidity", tuya.valueConverter.divideBy100],
                 [120, "temperature_unit", tuya.valueConverter.temperatureUnitEnum],
                 [
@@ -33540,7 +33540,7 @@ export const definitions: DefinitionWithExtend[] = [
                 .numeric("fertility_calibration", ea.STATE_SET)
                 .withValueMin(0.2)
                 .withValueMax(2)
-                .withValueStep(0.01)
+                .withValueStep(0.001)
                 .withDescription("Fertility calibration coefficient"),
             tuya.exposes.temperatureUnit(),
             e
@@ -33565,7 +33565,7 @@ export const definitions: DefinitionWithExtend[] = [
                 [111, "humidity_calibration", tuya.valueConverter.divideBy100],
                 [112, "probe_temperature_calibration", tuya.valueConverter.divideBy10],
                 [113, "moisture_calibration", tuya.valueConverter.divideBy100],
-                [114, "fertility_calibration", tuya.valueConverter.divideBy100],
+                [114, "fertility_calibration", tuya.valueConverter.divideBy1000],
                 [118, "humidity", tuya.valueConverter.divideBy100],
                 [120, "temperature_unit", tuya.valueConverter.temperatureUnitEnum],
                 [
