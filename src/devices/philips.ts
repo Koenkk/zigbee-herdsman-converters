@@ -5343,7 +5343,7 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Runner single spotlight (White)",
         extend: [philips.m.light({colorTemp: {range: [153, 454]}}), m.identify()],
     },
-        {
+    {
         zigbeeModel: ["929003812201"],
         model: "929003812201",
         vendor: "Philips",
