@@ -33,9 +33,9 @@ export const definitions: DefinitionWithExtend[] = [
     },
     {
         fingerprint: tuya.fingerprint("TS011F", ["_TZ3008_2iwjc1vl"]),
-        model: "GDG16",
+        model: "GDG16-PC146ZUKSKM2PDAC1B",
         vendor: "BSEED",
-        description: "Double socket with USB-C and total power monitoring",
+        description: "UK Double socket with USB-C and power monitoring",
         extend: [
             tuya.modernExtend.tuyaBase(),
             tuya.modernExtend.tuyaMagicPacket(),
