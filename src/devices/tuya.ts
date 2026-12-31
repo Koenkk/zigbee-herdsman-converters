@@ -33433,4 +33433,205 @@ export const definitions: DefinitionWithExtend[] = [
             ],
         },
     },
+    {
+        fingerprint: tuya.fingerprint("EZL01TH", ["Excellux"]),
+        model: "EZ-L01TH",
+        vendor: "Excellux",
+        description: "Temperature and humidity sensor with screen",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [
+            e.battery(),
+            e.temperature(),
+            e.humidity(),
+            tuya.exposes.temperatureCalibration().withValueStep(0.01),
+            tuya.exposes.humidityCalibration().withValueMin(-10).withValueMax(10).withValueStep(0.01),
+            tuya.exposes.temperatureUnit(),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [4, "battery", tuya.valueConverter.raw],
+                [5, "temperature", tuya.valueConverter.divideBy100],
+                [110, "temperature_calibration", tuya.valueConverter.divideBy100],
+                [111, "humidity_calibration", tuya.valueConverter.divideBy100],
+                [118, "humidity", tuya.valueConverter.divideBy100],
+                [120, "temperature_unit", tuya.valueConverter.temperatureUnitEnum],
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("EZL02NTH", ["Excellux"]),
+        model: "EZ-L02NTH",
+        vendor: "Excellux",
+        description: "Temperature and humidity sensor with screen and temperature probe",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [
+            e.battery(),
+            e.temperature(),
+            e.humidity(),
+            e.numeric("probe_temperature", ea.STATE).withUnit("°C").withDescription("Measured probe temperature"),
+            tuya.exposes.temperatureCalibration().withValueStep(0.01),
+            tuya.exposes.humidityCalibration().withValueMin(-10).withValueMax(10).withValueStep(0.01),
+            e
+                .numeric("probe_temperature_calibration", ea.STATE_SET)
+                .withValueMin(-2)
+                .withValueMax(2)
+                .withValueStep(0.1)
+                .withUnit("°C")
+                .withDescription("Probe temperature calibration"),
+            tuya.exposes.temperatureUnit(),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "probe_temperature", tuya.valueConverter.divideBy10],
+                [4, "battery", tuya.valueConverter.raw],
+                [5, "temperature", tuya.valueConverter.divideBy100],
+                [110, "temperature_calibration", tuya.valueConverter.divideBy100],
+                [111, "humidity_calibration", tuya.valueConverter.divideBy100],
+                [112, "probe_temperature_calibration", tuya.valueConverter.divideBy10],
+                [118, "humidity", tuya.valueConverter.divideBy100],
+                [120, "temperature_unit", tuya.valueConverter.temperatureUnitEnum],
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("EZL09TDS", ["Excellux"]),
+        model: "EZ-L09TDS",
+        vendor: "Excellux",
+        description: "Temperature and humidity sensor with screen and TDS probe",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [
+            e.battery(),
+            e.temperature(),
+            e.humidity(),
+            e.numeric("probe_temperature", ea.STATE).withUnit("°C").withDescription("Measured probe temperature"),
+            e.numeric("ec", ea.STATE).withUnit("μS/cm").withDescription("Electrical conductivity at 25°C"),
+            e.numeric("tds", ea.STATE).withUnit("ppm").withDescription("Total dissolved solids"),
+            e.numeric("salinity", ea.STATE).withUnit("‰").withDescription("Salinity"),
+            tuya.exposes.temperatureCalibration().withValueStep(0.01),
+            tuya.exposes.humidityCalibration().withValueMin(-10).withValueMax(10).withValueStep(0.01),
+            e
+                .numeric("probe_temperature_calibration", ea.STATE_SET)
+                .withValueMin(-2)
+                .withValueMax(2)
+                .withValueStep(0.1)
+                .withUnit("°C")
+                .withDescription("Probe temperature calibration"),
+            e
+                .numeric("ec_calibration", ea.STATE_SET)
+                .withValueMin(0.2)
+                .withValueMax(2)
+                .withValueStep(0.001)
+                .withDescription("EC calibration coefficient"),
+            tuya.exposes.temperatureUnit(),
+            e
+                .enum("display_probe_parameters", ea.STATE_SET, ["cyclic", "temperature", "ec", "tds", "temperature_ec", "temperature_tds", "ec_tds"])
+                .withDescription("Probe parameters shown on the screen, cyclic alternates between them"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "probe_temperature", tuya.valueConverter.divideBy10],
+                [4, "battery", tuya.valueConverter.raw],
+                [5, "temperature", tuya.valueConverter.divideBy100],
+                [104, "tds", tuya.valueConverter.raw],
+                [105, "salinity", tuya.valueConverter.divideBy100],
+                [110, "temperature_calibration", tuya.valueConverter.divideBy100],
+                [111, "humidity_calibration", tuya.valueConverter.divideBy100],
+                [112, "probe_temperature_calibration", tuya.valueConverter.divideBy10],
+                [114, "ec_calibration", tuya.valueConverter.divideBy1000],
+                [118, "humidity", tuya.valueConverter.divideBy100],
+                [120, "temperature_unit", tuya.valueConverter.temperatureUnitEnum],
+                [
+                    121,
+                    "display_probe_parameters",
+                    tuya.valueConverterBasic.lookup({
+                        cyclic: tuya.enum(0),
+                        temperature: tuya.enum(1),
+                        ec: tuya.enum(2),
+                        tds: tuya.enum(3),
+                        temperature_ec: tuya.enum(4),
+                        temperature_tds: tuya.enum(5),
+                        ec_tds: tuya.enum(6),
+                    }),
+                ],
+                [124, "ec", tuya.valueConverter.raw],
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("EZL500FL", ["Excellux"]),
+        model: "EZ-L500FL",
+        vendor: "Excellux",
+        description: "Temperature and humidity sensor with screen and soil probe",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [
+            e.battery(),
+            e.temperature(),
+            e.humidity(),
+            e.soil_moisture(),
+            e.numeric("probe_temperature", ea.STATE).withUnit("°C").withDescription("Measured probe temperature"),
+            e.numeric("fertility", ea.STATE).withUnit("μS/cm").withDescription("Soil fertility"),
+            tuya.exposes.temperatureCalibration().withValueStep(0.01),
+            tuya.exposes.humidityCalibration().withValueMin(-10).withValueMax(10).withValueStep(0.01),
+            e
+                .numeric("probe_temperature_calibration", ea.STATE_SET)
+                .withValueMin(-2)
+                .withValueMax(2)
+                .withValueStep(0.1)
+                .withUnit("°C")
+                .withDescription("Probe temperature calibration"),
+            e
+                .numeric("moisture_calibration", ea.STATE_SET)
+                .withValueMin(0.2)
+                .withValueMax(1.5)
+                .withValueStep(0.01)
+                .withDescription("Moisture calibration coefficient. Higher for loose/hard soil, lower for wet/soft clay."),
+            e
+                .numeric("fertility_calibration", ea.STATE_SET)
+                .withValueMin(0.2)
+                .withValueMax(2)
+                .withValueStep(0.001)
+                .withDescription("Fertility calibration coefficient"),
+            tuya.exposes.temperatureUnit(),
+            e
+                .enum("display_probe_parameters", ea.STATE_SET, [
+                    "cyclic",
+                    "temperature",
+                    "fertility",
+                    "moisture",
+                    "temperature_fertility",
+                    "temperature_moisture",
+                    "fertility_moisture",
+                ])
+                .withDescription("Probe parameters shown on the screen, cyclic alternates between them"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "probe_temperature", tuya.valueConverter.divideBy10],
+                [3, "soil_moisture", tuya.valueConverter.raw],
+                [4, "battery", tuya.valueConverter.raw],
+                [5, "temperature", tuya.valueConverter.divideBy100],
+                [110, "temperature_calibration", tuya.valueConverter.divideBy100],
+                [111, "humidity_calibration", tuya.valueConverter.divideBy100],
+                [112, "probe_temperature_calibration", tuya.valueConverter.divideBy10],
+                [113, "moisture_calibration", tuya.valueConverter.divideBy100],
+                [114, "fertility_calibration", tuya.valueConverter.divideBy1000],
+                [118, "humidity", tuya.valueConverter.divideBy100],
+                [120, "temperature_unit", tuya.valueConverter.temperatureUnitEnum],
+                [
+                    121,
+                    "display_probe_parameters",
+                    tuya.valueConverterBasic.lookup({
+                        cyclic: tuya.enum(0),
+                        temperature: tuya.enum(1),
+                        fertility: tuya.enum(2),
+                        moisture: tuya.enum(3),
+                        temperature_fertility: tuya.enum(4),
+                        temperature_moisture: tuya.enum(5),
+                        fertility_moisture: tuya.enum(6),
+                    }),
+                ],
+                [124, "fertility", tuya.valueConverter.raw],
+            ],
+        },
+    },
 ];
