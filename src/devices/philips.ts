@@ -5343,6 +5343,20 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Runner single spotlight (White)",
         extend: [philips.m.light({colorTemp: {range: [153, 454]}}), m.identify()],
     },
+        {
+        zigbeeModel: ["929003812201"],
+        model: "929003812201",
+        vendor: "Philips",
+        description: "Hue White ambiance Runner single spotlight (black)",
+        extend: [philips.m.light({colorTemp: {range: [153, 454]}}), m.identify()],
+    },
+    {
+        zigbeeModel: ["929003812401"],
+        model: "929003812401",
+        vendor: "Philips",
+        description: "Hue White ambiance Runner single spotlight (black) with dimmer switch",
+        extend: [philips.m.light({colorTemp: {range: [153, 454]}}), m.identify()],
+    },
     {
         zigbeeModel: ["LCD018"],
         model: "929004291501",
