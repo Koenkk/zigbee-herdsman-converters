@@ -525,8 +525,12 @@ export function getTransition(entity: Zh.Endpoint | Zh.Group, key: string, meta:
          * for IKEA TRADFRI bulbs.
          * To workaround this we skip the transition for the brightness as it is applied first.
          * https://github.com/Koenkk/zigbee2mqtt/issues/1810
+         *
+         * When options.ikea_prefer_brightness_transition is set, we can ignore
+         * this workaround because we do the reverse and send color without
+         * transition, then brightness with transition.
          */
-        if (key === "brightness" && (message.color != null || message.color_temp != null)) {
+        if (options.ikea_prefer_brightness_transition !== true && key === "brightness" && (message.color != null || message.color_temp != null)) {
             return {time: 0, specified: false};
         }
     }
