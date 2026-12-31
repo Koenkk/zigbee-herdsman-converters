@@ -1221,7 +1221,7 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_6hrnp30w"]),
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_6hrnp30w", "_TZE2841000000_6hrnp30w"]),
         model: "ZMP1",
         vendor: "Zemismart",
         description: "Blind driver",

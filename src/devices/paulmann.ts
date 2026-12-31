@@ -375,6 +375,7 @@ export const definitions: DefinitionWithExtend[] = [
         fromZigbee: [fzLocal.paulmann50141ColorTemperatureStopCommand],
         extend: [
             m.battery({percentageReporting: false}),
+            m.forcePowerSource({powerSource: "Battery"}),
             m.commandsOnOff({
                 commands: ["on", "off"],
             }),
@@ -511,7 +512,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "501.39",
         vendor: "Paulmann",
         description: "Universal-switch white",
-        extend: [m.onOff({powerOnBehavior: false})],
+        extend: [tuya.modernExtend.tuyaMagicPacket(), m.onOff({powerOnBehavior: false})],
     },
     {
         zigbeeModel: ["371222402"],

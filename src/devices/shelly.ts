@@ -305,6 +305,24 @@ const shellyDeviceEndpoints = (endpoints: Record<string, number>): ModernExtend 
     isModernExtend: true,
 });
 
+// On 2PM Gen4, extra endpoints can repeat the relay clusters across interviews.
+// Limit cluster discovery during reporting setup to the two physical relays.
+function shelly2PMRelays(extend: ModernExtend): ModernExtend {
+    const configure: Configure[] = extend.configure.map((step) => (device, ...rest) => {
+        if (device.softwareBuildID !== "2.2.2") return step(device, ...rest);
+        const relays = new Proxy(device, {
+            get(target, property) {
+                if (property === "endpoints") return target.endpoints.filter((ep) => ep.ID === 1 || ep.ID === 2);
+                const value = Reflect.get(target, property);
+                return typeof value === "function" && property !== "constructor" ? value.bind(target) : value;
+            },
+            set: (target, property, value) => Reflect.set(target, property, value),
+        });
+        return step(relays, ...rest);
+    });
+    return {...extend, configure};
+}
+
 const shellyPresenceEndpointNames = (device: Zh.Device | DummyDevice): string[] => {
     // Without a device (documentation/expose generation) show what the hardware can do. On a real
     // device use the discovered zone count, and before discovery assume the single main zone that
@@ -460,6 +478,17 @@ interface ShellyLightLevel {
         lightLevel: number;
         darkThreshold: number;
         brightThreshold: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
+interface ShellyLedStrip {
+    attributes: {
+        currentEffect: number;
+        speed: number;
+        intensity: number;
+        palette: number;
     };
     commands: never;
     commandResponses: never;
@@ -2098,6 +2127,75 @@ const shellyModernExtend = {
             }),
         ];
     },
+    // Custom LedStrip cluster of the Nolu lights, see
+    // https://shelly-api-docs.shelly.cloud/gen2/Integrations/Zigbee/CustomClusters/LedStripCluster
+    // While an effect other than "solid" is active, Color Control commands have no visible result.
+    shellyLedStrip(args: {effects: KeyValue}): ModernExtend[] {
+        const options = {manufacturerCode: Zcl.ManufacturerCode.SHELLY};
+        return [
+            m.deviceAddCustomCluster("shellyLedStrip", {
+                name: "shellyLedStrip",
+                ID: 0xfc06,
+                manufacturerCode: Zcl.ManufacturerCode.SHELLY,
+                attributes: {
+                    currentEffect: {name: "currentEffect", ID: 0x0000, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    speed: {name: "speed", ID: 0x0001, type: Zcl.DataType.UINT8, write: true, max: 100},
+                    intensity: {name: "intensity", ID: 0x0002, type: Zcl.DataType.UINT8, write: true, max: 100},
+                    palette: {name: "palette", ID: 0x0006, type: Zcl.DataType.UINT8, write: true, max: 8},
+                },
+                commands: {},
+                commandsResponse: {},
+            }),
+            m.enumLookup<"shellyLedStrip", ShellyLedStrip>({
+                name: "led_effect",
+                label: "LED effect",
+                cluster: "shellyLedStrip",
+                attribute: "currentEffect",
+                lookup: args.effects,
+                description: "Built-in light effect, solid shows the plain color",
+                zigbeeCommandOptions: options,
+                reporting: {min: "MIN", max: "1_HOUR", change: 1},
+                access: "ALL",
+            }),
+            m.numeric<"shellyLedStrip", ShellyLedStrip>({
+                name: "led_effect_speed",
+                label: "LED effect speed",
+                cluster: "shellyLedStrip",
+                attribute: "speed",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                description: "Speed of the LED effect",
+                zigbeeCommandOptions: options,
+                reporting: false,
+                access: "ALL",
+            }),
+            m.numeric<"shellyLedStrip", ShellyLedStrip>({
+                name: "led_effect_intensity",
+                label: "LED effect intensity",
+                cluster: "shellyLedStrip",
+                attribute: "intensity",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                description: "Intensity of the LED effect",
+                zigbeeCommandOptions: options,
+                reporting: false,
+                access: "ALL",
+            }),
+            m.enumLookup<"shellyLedStrip", ShellyLedStrip>({
+                name: "led_effect_palette",
+                label: "LED effect palette",
+                cluster: "shellyLedStrip",
+                attribute: "palette",
+                lookup: {rainbow: 0, pastel: 1, fire: 2, forest: 3, ocean: 4, monochrome: 5, harmony: 6, contrast: 7, complementary: 8},
+                description: "Color palette used by palette based effects",
+                zigbeeCommandOptions: options,
+                reporting: false,
+                access: "ALL",
+            }),
+        ];
+    },
 };
 
 // =============================================================================
@@ -3536,6 +3634,21 @@ export const definitions: DefinitionWithExtend[] = [
                     {ID: 242, profileID: 41440, deviceID: 97, inputClusters: [], outputClusters: [33]},
                 ],
             },
+            {
+                type: "Router",
+                manufacturerName: "Shelly",
+                modelID: "2PM",
+                softwareBuildID: "2.2.2",
+                endpoints: [
+                    {ID: 1, inputClusters: [0, 3, 4, 5, 6, 2820, 1794], outputClusters: [25]},
+                    {ID: 2, inputClusters: [4, 5, 6, 2820, 1794], outputClusters: []},
+                    {ID: 3},
+                    {ID: 4, inputClusters: [7], outputClusters: [3, 4, 5, 6]},
+                    {ID: 5},
+                    {ID: 239},
+                    {ID: 242},
+                ],
+            },
         ],
         model: "S4SW-002P16EU-SWITCH",
         vendor: "Shelly",
@@ -3568,8 +3681,8 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         extend: [
             shellyDeviceEndpoints({l1: 1, l2: 2, sw1: 3, sw2: 4}),
-            m.onOff({powerOnBehavior: false, endpointNames: ["l1", "l2"]}),
-            m.electricityMeter({producedEnergy: true, acFrequency: true, endpointNames: ["l1", "l2"]}),
+            shelly2PMRelays(m.onOff({powerOnBehavior: false, endpointNames: ["l1", "l2"]})),
+            shelly2PMRelays(m.electricityMeter({producedEnergy: true, acFrequency: true, endpointNames: ["l1", "l2"]})),
             ...shellyModernExtend.shellyCustomClusters(),
             shellyModernExtend.shellyRPCSetup(["2PMSwitchInputMode"]),
             shellyModernExtend.shellyWiFiSetup(),
@@ -3886,6 +3999,35 @@ export const definitions: DefinitionWithExtend[] = [
                 }
             }
         },
+    },
+    {
+        zigbeeModel: ["Nolu Mosaic"],
+        model: "S4NL-0A11EUM",
+        vendor: "Shelly",
+        description: "Nolu Mosaic Gen4",
+        ota: true,
+        extend: [
+            m.light({color: {modes: ["xy", "hs"]}, powerOnBehavior: true}),
+            // Firmware 2.1.99 falls back to rainbow for effect IDs above 10, so only 0-10 are offered.
+            ...shellyModernExtend.shellyLedStrip({
+                effects: {
+                    solid: 0,
+                    blink: 1,
+                    fade: 2,
+                    rainbow: 3,
+                    colorwipe: 4,
+                    aurora: 5,
+                    twinkle: 6,
+                    glitterwaves: 7,
+                    meteors: 8,
+                    snow: 9,
+                    lightning: 10,
+                },
+            }),
+            ...shellyModernExtend.shellyCustomClusters(),
+            shellyModernExtend.shellyWiFiSetup(),
+            m.identify(),
+        ],
     },
     {
         fingerprint: [{modelID: "Dimmer 0-1/10", manufacturerName: "Shelly"}],

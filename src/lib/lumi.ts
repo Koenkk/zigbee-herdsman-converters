@@ -6609,11 +6609,22 @@ function writeW600ExternalSensorSample(entity: Zh.Endpoint, channel: W600Externa
 
 function createW600Heartbeat(): ModernExtend {
     return {
+        // Heartbeat is often not reported by the device itself, but can be read.
+        ...modernExtend.poll({
+            key: "w600_heartbeat",
+            defaultIntervalSeconds: 6 * 60 * 60,
+            poll: async (device) => {
+                await readW600LumiAttribute(device.getEndpoint(1), W600_ATTR_HEARTBEAT);
+            },
+        }),
         exposes: [
-            e.battery().withDescription("Battery percentage"),
-            e.battery_voltage().withHomeAssistant({icon: "mdi:current-dc"}),
-            e.valve_alarm().withDescription("Indicates whether temperature control abnormal notification has reported an active alert"),
-            e.binary("window_open", ea.STATE, true, false).withDescription("Indicates whether open window detection has reported an open window"),
+            e.battery().withAccess(ea.STATE_GET).withDescription("Battery percentage"),
+            e.battery_voltage().withAccess(ea.STATE_GET).withHomeAssistant({icon: "mdi:current-dc"}),
+            e
+                .valve_alarm()
+                .withAccess(ea.STATE_GET)
+                .withDescription("Indicates whether temperature control abnormal notification has reported an active alert"),
+            e.binary("window_open", ea.STATE_GET, true, false).withDescription("Indicates whether open window detection has reported an open window"),
         ],
         fromZigbee: [
             {
@@ -6659,6 +6670,15 @@ function createW600Heartbeat(): ModernExtend {
                     return Object.keys(result).length > 0 ? result : undefined;
                 },
             } satisfies Fz.Converter<"manuSpecificLumi", ManuSpecificLumi, ["attributeReport", "readResponse"]>,
+        ],
+        toZigbee: [
+            {
+                key: ["battery", "voltage", "valve_alarm", "window_open"],
+                convertGet: async (entity) => {
+                    assertEndpoint(entity);
+                    await readW600LumiAttribute(entity, W600_ATTR_HEARTBEAT);
+                },
+            },
         ],
         isModernExtend: true,
     };
@@ -9395,6 +9415,18 @@ export const fromZigbee = {
             if (msg.data.onOff !== undefined && ![4, 5, 6].includes(msg.endpoint.ID)) {
                 const property = postfixWithEndpointName("state", msg, model, meta);
                 return {[property]: msg.data.onOff === 1 ? "ON" : "OFF"};
+            }
+        },
+    } satisfies Fz.Converter<"genOnOff", undefined, ["attributeReport", "readResponse"]>,
+    lumi_state_change_source: {
+        cluster: "genOnOff",
+        type: ["attributeReport", "readResponse"],
+        convert: (model, msg, publish, options, meta) => {
+            const value = msg.data["245"] as number;
+            if (value !== undefined) {
+                // The most significant byte is the source. For Zigbee commands, the least significant byte is the ZCL transaction number.
+                const lookup: KeyValueAny = {3: "manual", 7: "zigbee"};
+                return {state_change_source: lookup[value >>> 24] ?? "unknown"};
             }
         },
     } satisfies Fz.Converter<"genOnOff", undefined, ["attributeReport", "readResponse"]>,

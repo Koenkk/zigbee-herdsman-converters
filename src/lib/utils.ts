@@ -709,13 +709,13 @@ export function assertObject<T extends Record<string, any>>(value: unknown, prop
 
 export function assertArray(value: unknown, property?: string): asserts value is Array<unknown> {
     if (!Array.isArray(value)) {
-        throw new Error(`${property ? `'${property}'` : "Value"} is not an array, got ${typeof value} (${value.toString()})`);
+        throw new Error(`${property ? `'${property}'` : "Value"} is not an array, got ${typeof value} (${String(value)})`);
     }
 }
 
 export function assertString(value: unknown, property?: string): asserts value is string {
     if (typeof value !== "string") {
-        throw new Error(`${property ? `'${property}'` : "Value"} is not a string, got ${typeof value} (${value.toString()})`);
+        throw new Error(`${property ? `'${property}'` : "Value"} is not a string, got ${typeof value} (${String(value)})`);
     }
 }
 
