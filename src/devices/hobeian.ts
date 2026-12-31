@@ -2852,7 +2852,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "ZG-IR02",
         vendor: "HOBEIAN",
         description: "Smart Air IR remote switch",
-         extend: [
+        extend: [
             tuya.modernExtend.tuyaBase({dp: true}),
             zosung.zosungExtend.addZosungIRTransmitCluster(),
             zosung.zosungExtend.addZosungIRControlCluster(),
@@ -2868,60 +2868,81 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         toZigbee: [tzLocal.zgIr01IrCodeToSend, tzZosung.zosung_learn_ir_code],
         exposes: [
-            e.numeric('air_id',ea.STATE_SET)
-            .withValueMin(0)
-            .withValueMax(547)
-            .withDescription("Air conditioner [Air ID], Air ID: https://www.zigbee2mqtt.io/devices/ZG-IR02.html"),
+            e
+                .numeric("air_id", ea.STATE_SET)
+                .withValueMin(0)
+                .withValueMax(547)
+                .withDescription("Air conditioner [Air ID], Air ID: https://www.zigbee2mqtt.io/devices/ZG-IR02.html"),
 
-            e.numeric('brand_id',ea.STATE_SET)
-            .withValueMin(0)
-            .withValueMax(114)
-            .withDescription("Enter the air Brand ID [Brand ID], When clicking Auto pairing[start].Brand ID: https://www.zigbee2mqtt.io/devices/ZG-IR02.html,"),
-             
-            e.enum('auto_pairing', ea.STATE_SET, ['auto','start','next','stop_save','no_brand_id'])
-            .withDescription('Test code issuance via Brand ID. Send the next group at an interval of 2 seconds,You must enter the Brand ID first.'),
+            e
+                .numeric("brand_id", ea.STATE_SET)
+                .withValueMin(0)
+                .withValueMax(114)
+                .withDescription(
+                    "Enter the air Brand ID [Brand ID], When clicking Auto pairing[start].Brand ID: https://www.zigbee2mqtt.io/devices/ZG-IR02.html,",
+                ),
 
-  
-            e.climate()
-                .withSetpoint('occupied_heating_setpoint', 16, 30, 1)
-                .withSystemMode(['off', 'auto', 'cool', 'heat', 'fan_only', 'dry'])
-                .withFanMode(['auto', 'low', 'medium', 'high'])
-                .withSwingMode(['on', 'off'])
+            e
+                .enum("auto_pairing", ea.STATE_SET, ["auto", "start", "next", "stop_save", "no_brand_id"])
+                .withDescription(
+                    "Test code issuance via Brand ID. Send the next group at an interval of 2 seconds,You must enter the Brand ID first.",
+                ),
+
+            e
+                .climate()
+                .withSetpoint("occupied_heating_setpoint", 16, 30, 1)
+                .withSystemMode(["off", "auto", "cool", "heat", "fan_only", "dry"])
+                .withFanMode(["auto", "low", "medium", "high"])
+                .withSwingMode(["on", "off"])
                 .withLocalTemperature(ea.STATE),
             e.humidity(),
             //ez.learn_ir_code().withDescription("Turn on to learn new IR code "),
-            e.enum('learn_ircode', ea.STATE_SET, ['stop','start']).withDescription('After enabling, received IR codes will be uploaded for display. It exits if no code is received within a 30-second timeout..'),
+            e
+                .enum("learn_ircode", ea.STATE_SET, ["stop", "start"])
+                .withDescription(
+                    "After enabling, received IR codes will be uploaded for display. It exits if no code is received within a 30-second timeout..",
+                ),
             ez.learned_ir_code(),
-            ez.learned_ir_timings(),   
+            ez.learned_ir_timings(),
             ez
                 .ir_code_to_send()
                 .withDescription(
                     "The IR code to send by device (Support SmartIR IR code library https://github.com/smartHomeHub/SmartIR/blob/master/docs/CLIMATE.md)",
                 ),
 
-             
             ez.ir_emitter().withDescription("IR emitter feature"),
-              
-            e.binary('switch_1', ea.STATE_SET, 'ON', 'OFF').withDescription('IR Switch1'),
-            e.binary('switch_2', ea.STATE_SET, 'ON', 'OFF').withDescription('IR Switch2'),
-            e.binary('switch_3', ea.STATE_SET, 'ON', 'OFF').withDescription('IR Switch3'),
-            e.binary('switch_4', ea.STATE_SET, 'ON', 'OFF').withDescription('IR Switch4'),
-            e.binary('switch_5', ea.STATE_SET, 'ON', 'OFF').withDescription('IR Switch5'),
-            e.binary('switch_6', ea.STATE_SET, 'ON', 'OFF').withDescription('IR Switch6'),
 
+            e.binary("switch1", ea.STATE_SET, "ON", "OFF").withDescription("IR Switch1"),
+            e.binary("switch2", ea.STATE_SET, "ON", "OFF").withDescription("IR Switch2"),
+            e.binary("switch3", ea.STATE_SET, "ON", "OFF").withDescription("IR Switch3"),
+            e.binary("switch4", ea.STATE_SET, "ON", "OFF").withDescription("IR Switch4"),
+            e.binary("switch5", ea.STATE_SET, "ON", "OFF").withDescription("IR Switch5"),
+            e.binary("switch6", ea.STATE_SET, "ON", "OFF").withDescription("IR Switch6"),
 
-            e.enum('switch_1_on', ea.STATE_SET, ['study', 'registered', 'unregistered']).withDescription('Switch 1 on IR code Study and Study status'),
-            e.enum('switch_1_off', ea.STATE_SET, ['study', 'registered', 'unregistered']).withDescription('Switch 1 off IR code Study and Study status'),
-            e.enum('switch_2_on', ea.STATE_SET, ['study', 'registered', 'unregistered']).withDescription('Switch 2 on IR code Study and Study status'),
-            e.enum('switch_2_off', ea.STATE_SET, ['study', 'registered', 'unregistered']).withDescription('Switch 2 off IR code Study and Study status'),
-            e.enum('switch_3_on', ea.STATE_SET, ['study', 'registered', 'unregistered']).withDescription('Switch 3 on IR code Study and Study status'),
-            e.enum('switch_3_off', ea.STATE_SET, ['study', 'registered', 'unregistered']).withDescription('Switch 3 off IR code Study and Study status'),
-            e.enum('switch_4_on', ea.STATE_SET, ['study', 'registered', 'unregistered']).withDescription('Switch 4 on IR code Study and Study status'),
-            e.enum('switch_4_off', ea.STATE_SET, ['study', 'registered', 'unregistered']).withDescription('Switch 4 off IR code Study and Study status'),
-            e.enum('switch_5_on', ea.STATE_SET, ['study', 'registered', 'unregistered']).withDescription('Switch 5 on IR code Study and Study status'),
-            e.enum('switch_5_off', ea.STATE_SET, ['study', 'registered', 'unregistered']).withDescription('Switch 5 off IR code Study and Study status'),
-            e.enum('switch_6_on', ea.STATE_SET, ['study', 'registered', 'unregistered']).withDescription('Switch 6 on IR code Study and Study status'),
-            e.enum('switch_6_off', ea.STATE_SET, ['study', 'registered', 'unregistered']).withDescription('Switch 6 off IR code Study and Study status'),
+            e.enum("switch1_on", ea.STATE_SET, ["study", "registered", "unregistered"]).withDescription("Switch 1 on IR code Study and Study status"),
+            e
+                .enum("switch1_off", ea.STATE_SET, ["study", "registered", "unregistered"])
+                .withDescription("Switch 1 off IR code Study and Study status"),
+            e.enum("switch2_on", ea.STATE_SET, ["study", "registered", "unregistered"]).withDescription("Switch 2 on IR code Study and Study status"),
+            e
+                .enum("switch2_off", ea.STATE_SET, ["study", "registered", "unregistered"])
+                .withDescription("Switch 2 off IR code Study and Study status"),
+            e.enum("switch3_on", ea.STATE_SET, ["study", "registered", "unregistered"]).withDescription("Switch 3 on IR code Study and Study status"),
+            e
+                .enum("switch3_off", ea.STATE_SET, ["study", "registered", "unregistered"])
+                .withDescription("Switch 3 off IR code Study and Study status"),
+            e.enum("switch4_on", ea.STATE_SET, ["study", "registered", "unregistered"]).withDescription("Switch 4 on IR code Study and Study status"),
+            e
+                .enum("switch4_off", ea.STATE_SET, ["study", "registered", "unregistered"])
+                .withDescription("Switch 4 off IR code Study and Study status"),
+            e.enum("switch5_on", ea.STATE_SET, ["study", "registered", "unregistered"]).withDescription("Switch 5 on IR code Study and Study status"),
+            e
+                .enum("switch5_off", ea.STATE_SET, ["study", "registered", "unregistered"])
+                .withDescription("Switch 5 off IR code Study and Study status"),
+            e.enum("switch6_on", ea.STATE_SET, ["study", "registered", "unregistered"]).withDescription("Switch 6 on IR code Study and Study status"),
+            e
+                .enum("switch6_off", ea.STATE_SET, ["study", "registered", "unregistered"])
+                .withDescription("Switch 6 off IR code Study and Study status"),
             tuya.exposes.temperatureUnit(),
             tuya.exposes.temperatureCalibration(),
             tuya.exposes.humidityCalibration(),
@@ -2931,38 +2952,57 @@ export const definitions: DefinitionWithExtend[] = [
             tuyaDatapoints: [
                 [101, "air_id", tuya.valueConverter.raw],
                 [102, "brand_id", tuya.valueConverter.raw],
-                [103, "auto_pairing", tuya.valueConverterBasic.lookup({'auto': tuya.enum(0), 'start': tuya.enum(1),'next': tuya.enum(2),'stop_save':tuya.enum(3),'no_brand_id':tuya.enum(4)})],
+                [
+                    103,
+                    "auto_pairing",
+                    tuya.valueConverterBasic.lookup({
+                        auto: tuya.enum(0),
+                        start: tuya.enum(1),
+                        next: tuya.enum(2),
+                        stop_save: tuya.enum(3),
+                        no_brand_id: tuya.enum(4),
+                    }),
+                ],
                 [115, "occupied_heating_setpoint", tuya.valueConverter.raw],
-                [105, "system_mode", tuya.valueConverterBasic.lookup({'off': tuya.enum(0),'auto': tuya.enum(1),'cool': tuya.enum(2),'heat': tuya.enum(3),'fan_only': tuya.enum(4),'dry': tuya.enum(5)})],
-                [106, "fan_mode",tuya.valueConverterBasic.lookup({'auto': tuya.enum(0),'low': tuya.enum(1),'medium': tuya.enum(2),'high': tuya.enum(3)})],
-                [113, "swing_mode", tuya.valueConverterBasic.lookup({'off': tuya.enum(0), 'on': tuya.enum(1)})],
-                [104, "learn_ircode", tuya.valueConverterBasic.lookup({'stop': tuya.enum(0),'start': tuya.enum(1)})],
-                [1,'switch_1',tuya.valueConverter.onOff],
-                [2,'switch_2',tuya.valueConverter.onOff],
-                [3,'switch_3',tuya.valueConverter.onOff],
-                [4,'switch_4',tuya.valueConverter.onOff],
-                [5,'switch_5',tuya.valueConverter.onOff],
-                [6,'switch_6',tuya.valueConverter.onOff],
+                [
+                    105,
+                    "system_mode",
+                    tuya.valueConverterBasic.lookup({
+                        off: tuya.enum(0),
+                        auto: tuya.enum(1),
+                        cool: tuya.enum(2),
+                        heat: tuya.enum(3),
+                        fan_only: tuya.enum(4),
+                        dry: tuya.enum(5),
+                    }),
+                ],
+                [106, "fan_mode", tuya.valueConverterBasic.lookup({auto: tuya.enum(0), low: tuya.enum(1), medium: tuya.enum(2), high: tuya.enum(3)})],
+                [113, "swing_mode", tuya.valueConverterBasic.lookup({off: tuya.enum(0), on: tuya.enum(1)})],
+                [104, "learn_ircode", tuya.valueConverterBasic.lookup({stop: tuya.enum(0), start: tuya.enum(1)})],
+                [1, "switch1", tuya.valueConverter.onOff],
+                [2, "switch2", tuya.valueConverter.onOff],
+                [3, "switch3", tuya.valueConverter.onOff],
+                [4, "switch4", tuya.valueConverter.onOff],
+                [5, "switch5", tuya.valueConverter.onOff],
+                [6, "switch6", tuya.valueConverter.onOff],
                 [109, "local_temperature", tuya.valueConverter.divideBy10],
                 [110, "humidity", tuya.valueConverter.raw],
                 [112, "battery", tuya.valueConverter.raw],
                 [111, "temperature_unit", tuya.valueConverter.temperatureUnit],
                 [107, "temperature_calibration", tuya.valueConverter.divideBy10],
                 [108, "humidity_calibration", tuya.valueConverter.raw],
-                [120,'switch_1_on',tuya.valueConverterBasic.lookup({'study': tuya.enum(0),'registered': tuya.enum(1),'unregistered': tuya.enum(2)})],
-                [121,'switch_1_off',tuya.valueConverterBasic.lookup({'study': tuya.enum(0),'registered': tuya.enum(1),'unregistered': tuya.enum(2)})],
-                [122,'switch_2_on',tuya.valueConverterBasic.lookup({'study': tuya.enum(0),'registered': tuya.enum(1),'unregistered': tuya.enum(2)})],
-                [123,'switch_2_off',tuya.valueConverterBasic.lookup({'study': tuya.enum(0),'registered': tuya.enum(1),'unregistered': tuya.enum(2)})],
-                [124,'switch_3_on',tuya.valueConverterBasic.lookup({'study': tuya.enum(0),'registered': tuya.enum(1),'unregistered': tuya.enum(2)})],
-                [125,'switch_3_off',tuya.valueConverterBasic.lookup({'study': tuya.enum(0),'registered': tuya.enum(1),'unregistered': tuya.enum(2)})],
-                [126,'switch_4_on',tuya.valueConverterBasic.lookup({'study': tuya.enum(0),'registered': tuya.enum(1),'unregistered': tuya.enum(2)})],
-                [127,'switch_4_off',tuya.valueConverterBasic.lookup({'study': tuya.enum(0),'registered': tuya.enum(1),'unregistered': tuya.enum(2)})],
-                [128,'switch_5_on',tuya.valueConverterBasic.lookup({'study': tuya.enum(0),'registered': tuya.enum(1),'unregistered': tuya.enum(2)})],
-                [129,'switch_5_off',tuya.valueConverterBasic.lookup({'study': tuya.enum(0),'registered': tuya.enum(1),'unregistered': tuya.enum(2)})],
-                [130,'switch_6_on',tuya.valueConverterBasic.lookup({'study': tuya.enum(0),'registered': tuya.enum(1),'unregistered': tuya.enum(2)})],
-                [131,'switch_6_off',tuya.valueConverterBasic.lookup({'study': tuya.enum(0),'registered': tuya.enum(1),'unregistered': tuya.enum(2)})],
-
-
+                [120, "switch1_on", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
+                [121, "switch1_off", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
+                [122, "switch2_on", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
+                [123, "switch2_off", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
+                [124, "switch3_on", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
+                [125, "switch3_off", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
+                [126, "switch4_on", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
+                [127, "switch4_off", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
+                [128, "switch5_on", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
+                [129, "switch5_off", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
+                [130, "switch6_on", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
+                [131, "switch6_off", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
             ],
         },
     },
