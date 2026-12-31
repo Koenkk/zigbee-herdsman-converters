@@ -68,6 +68,7 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.currentSummDelivered(endpoint);
             endpoint.saveClusterAttributeKeyValue("seMetering", {divisor: 10000, multiplier: 1});
         },
+        ota: true,
     },
     {
         zigbeeModel: ["45857"],
@@ -75,6 +76,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "GE",
         description: "Zigbee in-wall smart dimmer",
         extend: [m.light({configureReporting: true}), m.electricityMeter({cluster: "metering"})],
+        ota: true,
     },
     {
         zigbeeModel: ["Smart Switch"],

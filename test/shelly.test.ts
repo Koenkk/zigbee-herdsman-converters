@@ -1652,3 +1652,91 @@ describe("Shelly 2PM Gen4 firmware 2.2.1", () => {
         expect(device.getEndpoint(4).read).not.toHaveBeenCalledWith("genOnOffSwitchCfg", expect.anything());
     });
 });
+
+describe("Shelly 2PM Gen4 firmware 2.2.2", () => {
+    const relay = {inputClusterIDs: [4, 5, 6, 2820, 1794], outputClusterIDs: []};
+    const input = {inputClusterIDs: [7], outputClusterIDs: [3, 4, 5, 6]};
+    const layouts = [
+        {
+            extraRelays: [3, 242],
+            endpoints: [
+                {ID: 3, ...relay},
+                {ID: 4, ...input},
+                {ID: 5, ...input},
+                {ID: 239, inputClusterIDs: [64513, 64514], outputClusterIDs: []},
+                {ID: 242, ...relay},
+            ],
+        },
+        {
+            extraRelays: [5],
+            endpoints: [
+                {ID: 3, ...input},
+                {ID: 4, ...input},
+                {ID: 5, ...relay},
+                {ID: 239, ...input},
+                {ID: 242, inputClusterIDs: [], outputClusterIDs: [33]},
+            ],
+        },
+    ];
+
+    const mockSwitch = (layout: (typeof layouts)[number], softwareBuildID = "2.2.2") =>
+        mockDevice({
+            manufacturerName: "Shelly",
+            modelID: "2PM",
+            softwareBuildID,
+            powerSource: "Mains (single phase)",
+            endpoints: [
+                {ID: 1, profileID: 260, deviceID: 266, inputClusterIDs: [0, 3, 4, 5, 6, 2820, 1794], outputClusterIDs: [25]},
+                {ID: 2, profileID: 260, deviceID: 266, ...relay},
+                ...layout.endpoints,
+            ],
+        });
+
+    it.each(layouts)("configures only the two relays when $extraRelays also advertise relay clusters", async (layout) => {
+        const device = mockSwitch(layout);
+        const definition = await findByDevice(device);
+        expect(definition?.model).toBe("S4SW-002P16EU-SWITCH");
+        expect(definition.endpoint(device)).toEqual({l1: 1, l2: 2, sw1: 3, sw2: 4});
+        const exposes = (definition.exposes as DefinitionExposesFunction)(device, {});
+        expect(exposes.filter((e) => e.name === "switch_type").map((e) => e.endpoint)).toEqual(
+            layout.extraRelays.includes(3) ? ["sw2"] : ["sw1", "sw2"],
+        );
+        for (const id of [1, 2]) {
+            vi.spyOn(device.getEndpoint(id), "getClusterAttributeValue").mockReturnValue(1);
+        }
+
+        const coordinator = mockDevice({modelID: "coordinator", endpoints: [{ID: 1}]}).getEndpoint(1);
+        await definition.configure(device, coordinator, definition);
+
+        for (const id of [1, 2]) {
+            const calls = vi.mocked(device.getEndpoint(id).configureReporting).mock.calls;
+            expect(calls.flatMap(([, items]) => items.map((item) => item.attribute)).sort()).toEqual([
+                "acFrequency",
+                "activePower",
+                "currentSummDelivered",
+                "currentSummReceived",
+                "onOff",
+                "rmsCurrent",
+                "rmsVoltage",
+            ]);
+        }
+        for (const {ID} of layout.endpoints) {
+            expect(device.getEndpoint(ID).configureReporting).not.toHaveBeenCalled();
+        }
+        for (const id of layout.extraRelays) {
+            expect(device.getEndpoint(id).read).not.toHaveBeenCalled();
+            expect(device.getEndpoint(id).bind).not.toHaveBeenCalled();
+        }
+        expect(device.getEndpoint(4).read).toHaveBeenCalledWith("genOnOffSwitchCfg", ["switchType"]);
+    });
+
+    it("does not apply the fallback to other firmware", async () => {
+        expect(await findByDevice(mockSwitch(layouts[1], "2.2.3"))).toBeUndefined();
+    });
+
+    it("requires the second metered relay even when another endpoint advertises those clusters", async () => {
+        const device = mockSwitch(layouts[1]);
+        device.getEndpoint(2).inputClusters = [7];
+        expect(await findByDevice(device)).toBeUndefined();
+    });
+});

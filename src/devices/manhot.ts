@@ -862,6 +862,7 @@ export const definitions: DefinitionWithExtend[] = [
                 name: "energy_yesterday",
                 cluster: "customClusterEwelink",
                 attribute: "energyYesterday",
+                homeassistant: {stateClass: null},
                 description: "Energy consumed yesterday",
                 unit: "kWh",
                 scale: 1000,

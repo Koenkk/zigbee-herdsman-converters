@@ -459,6 +459,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "ADEO",
         description: "Equation pilot wire heating module",
         ota: true,
+        endpoint: (device) => ({default: 1}),
         fromZigbee: [fz.on_off, fz.metering],
         toZigbee: [tz.on_off],
         exposes: [e.switch(), e.power(), e.energy()],

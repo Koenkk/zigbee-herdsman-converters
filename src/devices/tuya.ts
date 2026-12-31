@@ -1543,7 +1543,9 @@ const tzLocal = {
                 const {message} = meta;
                 const wantedState = message.state != null ? (typeof message.state === "string" ? message.state.toLowerCase() : null) : undefined;
                 newMeta = {...meta}; // Clone meta to avoid modifying the original
-                if (wantedState === "off") {
+                // Zbeacon ignores on shortly after a plain off, https://github.com/Koenkk/zigbee2mqtt/issues/34137
+                const isZbeacon = (utils.isGroup(entity) ? entity.members : [entity]).some((e) => e.getDevice().manufacturerName === "Zbeacon");
+                if (wantedState === "off" && !isZbeacon) {
                     // Erase transition because that way we get actual instant turn off
                     newMeta.message = {state: "OFF"};
                 } else {
@@ -6702,7 +6704,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "AR331",
         vendor: "Tuya",
         description: "Thermostatic radiator valve",
-        extend: [tuya.modernExtend.tuyaBase({dp: true, timeStart: "1970"})],
+        extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnDeviceAnnounce: true, timeStart: "1970"})],
         exposes: [
             e.battery().withUnit("%"),
             e.child_lock(),
@@ -6718,7 +6720,17 @@ export const definitions: DefinitionWithExtend[] = [
         meta: {
             tuyaDatapoints: [
                 [2, "preset", tuya.valueConverterBasic.lookup({auto: tuya.enum(0), manual: tuya.enum(1), leave: tuya.enum(2)})],
-                [3, "running_state", tuya.valueConverterBasic.lookup({idle: tuya.enum(0), heat: tuya.enum(1)})],
+                [
+                    3,
+                    null,
+                    {
+                        // Heat-only device without a datapoint for system_mode
+                        from: (v: number) => ({
+                            running_state: v === 1 ? "heat" : "idle",
+                            system_mode: "heat",
+                        }),
+                    },
+                ],
                 [
                     4,
                     "current_heating_setpoint",
@@ -6855,7 +6867,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Tuya",
         description: "Thermostatic radiator valve",
         fromZigbee: [fzLocal.ar331ProDp114Corrector],
-        extend: [tuya.modernExtend.tuyaBase({dp: true, timeStart: "1970"})],
+        extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnDeviceAnnounce: true, timeStart: "1970"})],
         exposes: [
             e.battery().withUnit("%"),
             e.binary("battery_status", ea.STATE, true, false).withDescription("Battery low warning"),
@@ -8078,13 +8090,9 @@ export const definitions: DefinitionWithExtend[] = [
         description: "6 gang switch",
         extend: [tuya.modernExtend.tuyaBase({dp: true})],
         configure: async (device, coordinatorEndpoint) => {
-            if (["_TZE204_gxbdnfrh", "_TZE28C1000000_gxbdnfrh", "_TZE284_znkkcauq"].includes(device.manufacturerName)) {
-                // DP only devices, the genOnOff bind fails with INVALID_EP on some units
-                await tuya.configureMagicPacket(device, coordinatorEndpoint);
-            } else {
-                const endpoint = device.getEndpoint(1);
-                await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff"]);
-            }
+            const endpoint = device.getEndpoint(1);
+            // Some units (e.g. _TZE284_r731zlxk) are DP only and don't support genOnOff, binding fails with INVALID_EP
+            if (endpoint.supportsInputCluster("genOnOff")) await reporting.bind(endpoint, coordinatorEndpoint, ["genOnOff"]);
             device.powerSource = "Mains (single phase)";
             device.save();
         },
@@ -12276,6 +12284,17 @@ export const definitions: DefinitionWithExtend[] = [
             device.save();
         },
         meta: {
+            // In tilt mode there is no position, only the slat angle: offer just the tilt controls,
+            // with stop mapped to the tilt stop, so Home Assistant shows a single tilt control
+            // instead of an additional open/close/stop one.
+            overrideHaDiscoveryPayload: (payload) => {
+                if (payload.tilt_command_topic && payload.command_topic && !payload.set_position_topic) {
+                    payload.tilt_command_topic = payload.command_topic;
+                    payload.tilt_command_template = '{"tilt": {{ tilt_position }}}';
+                    payload.payload_stop_tilt = '{"state": "STOP"}';
+                    delete payload.command_topic;
+                }
+            },
             tuyaDatapoints: [
                 // last control command, not the actual state, which is derived from the position instead
                 [1, null, am43Moving({0: "UP", 1: "STOP", 2: "DOWN"})],
@@ -13960,7 +13979,7 @@ export const definitions: DefinitionWithExtend[] = [
             tuya.whitelabel("AOYAN", "TS011F_AOYAN", "Smart plug with power monitoring", ["AOYAN  "]),
             tuya.whitelabel("NEO", "NAS-WR01B", "Smart plug (with electrical measurements)", ["_TZ3000_gjnozsaz", "_TZ3000_w0qqde0g"]),
             tuya.whitelabel("GreenSun", "HSC-ZW-EU", "Outdoor Smart Plug (with power monitoring)", ["_TZ3000_cicwjqth"]),
-            tuya.whitelabel("Nous", "A10Z", "Smart Zigbee Socket", ["_TZ3210_jlf1nepw"]),
+            tuya.whitelabel("Nous", "A10Z", "Smart Zigbee Socket", ["_TZ3210_jlf1nepw", "_TZ3008_bp9q2g03"]),
             tuya.whitelabel("MatSee Plus", "PJ-MINI-ZSW01", "Smart Socket Switch Module (with power monitoring)", [
                 "_TZ3000_cjrngdr3",
                 "_TZ3210_cjrngdr3",
@@ -14925,6 +14944,10 @@ export const definitions: DefinitionWithExtend[] = [
         exposes: [
             tuya.exposes.switch(),
             e.energy(),
+            e
+                .numeric("energy_today", ea.STATE)
+                .withUnit("kWh")
+                .withDescription("Energy consumed today, reported when the day of the meter clock ends"),
             e.power(),
             e.voltage(),
             e.current(),
@@ -14956,7 +14979,14 @@ export const definitions: DefinitionWithExtend[] = [
             tuyaDatapoints: [
                 [1, "energy", tuya.valueConverter.divideBy100],
                 [3, null, null], // Monthly, but sends data only after request
-                [4, null, null], // Dayly, but sends data only after request
+                [
+                    4,
+                    "energy_today",
+                    {
+                        // Start month, start day, end month, end day, energy (4 bytes)
+                        from: (v: Buffer) => v.readUInt32BE(4) / 100,
+                    },
+                ],
                 [6, null, tuya.valueConverter.phaseVariant2], // voltage and current
                 [
                     10,
@@ -28167,7 +28197,11 @@ export const definitions: DefinitionWithExtend[] = [
             e.current(),
             e.energy(),
             e.numeric("energy_today", ea.STATE).withUnit("kWh").withDescription("Energy consumed today"),
-            e.numeric("energy_yesterday", ea.STATE).withUnit("kWh").withDescription("Energy consumed yesterday"),
+            e
+                .numeric("energy_yesterday", ea.STATE)
+                .withUnit("kWh")
+                .withDescription("Energy consumed yesterday")
+                .withHomeAssistant({stateClass: null}),
             e
                 .enum("device_mode_type", ea.STATE, ["four", "six", "switch"])
                 .withDescription("Indicates the actual pilot wire mode of the thermostat")
@@ -28276,7 +28310,11 @@ export const definitions: DefinitionWithExtend[] = [
             e.current(),
             e.energy(),
             e.numeric("energy_today", ea.STATE).withUnit("kWh").withDescription("Energy consumed today"),
-            e.numeric("energy_yesterday", ea.STATE).withUnit("kWh").withDescription("Energy consumed yesterday"),
+            e
+                .numeric("energy_yesterday", ea.STATE)
+                .withUnit("kWh")
+                .withDescription("Energy consumed yesterday")
+                .withHomeAssistant({stateClass: null}),
             e.binary("device_mode_type", ea.STATE_SET, "ON", "OFF").withDescription("Set pilot wire mode to 6 modes (includes comfort 1 & 2)."),
         ],
         meta: {
@@ -30146,7 +30184,7 @@ export const definitions: DefinitionWithExtend[] = [
         fingerprint: tuya.fingerprint("TS0601", ["_TZE200_fphxkxue"]),
         model: "ZVL-PRO",
         vendor: "Nova Digital",
-        description: "Water walve",
+        description: "Water valve",
         extend: [tuya.modernExtend.tuyaBase({dp: true})],
         exposes: [
             e.switch().setAccess("state", ea.STATE_SET),
@@ -30160,7 +30198,7 @@ export const definitions: DefinitionWithExtend[] = [
                 [1, "state", tuya.valueConverter.onOff],
                 [7, "battery", tuya.valueConverter.raw],
                 [11, "countdown", tuya.valueConverter.raw],
-                [12, "work_state", tuya.valueConverter.raw],
+                [12, "work_state", tuya.valueConverterBasic.lookup({auto: tuya.enum(0), manual: tuya.enum(1), idle: tuya.enum(2)})],
                 [5, "water_once", tuya.valueConverter.raw],
                 [4, "fault", tuya.valueConverter.raw],
             ],
@@ -31814,6 +31852,20 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE200_fhv95pf1"]),
+        model: "TS0601_doorbell_switch",
+        vendor: "Tuya",
+        description: "Doorbell touch switch",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [e.switch().setAccess("state", ea.STATE_SET), e.binary("child_lock", ea.STATE_SET, "ON", "OFF").withDescription("Child Lock")],
+        meta: {
+            tuyaDatapoints: [
+                [1, "state", tuya.valueConverter.onOff],
+                [29, "child_lock", tuya.valueConverter.onOff],
+            ],
+        },
+    },
+    {
         fingerprint: tuya.fingerprint("TS0601", ["_TZE204_izy1g1mb", "_TZE204_f2rflfa6"]),
         model: "ZIS-03", // _TZE204_izy1g1mb
         vendor: "Novato",
@@ -33378,6 +33430,207 @@ export const definitions: DefinitionWithExtend[] = [
                 [1, "smoke", tuya.valueConverter.trueFalse0],
                 [9, "self_test_result", tuya.valueConverter.selfTestResult],
                 [14, "battery_low", tuya.valueConverter.trueFalse0],
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("EZL01TH", ["Excellux"]),
+        model: "EZ-L01TH",
+        vendor: "Excellux",
+        description: "Temperature and humidity sensor with screen",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [
+            e.battery(),
+            e.temperature(),
+            e.humidity(),
+            tuya.exposes.temperatureCalibration().withValueStep(0.01),
+            tuya.exposes.humidityCalibration().withValueMin(-10).withValueMax(10).withValueStep(0.01),
+            tuya.exposes.temperatureUnit(),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [4, "battery", tuya.valueConverter.raw],
+                [5, "temperature", tuya.valueConverter.divideBy100],
+                [110, "temperature_calibration", tuya.valueConverter.divideBy100],
+                [111, "humidity_calibration", tuya.valueConverter.divideBy100],
+                [118, "humidity", tuya.valueConverter.divideBy100],
+                [120, "temperature_unit", tuya.valueConverter.temperatureUnitEnum],
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("EZL02NTH", ["Excellux"]),
+        model: "EZ-L02NTH",
+        vendor: "Excellux",
+        description: "Temperature and humidity sensor with screen and temperature probe",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [
+            e.battery(),
+            e.temperature(),
+            e.humidity(),
+            e.numeric("probe_temperature", ea.STATE).withUnit("°C").withDescription("Measured probe temperature"),
+            tuya.exposes.temperatureCalibration().withValueStep(0.01),
+            tuya.exposes.humidityCalibration().withValueMin(-10).withValueMax(10).withValueStep(0.01),
+            e
+                .numeric("probe_temperature_calibration", ea.STATE_SET)
+                .withValueMin(-2)
+                .withValueMax(2)
+                .withValueStep(0.1)
+                .withUnit("°C")
+                .withDescription("Probe temperature calibration"),
+            tuya.exposes.temperatureUnit(),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "probe_temperature", tuya.valueConverter.divideBy10],
+                [4, "battery", tuya.valueConverter.raw],
+                [5, "temperature", tuya.valueConverter.divideBy100],
+                [110, "temperature_calibration", tuya.valueConverter.divideBy100],
+                [111, "humidity_calibration", tuya.valueConverter.divideBy100],
+                [112, "probe_temperature_calibration", tuya.valueConverter.divideBy10],
+                [118, "humidity", tuya.valueConverter.divideBy100],
+                [120, "temperature_unit", tuya.valueConverter.temperatureUnitEnum],
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("EZL09TDS", ["Excellux"]),
+        model: "EZ-L09TDS",
+        vendor: "Excellux",
+        description: "Temperature and humidity sensor with screen and TDS probe",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [
+            e.battery(),
+            e.temperature(),
+            e.humidity(),
+            e.numeric("probe_temperature", ea.STATE).withUnit("°C").withDescription("Measured probe temperature"),
+            e.numeric("ec", ea.STATE).withUnit("μS/cm").withDescription("Electrical conductivity at 25°C"),
+            e.numeric("tds", ea.STATE).withUnit("ppm").withDescription("Total dissolved solids"),
+            e.numeric("salinity", ea.STATE).withUnit("‰").withDescription("Salinity"),
+            tuya.exposes.temperatureCalibration().withValueStep(0.01),
+            tuya.exposes.humidityCalibration().withValueMin(-10).withValueMax(10).withValueStep(0.01),
+            e
+                .numeric("probe_temperature_calibration", ea.STATE_SET)
+                .withValueMin(-2)
+                .withValueMax(2)
+                .withValueStep(0.1)
+                .withUnit("°C")
+                .withDescription("Probe temperature calibration"),
+            e
+                .numeric("ec_calibration", ea.STATE_SET)
+                .withValueMin(0.2)
+                .withValueMax(2)
+                .withValueStep(0.001)
+                .withDescription("EC calibration coefficient"),
+            tuya.exposes.temperatureUnit(),
+            e
+                .enum("display_probe_parameters", ea.STATE_SET, ["cyclic", "temperature", "ec", "tds", "temperature_ec", "temperature_tds", "ec_tds"])
+                .withDescription("Probe parameters shown on the screen, cyclic alternates between them"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "probe_temperature", tuya.valueConverter.divideBy10],
+                [4, "battery", tuya.valueConverter.raw],
+                [5, "temperature", tuya.valueConverter.divideBy100],
+                [104, "tds", tuya.valueConverter.raw],
+                [105, "salinity", tuya.valueConverter.divideBy100],
+                [110, "temperature_calibration", tuya.valueConverter.divideBy100],
+                [111, "humidity_calibration", tuya.valueConverter.divideBy100],
+                [112, "probe_temperature_calibration", tuya.valueConverter.divideBy10],
+                [114, "ec_calibration", tuya.valueConverter.divideBy1000],
+                [118, "humidity", tuya.valueConverter.divideBy100],
+                [120, "temperature_unit", tuya.valueConverter.temperatureUnitEnum],
+                [
+                    121,
+                    "display_probe_parameters",
+                    tuya.valueConverterBasic.lookup({
+                        cyclic: tuya.enum(0),
+                        temperature: tuya.enum(1),
+                        ec: tuya.enum(2),
+                        tds: tuya.enum(3),
+                        temperature_ec: tuya.enum(4),
+                        temperature_tds: tuya.enum(5),
+                        ec_tds: tuya.enum(6),
+                    }),
+                ],
+                [124, "ec", tuya.valueConverter.raw],
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("EZL500FL", ["Excellux"]),
+        model: "EZ-L500FL",
+        vendor: "Excellux",
+        description: "Temperature and humidity sensor with screen and soil probe",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [
+            e.battery(),
+            e.temperature(),
+            e.humidity(),
+            e.soil_moisture(),
+            e.numeric("probe_temperature", ea.STATE).withUnit("°C").withDescription("Measured probe temperature"),
+            e.numeric("fertility", ea.STATE).withUnit("μS/cm").withDescription("Soil fertility"),
+            tuya.exposes.temperatureCalibration().withValueStep(0.01),
+            tuya.exposes.humidityCalibration().withValueMin(-10).withValueMax(10).withValueStep(0.01),
+            e
+                .numeric("probe_temperature_calibration", ea.STATE_SET)
+                .withValueMin(-2)
+                .withValueMax(2)
+                .withValueStep(0.1)
+                .withUnit("°C")
+                .withDescription("Probe temperature calibration"),
+            e
+                .numeric("moisture_calibration", ea.STATE_SET)
+                .withValueMin(0.2)
+                .withValueMax(1.5)
+                .withValueStep(0.01)
+                .withDescription("Moisture calibration coefficient. Higher for loose/hard soil, lower for wet/soft clay."),
+            e
+                .numeric("fertility_calibration", ea.STATE_SET)
+                .withValueMin(0.2)
+                .withValueMax(2)
+                .withValueStep(0.001)
+                .withDescription("Fertility calibration coefficient"),
+            tuya.exposes.temperatureUnit(),
+            e
+                .enum("display_probe_parameters", ea.STATE_SET, [
+                    "cyclic",
+                    "temperature",
+                    "fertility",
+                    "moisture",
+                    "temperature_fertility",
+                    "temperature_moisture",
+                    "fertility_moisture",
+                ])
+                .withDescription("Probe parameters shown on the screen, cyclic alternates between them"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "probe_temperature", tuya.valueConverter.divideBy10],
+                [3, "soil_moisture", tuya.valueConverter.raw],
+                [4, "battery", tuya.valueConverter.raw],
+                [5, "temperature", tuya.valueConverter.divideBy100],
+                [110, "temperature_calibration", tuya.valueConverter.divideBy100],
+                [111, "humidity_calibration", tuya.valueConverter.divideBy100],
+                [112, "probe_temperature_calibration", tuya.valueConverter.divideBy10],
+                [113, "moisture_calibration", tuya.valueConverter.divideBy100],
+                [114, "fertility_calibration", tuya.valueConverter.divideBy1000],
+                [118, "humidity", tuya.valueConverter.divideBy100],
+                [120, "temperature_unit", tuya.valueConverter.temperatureUnitEnum],
+                [
+                    121,
+                    "display_probe_parameters",
+                    tuya.valueConverterBasic.lookup({
+                        cyclic: tuya.enum(0),
+                        temperature: tuya.enum(1),
+                        fertility: tuya.enum(2),
+                        moisture: tuya.enum(3),
+                        temperature_fertility: tuya.enum(4),
+                        temperature_moisture: tuya.enum(5),
+                        fertility_moisture: tuya.enum(6),
+                    }),
+                ],
+                [124, "fertility", tuya.valueConverter.raw],
             ],
         },
     },

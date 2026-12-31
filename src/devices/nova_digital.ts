@@ -5,6 +5,7 @@ import type {DefinitionWithExtend} from "../lib/types";
 
 const e = exposes.presets;
 const ea = exposes.access;
+const te = tuya.exposes;
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -106,6 +107,26 @@ export const definitions: DefinitionWithExtend[] = [
                     }),
                 ],
                 [19, "position_best", tuya.valueConverter.raw],
+            ],
+        },
+    },
+    {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_xcafstwt"]),
+        model: "ZBCMR-30",
+        vendor: "Nova Digital",
+        description: "Tubular blind motor",
+        extend: [tuya.modernExtend.tuyaBase({dp: true, queryOnConfigure: true})],
+        options: [exposes.options.invert_cover()],
+        exposes: [te.coverPosition(), te.motorDirection(), te.coverLimit()],
+        meta: {
+            tuyaDatapoints: [
+                [1, "state", tuya.valueConverter.coverAction],
+                // DP3 (direction of last movement) is not exposed as motor_state since it never reports stopped
+                // DP9 = set, DP8 = report
+                [9, "position", tuya.valueConverter.coverPosition],
+                [8, "position", tuya.valueConverter.coverPosition],
+                [11, "motor_direction", tuya.valueConverter.tubularMotorDirection],
+                [16, "cover_limit", tuya.valueConverter.coverLimit],
             ],
         },
     },

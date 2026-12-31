@@ -305,6 +305,24 @@ const shellyDeviceEndpoints = (endpoints: Record<string, number>): ModernExtend 
     isModernExtend: true,
 });
 
+// On 2PM Gen4, extra endpoints can repeat the relay clusters across interviews.
+// Limit cluster discovery during reporting setup to the two physical relays.
+function shelly2PMRelays(extend: ModernExtend): ModernExtend {
+    const configure: Configure[] = extend.configure.map((step) => (device, ...rest) => {
+        if (device.softwareBuildID !== "2.2.2") return step(device, ...rest);
+        const relays = new Proxy(device, {
+            get(target, property) {
+                if (property === "endpoints") return target.endpoints.filter((ep) => ep.ID === 1 || ep.ID === 2);
+                const value = Reflect.get(target, property);
+                return typeof value === "function" && property !== "constructor" ? value.bind(target) : value;
+            },
+            set: (target, property, value) => Reflect.set(target, property, value),
+        });
+        return step(relays, ...rest);
+    });
+    return {...extend, configure};
+}
+
 const shellyPresenceEndpointNames = (device: Zh.Device | DummyDevice): string[] => {
     // Without a device (documentation/expose generation) show what the hardware can do. On a real
     // device use the discovered zone count, and before discovery assume the single main zone that
@@ -3616,6 +3634,21 @@ export const definitions: DefinitionWithExtend[] = [
                     {ID: 242, profileID: 41440, deviceID: 97, inputClusters: [], outputClusters: [33]},
                 ],
             },
+            {
+                type: "Router",
+                manufacturerName: "Shelly",
+                modelID: "2PM",
+                softwareBuildID: "2.2.2",
+                endpoints: [
+                    {ID: 1, inputClusters: [0, 3, 4, 5, 6, 2820, 1794], outputClusters: [25]},
+                    {ID: 2, inputClusters: [4, 5, 6, 2820, 1794], outputClusters: []},
+                    {ID: 3},
+                    {ID: 4, inputClusters: [7], outputClusters: [3, 4, 5, 6]},
+                    {ID: 5},
+                    {ID: 239},
+                    {ID: 242},
+                ],
+            },
         ],
         model: "S4SW-002P16EU-SWITCH",
         vendor: "Shelly",
@@ -3648,8 +3681,8 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         extend: [
             shellyDeviceEndpoints({l1: 1, l2: 2, sw1: 3, sw2: 4}),
-            m.onOff({powerOnBehavior: false, endpointNames: ["l1", "l2"]}),
-            m.electricityMeter({producedEnergy: true, acFrequency: true, endpointNames: ["l1", "l2"]}),
+            shelly2PMRelays(m.onOff({powerOnBehavior: false, endpointNames: ["l1", "l2"]})),
+            shelly2PMRelays(m.electricityMeter({producedEnergy: true, acFrequency: true, endpointNames: ["l1", "l2"]})),
             ...shellyModernExtend.shellyCustomClusters(),
             shellyModernExtend.shellyRPCSetup(["2PMSwitchInputMode"]),
             shellyModernExtend.shellyWiFiSetup(),

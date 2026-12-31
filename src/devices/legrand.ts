@@ -996,4 +996,12 @@ export const definitions: DefinitionWithExtend[] = [
         // no device_mode / LED options, unlike 067771 and 199182.
         extend: [m.identify(), m.light({configureReporting: true, levelConfig: {}}), m.lightingBallast()],
     },
+    {
+        zigbeeModel: [" NLJ - Garage door\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"],
+        model: "067696",
+        vendor: "Legrand",
+        description: "Garage door and gate control module with Netatmo (NLJ)",
+        ota: true,
+        extend: [m.windowCovering({controls: ["lift"]}), m.commandsWindowCovering(), m.identify()],
+    },
 ];
