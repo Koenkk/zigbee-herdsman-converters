@@ -363,6 +363,8 @@ const protocolUtils = {
         temperature: {buttonId: 0x02, baseValue: 0x00}, // 16℃ is 0x00, 17℃ is 0x01,max is 32℃ is 0x10
         wind_speed: {buttonId: 0x04, values: {auto: 0x00, low: 0x01, medium: 0x02, high: 0x03, strong: 0x04}},
         swing: {buttonId: 0x05, values: {on: 0x00, off: 0x01}},
+        vertical_sweep: {buttonId: 0x07, values: {on: 0x00, off: 0x01}},
+        horizontal_sweep: {buttonId: 0x08, values: {on: 0x00, off: 0x01}},
     },
 };
 
@@ -673,6 +675,58 @@ const tzLocal = {
             );
 
             return {state: {ac_wind_speed: value}};
+        },
+    } satisfies Tz.Converter,
+
+    easyiot_ir_ac_vertical_sweep: {
+        key: ["ac_sweep_vertical"],
+        convertSet: async (entity, key, value, meta) => {
+            if (!["on", "off"].includes(value as string)) {
+                throw new Error("ac_sweep_vertical must be 'on' or 'off'");
+            }
+
+            const values: KeyValueAny = protocolUtils.acButtonMap.vertical_sweep.values;
+            const command = protocolUtils.buildCommand(0x86, 0x01, protocolUtils.acButtonMap.vertical_sweep.buttonId, values[value as string]);
+
+            logger.debug(`Sending AC vertical sweep command: ${value}`, NS);
+
+            await entity.command(
+                "seTunneling",
+                "transferData",
+                {
+                    tunnelId: 0x0000,
+                    data: command,
+                },
+                {disableDefaultResponse: true},
+            );
+
+            return {state: {ac_sweep_vertical: value}};
+        },
+    } satisfies Tz.Converter,
+
+    easyiot_ir_ac_horizontal_sweep: {
+        key: ["ac_sweep_horizontal"],
+        convertSet: async (entity, key, value, meta) => {
+            if (!["on", "off"].includes(value as string)) {
+                throw new Error("ac_sweep_horizontal must be 'on' or 'off'");
+            }
+
+            const values: KeyValueAny = protocolUtils.acButtonMap.horizontal_sweep.values;
+            const command = protocolUtils.buildCommand(0x86, 0x01, protocolUtils.acButtonMap.horizontal_sweep.buttonId, values[value as string]);
+
+            logger.debug(`Sending AC horizontal sweep command: ${value}`, NS);
+
+            await entity.command(
+                "seTunneling",
+                "transferData",
+                {
+                    tunnelId: 0x0000,
+                    data: command,
+                },
+                {disableDefaultResponse: true},
+            );
+
+            return {state: {ac_sweep_horizontal: value}};
         },
     } satisfies Tz.Converter,
 
@@ -1285,6 +1339,8 @@ export const definitions: DefinitionWithExtend[] = [
             tzLocal.easyiot_ir_ac_temperature,
             tzLocal.easyiot_ir_ac_mode,
             tzLocal.easyiot_ir_ac_wind_speed,
+            tzLocal.easyiot_ir_ac_vertical_sweep,
+            tzLocal.easyiot_ir_ac_horizontal_sweep,
             tzLocal.easyiot_ir_ac_kfid_offset,
         ],
         exposes: (device, options) => {
@@ -1331,6 +1387,10 @@ export const definitions: DefinitionWithExtend[] = [
 
                 // (Fan speed)
                 e.enum("ac_wind_speed", ea.SET, ["auto", "low", "medium", "high", "strong"]).withDescription("AC fan speed"),
+
+                // (Sweep)
+                e.binary("ac_sweep_vertical", ea.ALL, "on", "off").withDescription("AC up/down sweep"),
+                e.binary("ac_sweep_horizontal", ea.ALL, "on", "off").withDescription("AC left/right sweep"),
             ];
         },
     },

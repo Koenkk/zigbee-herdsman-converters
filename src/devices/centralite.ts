@@ -462,4 +462,18 @@ export const definitions: DefinitionWithExtend[] = [
             await reporting.batteryVoltage(endpoint);
         },
     },
+    {
+        zigbeeModel: ["CLZ-3371-C"],
+        model: "CLZ-3371-C",
+        vendor: "Centralite",
+        description: "Rechargeable indoor door/window sensor",
+        extend: [
+            m.battery(),
+            m.iasZoneAlarm({
+                zoneType: "contact",
+                zoneAttributes: ["alarm_1", "tamper", "battery_low"],
+            }),
+        ],
+        ota: true,
+    },
 ];
