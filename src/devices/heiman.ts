@@ -5289,7 +5289,7 @@ export const definitions: DefinitionWithExtend[] = [
                 name: "unoccupied_delay",
                 unit: "s",
                 valueMin: 30,
-                valueMax: 3600,
+                valueMax: 1800,
                 cluster: "msOccupancySensing",
                 attribute: "pirOToUDelay",
                 description: "occupied to unoccupied delay",
