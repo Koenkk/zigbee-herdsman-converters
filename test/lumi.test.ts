@@ -63,7 +63,7 @@ describe("lib/lumi", () => {
             });
         });
 
-        it("keeps periodic presentValue reporting disabled on both wireless endpoints", async () => {
+        it("reports presentValue without periodic reports on both wireless endpoints", async () => {
             const device = mockDevice({
                 modelID: "lumi.switch.aeu003",
                 endpoints: [{ID: 1, inputClusters: ["seMetering", "closuresWindowCovering"]}, {ID: 3}, {ID: 4}],
@@ -75,7 +75,7 @@ describe("lib/lumi", () => {
 
             for (const endpoint of [3, 4]) {
                 expect(device.getEndpoint(endpoint).configureReporting).toHaveBeenCalledWith("genMultistateInput", [
-                    {attribute: "presentValue", minimumReportInterval: 0, maximumReportInterval: 65535, reportableChange: 1},
+                    {attribute: "presentValue", minimumReportInterval: 0, maximumReportInterval: 0, reportableChange: 0},
                 ]);
             }
         });
