@@ -242,6 +242,7 @@ import {definitions as multiterm} from "./multiterm";
 import {definitions as nabuCasa} from "./nabu_casa";
 import {definitions as namron} from "./namron";
 import {definitions as nanoleaf} from "./nanoleaf";
+import {definitions as naubo} from "./naubo";
 import {definitions as nedis} from "./nedis";
 import {definitions as neo} from "./neo";
 import {definitions as net2grid} from "./net2grid";
@@ -656,6 +657,7 @@ const definitions: DefinitionWithExtend[] = [
     ...nabuCasa,
     ...namron,
     ...nanoleaf,
+    ...naubo,
     ...neo,
     ...nedis,
     ...net2grid,
