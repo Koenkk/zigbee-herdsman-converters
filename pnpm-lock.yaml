@@ -826,8 +826,8 @@ packages:
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
 
-  glob@15.0.10:
-    resolution: {integrity: sha512-hl78sqljbrc9wePN2ymY7j+5MHz9cke4ts6N8mz319Iviiky46bDXhtP1mInQgxegnnF87aINzYCv+JKpPxA2Q==}
+  glob@15.0.20:
+    resolution: {integrity: sha512-zbhDoU5polLwHCs+HMtGxj9JmcOtIu/hZu1nJ2l5HPpG/63m5/RN+hxbbrkQ482YYTgcOLiU0XL8tTuHACVrzQ==}
     engines: {node: 20 || >=22}
 
   has-flag@4.0.0:
@@ -998,8 +998,8 @@ packages:
     resolution: {integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==}
     engines: {node: '>=8'}
 
-  path-scurry@4.1.5:
-    resolution: {integrity: sha512-yVN2n74Tx+DidAeKDI3u4qjpzNdlbCKQOYZD9pXJ1AD2FiT/ND3t6Mgvh+bMob/wmJMvY3W2dxHHA39EYmx0NA==}
+  path-scurry@4.1.8:
+    resolution: {integrity: sha512-Mv6fY5Eyc8PaF4BzBYbAWaTzpcF8nEzFF9O6hRVuiPI7TdJg5HYVtqgkilP8HbGAHpfHzI5jtlaB8GDKFMAr3Q==}
     engines: {node: 20 || >=22}
 
   pathe@2.0.3:
@@ -1708,10 +1708,10 @@ snapshots:
   fsevents@2.3.3:
     optional: true
 
-  glob@15.0.10:
+  glob@15.0.20:
     dependencies:
       minimatch: 11.0.31
-      path-scurry: 4.1.5
+      path-scurry: 4.1.8
 
   has-flag@4.0.0: {}
 
@@ -1836,7 +1836,7 @@ snapshots:
 
   path-key@3.1.1: {}
 
-  path-scurry@4.1.5: {}
+  path-scurry@4.1.8: {}
 
   pathe@2.0.3: {}
 
@@ -1862,7 +1862,7 @@ snapshots:
 
   rimraf@6.1.6:
     dependencies:
-      glob: 15.0.10
+      glob: 15.0.20
       package-json-from-dist: 1.0.1
 
   rolldown@1.5.1:
