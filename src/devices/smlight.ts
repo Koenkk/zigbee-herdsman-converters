@@ -1,5 +1,41 @@
 import * as m from "../lib/modernExtend";
-import type {DefinitionWithExtend} from "../lib/types";
+import type {Configure, DefinitionExposesFunction, DefinitionWithExtend, DummyDevice, Expose, ModernExtend, Zh} from "../lib/types";
+import * as utils from "../lib/utils";
+
+/**
+ * Some SMLIGHT router firmwares (e.g. SLZB-06P10 build 20250325) do not
+ * advertise a genOnOff input cluster. m.onOff() configure calls
+ * getEndpointsWithCluster(), which throws and aborts the whole configuration.
+ * Gate the exposes and the configure on the cluster being present so the
+ * SLZB-07 LED still gets its switch while the other routers configure cleanly.
+ */
+function whenGenOnOffPresent(extend: ModernExtend): ModernExtend {
+    const present = (device: Zh.Device | DummyDevice): boolean => {
+        if (utils.isDummyDevice(device)) return true; // documentation generation: always show
+        return device.endpoints?.some((endpoint: Zh.Endpoint) => endpoint.supportsInputCluster("genOnOff")) ?? false;
+    };
+
+    const exposeFn: DefinitionExposesFunction = (device, options) => {
+        if (!present(device)) return [];
+        const result: Expose[] = [];
+        for (const item of extend.exposes ?? []) {
+            if (typeof item === "function") result.push(...item(device, options));
+            else result.push(item);
+        }
+        return result;
+    };
+
+    return {
+        ...extend,
+        exposes: [exposeFn],
+        configure: (extend.configure ?? []).map((configureFn): Configure => {
+            return async (device, coordinatorEndpoint, definition) => {
+                if (present(device)) await configureFn(device, coordinatorEndpoint, definition);
+            };
+        }),
+        isModernExtend: true,
+    };
+}
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -35,7 +71,11 @@ export const definitions: DefinitionWithExtend[] = [
             {vendor: "SMLIGHT", model: "SLZB-06Mg26U", description: "Router", fingerprint: [{modelID: "SLZB-06Mg26U"}]},
             {vendor: "SMLIGHT", model: "SLZB-MR3", description: "Router", fingerprint: [{modelID: "SLZB-MR3 CC2674P10"}]},
         ],
-        extend: [m.linkQuality({reporting: true}), m.forcePowerSource({powerSource: "Mains (single phase)"}), m.onOff({powerOnBehavior: false})],
+        extend: [
+            m.linkQuality({reporting: true}),
+            m.forcePowerSource({powerSource: "Mains (single phase)"}),
+            whenGenOnOffPresent(m.onOff({powerOnBehavior: false})),
+        ],
     },
     {
         zigbeeModel: ["ZREL"],
