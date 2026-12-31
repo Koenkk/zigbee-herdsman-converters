@@ -4090,9 +4090,9 @@ export const definitions: DefinitionWithExtend[] = [
             e.voltage(),
             e.current(),
             e
-                .enum("state_change_source", ea.STATE, ["manual", "zigbee", "unknown"])
+                .enum("state_change_source", ea.STATE, ["manual", "zigbee", "power_restored", "unknown"])
                 .withDescription(
-                    "Who made the last state change. manual: a person using the wall switch, zigbee: a remote command (app, automation...)",
+                    "Who made the last state change. manual: a person using the wall switch, zigbee: a remote command (app, automation...), power_restored: the device itself, when the power came back",
                 ),
         ],
         toZigbee: [lumi.toZigbee.lumi_switch_type, tz.on_off, lumi.toZigbee.lumi_switch_power_outage_memory, lumi.toZigbee.lumi_led_disabled_night],
@@ -4157,9 +4157,9 @@ export const definitions: DefinitionWithExtend[] = [
             e.power_outage_count(),
             e.device_temperature(),
             e
-                .enum("state_change_source", ea.STATE, ["manual", "zigbee", "unknown"])
+                .enum("state_change_source", ea.STATE, ["manual", "zigbee", "power_restored", "unknown"])
                 .withDescription(
-                    "Who made the last state change. manual: a person using the wall switch, zigbee: a remote command (app, automation...)",
+                    "Who made the last state change. manual: a person using the wall switch, zigbee: a remote command (app, automation...), power_restored: the device itself, when the power came back",
                 ),
         ],
         toZigbee: [lumi.toZigbee.lumi_switch_type, tz.on_off, lumi.toZigbee.lumi_switch_power_outage_memory],
