@@ -910,10 +910,11 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
-        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_koxaopnk"]),
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_koxaopnk", "_TZE284_m6lwazh9"]),
         model: "ZC-LS02",
         vendor: "Moes",
         description: "Roller blind motor",
+        whiteLabel: [tuya.whitelabel("ShawSmart", "ShawSmart_TS0601", "Tubular roller blind motor", ["_TZE284_m6lwazh9"])],
         // This motor never reports battery spontaneously; DP 13 (battery) is only sent in
         // response to a dataQuery. Without polling, `battery` stays null forever. Confirmed
         // on hardware: dp 13 -> 100 only arrives after a dataQuery. Poll periodically and on

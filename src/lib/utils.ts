@@ -103,14 +103,11 @@ export function mapNumberRange(value: number, fromLow: number, fromHigh: number,
     return precisionRound(mappedValue, precision);
 }
 
-// Green Power frames may be relayed late by a second proxy/router, so deduplicate over a longer window (Koenkk/zigbee2mqtt#33661).
-export const GP_DEDUP_TTL = 600_000;
-
 /** Maps transaction IDs with expiry by key (usually device+endpoint) */
 const transactionStore = new Map<string, Map<number, number>>();
 
 // biome-ignore lint/suspicious/noExplicitAny: generic
-export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model: Definition, id?: number, key?: string, ttl = 10_000) {
+export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model: Definition, id?: number, key?: string) {
     if (model.meta?.publishDuplicateTransaction) {
         return false;
     }
@@ -157,7 +154,7 @@ export function hasAlreadyProcessedMessage(msg: Fz.Message<any, any, any>, model
         }
     }
 
-    entries.set(currentId, now + ttl);
+    entries.set(currentId, now + 10_000);
 
     return false;
 }
@@ -712,13 +709,13 @@ export function assertObject<T extends Record<string, any>>(value: unknown, prop
 
 export function assertArray(value: unknown, property?: string): asserts value is Array<unknown> {
     if (!Array.isArray(value)) {
-        throw new Error(`${property ? `'${property}'` : "Value"} is not an array, got ${typeof value} (${value.toString()})`);
+        throw new Error(`${property ? `'${property}'` : "Value"} is not an array, got ${typeof value} (${String(value)})`);
     }
 }
 
 export function assertString(value: unknown, property?: string): asserts value is string {
     if (typeof value !== "string") {
-        throw new Error(`${property ? `'${property}'` : "Value"} is not a string, got ${typeof value} (${value.toString()})`);
+        throw new Error(`${property ? `'${property}'` : "Value"} is not a string, got ${typeof value} (${String(value)})`);
     }
 }
 

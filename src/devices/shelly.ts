@@ -305,6 +305,24 @@ const shellyDeviceEndpoints = (endpoints: Record<string, number>): ModernExtend 
     isModernExtend: true,
 });
 
+// On 2PM Gen4, extra endpoints can repeat the relay clusters across interviews.
+// Limit cluster discovery during reporting setup to the two physical relays.
+function shelly2PMRelays(extend: ModernExtend): ModernExtend {
+    const configure: Configure[] = extend.configure.map((step) => (device, ...rest) => {
+        if (device.softwareBuildID !== "2.2.2") return step(device, ...rest);
+        const relays = new Proxy(device, {
+            get(target, property) {
+                if (property === "endpoints") return target.endpoints.filter((ep) => ep.ID === 1 || ep.ID === 2);
+                const value = Reflect.get(target, property);
+                return typeof value === "function" && property !== "constructor" ? value.bind(target) : value;
+            },
+            set: (target, property, value) => Reflect.set(target, property, value),
+        });
+        return step(relays, ...rest);
+    });
+    return {...extend, configure};
+}
+
 const shellyPresenceEndpointNames = (device: Zh.Device | DummyDevice): string[] => {
     // Without a device (documentation/expose generation) show what the hardware can do. On a real
     // device use the discovered zone count, and before discovery assume the single main zone that
@@ -460,6 +478,17 @@ interface ShellyLightLevel {
         lightLevel: number;
         darkThreshold: number;
         brightThreshold: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
+interface ShellyLedStrip {
+    attributes: {
+        currentEffect: number;
+        speed: number;
+        intensity: number;
+        palette: number;
     };
     commands: never;
     commandResponses: never;
@@ -961,14 +990,35 @@ const shellyModernExtend = {
         const featureDev = features.includes("Dev");
         const featurePowerstripUI = features.includes("PowerstripUI");
         const featurePowerstripPowerOnBehavior = features.includes("PowerstripPowerOnBehavior");
-        // The two 2PM variants put their switch inputs on different endpoints: the cover on 2 and 3,
-        // the switch-mode device on 3 and 4, because there 1 and 2 are its two relays. A single
-        // shared mapping cannot serve both - it would read the second relay as the first input.
-        const twoPMInputEndpoints = features.includes("2PMCoverInputMode")
-            ? {sw1: 2, sw2: 3}
+        const featureTwoLPowerOnBehavior = features.includes("2LPowerOnBehavior");
+        // The two 2PM variants and the 2L put their switch inputs on different endpoints (cover on
+        // 2 and 3, switch-mode 2PM and 2L on 3 and 4 because 1 and 2 are the two relays) and the
+        // 2L rejects "cycle" in Switch.SetConfig.
+        const twoInputModeConfig = features.includes("2PMCoverInputMode")
+            ? {
+                  endpoints: {sw1: 2, sw2: 3},
+                  inModeValues: ["momentary", "follow", "flip", "detached", "cycle", "activate"],
+                  validateSwitchType: false,
+                  invertInput: false,
+                  descriptionPrefix: "Switch input mode.",
+              }
             : features.includes("2PMSwitchInputMode")
-              ? {sw1: 3, sw2: 4}
-              : undefined;
+              ? {
+                    endpoints: {sw1: 3, sw2: 4},
+                    inModeValues: ["momentary", "follow", "flip", "detached", "cycle", "activate"],
+                    validateSwitchType: false,
+                    invertInput: false,
+                    descriptionPrefix: "Switch input mode.",
+                }
+              : features.includes("2LInputMode")
+                ? {
+                      endpoints: {sw1: 3, sw2: 4},
+                      inModeValues: ["momentary", "follow", "flip", "detached", "activate"],
+                      validateSwitchType: true,
+                      invertInput: true,
+                      descriptionPrefix: "Switch input mode ('detached', 'flip', and 'momentary' require power_on_behavior != 'match_input').",
+                  }
+                : undefined;
         const featureOnePMInputMode = features.includes("1PMInputMode");
         const featureOneLInputMode = features.includes("1LInputMode");
         const featureCoverTiltAuto = features.includes("CoverTiltAuto");
@@ -1325,30 +1375,98 @@ const shellyModernExtend = {
                 },
             });
         }
+        if (featureTwoLPowerOnBehavior) {
+            const powerOnBehaviorValues = ["off", "on", "previous", "match_input"];
+            for (const channel of ["l1", "l2"]) {
+                exposes.push(
+                    e
+                        .enum("power_on_behavior", ea.STATE_SET, powerOnBehaviorValues)
+                        .withDescription(
+                            `Behavior of the relay after a power outage ('match_input' requires switch_type 'toggle' and switch_mode 'follow' or 'activate'). 'previous' restores the last known state. ${WRITE_ONLY}`,
+                        )
+                        .withCategory("config")
+                        .withEndpoint(channel),
+                );
+            }
+            toZigbee.push({
+                key: ["power_on_behavior"],
+                convertSet: async (entity, key, value, meta) => {
+                    utils.assertString(value, key);
+                    utils.assertString(meta.endpoint_name, "endpoint_name");
+                    utils.assertEndpoint(entity);
+                    const switchId = meta.endpoint_name === "l1" ? 0 : 1;
+                    if (value === "match_input") {
+                        const inputEp = entity.getDevice().getEndpoint(switchId === 0 ? 3 : 4);
+                        if (inputEp?.supportsInputCluster("genOnOffSwitchCfg")) {
+                            const result = await inputEp.read("genOnOffSwitchCfg", ["switchType"]);
+                            if (result?.switchType === 1) {
+                                throw new Error("Power-on behavior 'match_input' requires switch_type to be 'toggle'");
+                            }
+                        }
+                    }
+                    const ep = getRPCEndpoint(entity);
+                    const shellyValue = value === "previous" ? "restore_last" : value;
+                    await rpcSend(ep, "Switch.SetConfig", {id: switchId, config: {initial_state: shellyValue}});
+                    return {state: {power_on_behavior: value}};
+                },
+            });
+        }
         // switch_mode travels over the RPC cluster, which the firmware cannot answer over Zigbee
         // (see SHELLY_RPC_CAN_READ): no convertGet - a device query walks every converter that has
         // one regardless of the access flags - and the exposes say so instead of announcing GET.
-        if (twoPMInputEndpoints) {
-            const inModeValues = ["momentary", "follow", "flip", "detached", "cycle", "activate"];
+        if (twoInputModeConfig) {
             exposes.push((device: Zh.Device | DummyDevice, _options: KeyValue) => {
                 if (utils.isDummyDevice(device) || !device.getEndpoint(SHELLY_ENDPOINT_ID)) return [];
-                return Object.keys(shellySwitchInputEndpoints(device, twoPMInputEndpoints)).map((endpoint) =>
+                return Object.keys(shellySwitchInputEndpoints(device, twoInputModeConfig.endpoints)).flatMap((endpoint) => [
                     e
-                        .enum("switch_mode", ea.STATE_SET, inModeValues)
-                        .withDescription(`Switch input mode. ${WRITE_ONLY}`)
+                        .enum("switch_mode", ea.STATE_SET, twoInputModeConfig.inModeValues)
+                        .withDescription(`${twoInputModeConfig.descriptionPrefix} ${WRITE_ONLY}`)
                         .withCategory("config")
                         .withEndpoint(endpoint),
-                );
+                    ...(twoInputModeConfig.invertInput
+                        ? [
+                              e
+                                  .binary("invert_input", ea.STATE_SET, true, false)
+                                  .withDescription(`Invert the switch input state. ${WRITE_ONLY}`)
+                                  .withCategory("config")
+                                  .withEndpoint(endpoint),
+                          ]
+                        : []),
+                ]);
             });
             toZigbee.push({
                 key: ["switch_mode"],
                 convertSet: async (entity, key, value, meta) => {
                     const switchId = meta.endpoint_name === "sw1" ? 0 : 1;
+                    if (twoInputModeConfig.validateSwitchType) {
+                        utils.assertString(value, key);
+                        utils.assertEndpoint(entity);
+                        if (entity.supportsInputCluster("genOnOffSwitchCfg")) {
+                            const result = await entity.read("genOnOffSwitchCfg", ["switchType"]);
+                            if (value === "momentary" && result?.switchType === 0) {
+                                throw new Error("Switch mode 'momentary' requires switch_type to be 'momentary'");
+                            }
+                            if ((value === "follow" || value === "flip") && result?.switchType === 1) {
+                                throw new Error(`Switch mode '${value}' requires switch_type to be 'toggle'`);
+                            }
+                        }
+                    }
                     const ep = getRPCEndpoint(entity);
                     await rpcSend(ep, "Switch.SetConfig", {id: switchId, config: {in_mode: value}});
                     return {state: {switch_mode: value}};
                 },
             });
+            if (twoInputModeConfig.invertInput) {
+                toZigbee.push({
+                    key: ["invert_input"],
+                    convertSet: async (entity, key, value, meta) => {
+                        const switchId = meta.endpoint_name === "sw1" ? 0 : 1;
+                        const ep = getRPCEndpoint(entity);
+                        await rpcSend(ep, "Input.SetConfig", {id: switchId, config: {invert: value === true}});
+                        return {state: {invert_input: value === true}};
+                    },
+                });
+            }
         }
         if (featureOnePMInputMode) {
             const inModeValues = ["momentary", "follow", "flip", "detached", "cycle", "activate"];
@@ -2005,6 +2123,75 @@ const shellyModernExtend = {
                 reporting: false,
                 description: "Lux threshold above which light level is bright",
                 unit: "lx",
+                access: "ALL",
+            }),
+        ];
+    },
+    // Custom LedStrip cluster of the Nolu lights, see
+    // https://shelly-api-docs.shelly.cloud/gen2/Integrations/Zigbee/CustomClusters/LedStripCluster
+    // While an effect other than "solid" is active, Color Control commands have no visible result.
+    shellyLedStrip(args: {effects: KeyValue}): ModernExtend[] {
+        const options = {manufacturerCode: Zcl.ManufacturerCode.SHELLY};
+        return [
+            m.deviceAddCustomCluster("shellyLedStrip", {
+                name: "shellyLedStrip",
+                ID: 0xfc06,
+                manufacturerCode: Zcl.ManufacturerCode.SHELLY,
+                attributes: {
+                    currentEffect: {name: "currentEffect", ID: 0x0000, type: Zcl.DataType.UINT16, write: true, max: 0xffff},
+                    speed: {name: "speed", ID: 0x0001, type: Zcl.DataType.UINT8, write: true, max: 100},
+                    intensity: {name: "intensity", ID: 0x0002, type: Zcl.DataType.UINT8, write: true, max: 100},
+                    palette: {name: "palette", ID: 0x0006, type: Zcl.DataType.UINT8, write: true, max: 8},
+                },
+                commands: {},
+                commandsResponse: {},
+            }),
+            m.enumLookup<"shellyLedStrip", ShellyLedStrip>({
+                name: "led_effect",
+                label: "LED effect",
+                cluster: "shellyLedStrip",
+                attribute: "currentEffect",
+                lookup: args.effects,
+                description: "Built-in light effect, solid shows the plain color",
+                zigbeeCommandOptions: options,
+                reporting: {min: "MIN", max: "1_HOUR", change: 1},
+                access: "ALL",
+            }),
+            m.numeric<"shellyLedStrip", ShellyLedStrip>({
+                name: "led_effect_speed",
+                label: "LED effect speed",
+                cluster: "shellyLedStrip",
+                attribute: "speed",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                description: "Speed of the LED effect",
+                zigbeeCommandOptions: options,
+                reporting: false,
+                access: "ALL",
+            }),
+            m.numeric<"shellyLedStrip", ShellyLedStrip>({
+                name: "led_effect_intensity",
+                label: "LED effect intensity",
+                cluster: "shellyLedStrip",
+                attribute: "intensity",
+                valueMin: 0,
+                valueMax: 100,
+                unit: "%",
+                description: "Intensity of the LED effect",
+                zigbeeCommandOptions: options,
+                reporting: false,
+                access: "ALL",
+            }),
+            m.enumLookup<"shellyLedStrip", ShellyLedStrip>({
+                name: "led_effect_palette",
+                label: "LED effect palette",
+                cluster: "shellyLedStrip",
+                attribute: "palette",
+                lookup: {rainbow: 0, pastel: 1, fire: 2, forest: 3, ocean: 4, monochrome: 5, harmony: 6, contrast: 7, complementary: 8},
+                description: "Color palette used by palette based effects",
+                zigbeeCommandOptions: options,
+                reporting: false,
                 access: "ALL",
             }),
         ];
@@ -3146,6 +3333,61 @@ export const definitions: DefinitionWithExtend[] = [
         },
     },
     {
+        fingerprint: [{modelID: "2L", manufacturerName: "Shelly"}],
+        model: "S4SW-0A2X4EUL",
+        vendor: "Shelly",
+        description: "2L Gen4",
+        ota: true,
+        fromZigbee: [fzLocal.switch_inputs_events, fzLocal.switch_inputs_scene_events, fzLocal.momentary_toggle_binding, fzLocal.switch_input_type],
+        toZigbee: [tzLocal.momentary_toggle_binding, tzLocal.switch_input_type],
+        exposes: (device) => [
+            e.action([
+                "input_1_on",
+                "input_1_off",
+                "input_1_toggle",
+                "input_1_single",
+                "input_1_double",
+                "input_1_triple",
+                "input_1_hold",
+                "input_2_on",
+                "input_2_off",
+                "input_2_toggle",
+                "input_2_single",
+                "input_2_double",
+                "input_2_triple",
+                "input_2_hold",
+            ]),
+            ...shellySwitchInputExposes(device, {sw1: 3, sw2: 4}),
+            ...Object.entries(shellySwitchInputEndpoints(device, {sw1: 3, sw2: 4}))
+                .filter(([, endpoint]) => utils.isDummyDevice(device) || device.getEndpoint(endpoint)?.supportsInputCluster("genOnOffSwitchCfg"))
+                .map(([endpoint]) =>
+                    e
+                        .binary("momentary_toggle_binding", ea.ALL, "ON", "OFF")
+                        .withEndpoint(endpoint)
+                        .withDescription("Enable or disable toggle commands for a direct group binding with a momentary input")
+                        .withCategory("config"),
+                ),
+        ],
+        extend: [
+            shellyDeviceEndpoints({l1: 1, l2: 2, sw1: 3, sw2: 4}),
+            m.onOff({powerOnBehavior: false, endpointNames: ["l1", "l2"]}),
+            ...shellyModernExtend.shellyCustomClusters(),
+            shellyModernExtend.shellyRPCSetup(["2LInputMode", "2LPowerOnBehavior"]),
+            shellyModernExtend.shellyWiFiSetup(),
+            m.identify(),
+        ],
+        configure: async (device, coordinatorEndpoint) => {
+            for (const epID of [3, 4]) {
+                const ep = device.getEndpoint(epID);
+                if (ep?.supportsInputCluster("genOnOffSwitchCfg")) {
+                    await ep.bind("genOnOff", coordinatorEndpoint);
+                    await ep.bind("genScenes", coordinatorEndpoint);
+                    await ep.read("genOnOffSwitchCfg", ["switchType", "switchActions"]);
+                }
+            }
+        },
+    },
+    {
         zigbeeModel: ["Mini1", "1 Mini"],
         fingerprint: [{modelID: "1", manufacturerName: "Shelly"}],
         model: "S4SW-001X8EU",
@@ -3392,6 +3634,21 @@ export const definitions: DefinitionWithExtend[] = [
                     {ID: 242, profileID: 41440, deviceID: 97, inputClusters: [], outputClusters: [33]},
                 ],
             },
+            {
+                type: "Router",
+                manufacturerName: "Shelly",
+                modelID: "2PM",
+                softwareBuildID: "2.2.2",
+                endpoints: [
+                    {ID: 1, inputClusters: [0, 3, 4, 5, 6, 2820, 1794], outputClusters: [25]},
+                    {ID: 2, inputClusters: [4, 5, 6, 2820, 1794], outputClusters: []},
+                    {ID: 3},
+                    {ID: 4, inputClusters: [7], outputClusters: [3, 4, 5, 6]},
+                    {ID: 5},
+                    {ID: 239},
+                    {ID: 242},
+                ],
+            },
         ],
         model: "S4SW-002P16EU-SWITCH",
         vendor: "Shelly",
@@ -3424,8 +3681,8 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         extend: [
             shellyDeviceEndpoints({l1: 1, l2: 2, sw1: 3, sw2: 4}),
-            m.onOff({powerOnBehavior: false, endpointNames: ["l1", "l2"]}),
-            m.electricityMeter({producedEnergy: true, acFrequency: true, endpointNames: ["l1", "l2"]}),
+            shelly2PMRelays(m.onOff({powerOnBehavior: false, endpointNames: ["l1", "l2"]})),
+            shelly2PMRelays(m.electricityMeter({producedEnergy: true, acFrequency: true, endpointNames: ["l1", "l2"]})),
             ...shellyModernExtend.shellyCustomClusters(),
             shellyModernExtend.shellyRPCSetup(["2PMSwitchInputMode"]),
             shellyModernExtend.shellyWiFiSetup(),
@@ -3742,6 +3999,35 @@ export const definitions: DefinitionWithExtend[] = [
                 }
             }
         },
+    },
+    {
+        zigbeeModel: ["Nolu Mosaic"],
+        model: "S4NL-0A11EUM",
+        vendor: "Shelly",
+        description: "Nolu Mosaic Gen4",
+        ota: true,
+        extend: [
+            m.light({color: {modes: ["xy", "hs"]}, powerOnBehavior: true}),
+            // Firmware 2.1.99 falls back to rainbow for effect IDs above 10, so only 0-10 are offered.
+            ...shellyModernExtend.shellyLedStrip({
+                effects: {
+                    solid: 0,
+                    blink: 1,
+                    fade: 2,
+                    rainbow: 3,
+                    colorwipe: 4,
+                    aurora: 5,
+                    twinkle: 6,
+                    glitterwaves: 7,
+                    meteors: 8,
+                    snow: 9,
+                    lightning: 10,
+                },
+            }),
+            ...shellyModernExtend.shellyCustomClusters(),
+            shellyModernExtend.shellyWiFiSetup(),
+            m.identify(),
+        ],
     },
     {
         fingerprint: [{modelID: "Dimmer 0-1/10", manufacturerName: "Shelly"}],

@@ -114,7 +114,7 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [
             m.battery({lowStatus: true, percentage: false, percentageReporting: false}),
             m.iasZoneAlarm({zoneType: "alarm", zoneAttributes: ["alarm_1", "tamper"]}),
-            m.iasWarning({maxDuration: {min: 0, max: 600}}),
+            m.iasWarning({reversePayload: true, maxDuration: {min: 0, max: 600}}),
             {
                 exposes: [e.squawk()],
                 toZigbee: [tz.squawk],

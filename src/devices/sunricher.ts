@@ -14,7 +14,7 @@ import {payload} from "../lib/reporting";
 import * as sunricher from "../lib/sunricher";
 import type {DefinitionWithExtend, DummyDevice, Expose, Fz, KeyValue, ModernExtend, Tz, Zh} from "../lib/types";
 import * as utils from "../lib/utils";
-import {addActionGroup, GP_DEDUP_TTL, hasAlreadyProcessedMessage, postfixWithEndpointName} from "../lib/utils";
+import {addActionGroup, hasAlreadyProcessedMessage, postfixWithEndpointName} from "../lib/utils";
 
 const NS = "zhc:sunricher";
 const e = exposes.presets;
@@ -128,8 +128,7 @@ const fzLocal = {
         type: ["commandNotification", "commandCommissioningNotification"],
         convert: (model, msg, publish, options, meta) => {
             const commandID = msg.data.commandID;
-            if (utils.hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`, utils.GP_DEDUP_TTL))
-                return;
+            if (utils.hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`)) return;
             if (commandID >= 0xe0) return; // Skip op commands
 
             return {action: utils.getFromLookup(commandID, SRZGP2801K45C_LOOKUP)};
@@ -166,7 +165,7 @@ const fzLocal = {
         type: ["commandNotification", "commandCommissioningNotification"],
         convert: (model, msg, publish, options, meta) => {
             const commandID = msg.data.commandID;
-            if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`, GP_DEDUP_TTL)) return;
+            if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`)) return;
             if (commandID >= 0xe0) return; // Skip op commands
 
             if (SUNRICHER_SWITCH2801K2_LOOKUP[commandID] === undefined) {
@@ -182,7 +181,7 @@ const fzLocal = {
         type: ["commandNotification", "commandCommissioningNotification"],
         convert: (model, msg, publish, options, meta) => {
             const commandID = msg.data.commandID;
-            if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`, GP_DEDUP_TTL)) return;
+            if (hasAlreadyProcessedMessage(msg, model, msg.data.frameCounter, `${msg.device.ieeeAddr}_${commandID}`)) return;
             if (commandID >= 0xe0) return; // Skip op commands
 
             if (SUNRICHER_SWITCH2801K4_LOOKUP[commandID] === undefined) {

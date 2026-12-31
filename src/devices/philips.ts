@@ -2819,7 +2819,7 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [153, 500]}, color: true}), m.identify()],
     },
     {
-        zigbeeModel: ["5063330P7"],
+        zigbeeModel: ["5063330P7", "929003810101_01", "929003810101_02", "929003810101_03"],
         model: "5063330P7",
         vendor: "Philips",
         description: "Hue Bluetooth white & color ambiance spot Fugato black (3 spots)",
@@ -5289,25 +5289,31 @@ export const definitions: DefinitionWithExtend[] = [
         extend: [philips.m.light({colorTemp: {range: [50, 1000]}, color: {modes: ["xy", "hs"], enhancedHue: true}, gradient: true}), m.identify()],
     },
     {
-        zigbeeModel: ["929004294903"],
-        model: "929004294903",
-        vendor: "Philips",
-        description: "Hue Essential lightstrip (16ft)",
-        extend: [philips.m.light({colorTemp: {range: [153, 447]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
-    },
-    {
-        zigbeeModel: ["929004294901"],
+        zigbeeModel: ["929004294901", "929004294903", "929004295001", "929004295101"],
         model: "929004294901",
         vendor: "Philips",
         description: "Hue Essential lightstrip (5m)",
-        extend: [philips.m.light({colorTemp: {range: [153, 447]}, color: {modes: ["xy", "hs"], enhancedHue: true}}), m.identify()],
-    },
-    {
-        zigbeeModel: ["929004295101"],
-        model: "929004295101",
-        vendor: "Philips",
-        description: "Hue Essential Flex lightstrip (5m)",
-        extend: [m.identify(), philips.m.light({colorTemp: {range: [153, 447]}, color: {modes: ["xy", "hs"], enhancedHue: true}})],
+        whiteLabel: [
+            {
+                model: "929004294903",
+                vendor: "Philips",
+                description: "Hue Essential lightstrip (16ft)",
+                fingerprint: [{modelID: "929004294901"}],
+            },
+            {
+                model: "929004295001",
+                vendor: "Philips",
+                description: "Hue Essential lightstrip (10m)",
+                fingerprint: [{modelID: "929004294901"}],
+            },
+            {
+                model: "929004295101",
+                vendor: "Philips",
+                description: "Hue Essential Flex lightstrip (5m)",
+                fingerprint: [{modelID: "929004294901"}],
+            },
+        ],
+        extend: [philips.m.light({colorTemp: {range: [153, 447]}, color: {modes: ["xy", "hs"], enhancedHue: true}, gradient: true}), m.identify()],
     },
     {
         zigbeeModel: ["929004610902", "929004611002", "929004611102"],

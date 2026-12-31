@@ -522,6 +522,24 @@ const bigEndianNumericFzConvert = (name: string, attributeKey: string): Fz.Conve
     };
 };
 
+// The device reports delayedPowerOnTime 0 when the delay is disabled but rejects writing 0, so publish null instead of an out-of-range value.
+const delayedPowerOnTimeFzConvert = (
+    endpointNames?: string[],
+): Fz.Converter<"customClusterEwelink", SonoffEwelink, ["attributeReport", "readResponse"]>["convert"] => {
+    return function delayedPowerOnTimeFzConvert(model, msg, publish, options, meta) {
+        const rawValue = msg.data.delayedPowerOnTime;
+        if (rawValue === undefined) return;
+        let property = "delayed_power_on_time";
+        if (endpointNames) {
+            const endpointName = utils.getEndpointName(msg, model, meta);
+            if (!endpointNames.includes(endpointName)) return;
+            property = `${property}_${endpointName}`;
+        }
+        // scale: 2, the attribute is reported in half seconds
+        return {[property]: rawValue === 0 ? null : rawValue / 2};
+    };
+};
+
 // Endpoint-specific composite exposes keep child feature property names unchanged; only the outer object property gets the endpoint suffix.
 const exposeCompositeEndpoints = <T extends Expose>(expose: T, endpointNames?: string[]): T[] => {
     if (!endpointNames) return [expose];
@@ -1558,6 +1576,7 @@ const featureGates = {
     // Unknown firmware retains the legacy display controls, matching the original firmwareAtLeast fallback.
     snzb02dr2_legacy_remote_source: (device: Zh.Device): boolean => !featureGates.snzb02dr2_support_remote_source(device),
     snzb02dr2_support_remote_source: firmwareSupportFeaturesVersion("1.0.5", "higher"),
+    trvzbt_support_valve_opening: firmwareSupportFeaturesVersion("1.1.6", "higher"),
     // Gate multiple remote temperature inputs, valve direct control, night mode, and holiday mode.
     trvzbl_support_iteration: firmwareSupportFeaturesVersion("1.0.5", "higher", {modelID: "TRV-ZBL"}),
     // Expose the legacy single remote temperature input below the same firmware threshold.
@@ -3673,6 +3692,27 @@ const sonoffExtend = {
 
         return {exposes, fromZigbee, toZigbee, isModernExtend: true};
     },
+    trvValveOpening: (): ModernExtend =>
+        m.numeric<"customSonoffTrvzbt", SonoffTrvzbt>({
+            name: "valve_opening",
+            cluster: "customSonoffTrvzbt",
+            attribute: "valveOpeningRatio",
+            entityCategory: "diagnostic",
+            description: "Current valve opening percentage.",
+            valueMin: 0,
+            valueMax: 100,
+            unit: "%",
+            access: "STATE_GET",
+            fzConvert: (model, msg) => {
+                const opening = msg.data.valveOpeningRatio;
+                // Herdsman decodes the reserved UINT8 value 0xff as NaN.
+                if (typeof opening !== "number" || Number.isNaN(opening) || opening < 0 || opening > 100) {
+                    return;
+                }
+
+                return {valve_opening: opening};
+            },
+        }),
     motorTravelCalibrationStatus: (): ModernExtend => {
         const clusterName = "customSonoffTrvzbt";
         const key = "motor_travel_calibration_status";
@@ -6016,7 +6056,8 @@ const sonoffExtend = {
                 cluster: clusterName,
                 type: ["attributeReport", "readResponse"],
                 convert: (model, msg, publish, options, meta) => {
-                    if (msg.data.detachRelayMode2 !== undefined) {
+                    // Endpoint 1 holds the bitmap for all outlets, endpoint 2 of MINI-ZB2GS-L always reports 0
+                    if (msg.endpoint.ID === 1 && msg.data.detachRelayMode2 !== undefined) {
                         const detachMode = msg.data.detachRelayMode2;
                         logger.debug(`form zigbee detachRelayMode2 ${detachMode}`, NS);
 
@@ -10775,6 +10816,7 @@ export const definitions: DefinitionWithExtend[] = [
         model: "SNZB-01P",
         vendor: "SONOFF",
         description: "Wireless button",
+        version: "0.0.1",
         extend: [
             ewelinkAction(),
             m.battery({
@@ -10783,6 +10825,7 @@ export const definitions: DefinitionWithExtend[] = [
                 voltageReporting: true,
                 voltageReportingConfig: {min: 3600, max: 7200, change: 0},
             }),
+            m.forcePowerSource({powerSource: "Battery"}),
         ],
         ota: true,
     },
@@ -11401,6 +11444,7 @@ export const definitions: DefinitionWithExtend[] = [
                     heatPercentageHour: {name: "heatPercentageHour", ID: 0x6033, type: Zcl.DataType.UINT8, max: 0xff},
                     motorTravelCalibration: {name: "motorTravelCalibration", ID: 0x6036, type: Zcl.DataType.BOOLEAN, write: true},
                     motorTravelCalibrationStatus: {name: "motorTravelCalibrationStatus", ID: 0x6037, type: Zcl.DataType.UINT8, max: 0xff},
+                    valveOpeningRatio: {name: "valveOpeningRatio", ID: 0x6040, type: Zcl.DataType.UINT8},
                 },
                 commands: {
                     readTemperatureControlHistory: {
@@ -11611,6 +11655,7 @@ export const definitions: DefinitionWithExtend[] = [
                 entityCategory: "config",
                 description: "Calibrates the valve travel range to ensure accurate opening and closing control.",
             }),
+            withConditionalExpose(sonoffExtend.trvValveOpening(), featureGates.trvzbt_support_valve_opening),
             sonoffExtend.motorTravelCalibrationStatus(),
             sonoffExtend.trvzbtBluetoothPairing(),
             sonoffExtend.trvzbtTemperatureControlHistory(),
@@ -12247,26 +12292,7 @@ export const definitions: DefinitionWithExtend[] = [
                 entityCategory: "config",
                 description: "Calibrates the valve travel range to ensure accurate opening and closing control.",
             }),
-            m.numeric<"customSonoffTrvzbt", SonoffTrvzbt>({
-                name: "valve_opening",
-                cluster: "customSonoffTrvzbt",
-                attribute: "valveOpeningRatio",
-                entityCategory: "diagnostic",
-                description: "Current valve opening percentage.",
-                valueMin: 0,
-                valueMax: 100,
-                unit: "%",
-                access: "STATE_GET",
-                fzConvert: (model, msg) => {
-                    const opening = msg.data.valveOpeningRatio;
-                    // Herdsman decodes the reserved UINT8 value 0xff as NaN.
-                    if (typeof opening !== "number" || Number.isNaN(opening) || opening < 0 || opening > 100) {
-                        return;
-                    }
-
-                    return {valve_opening: opening};
-                },
-            }),
+            sonoffExtend.trvValveOpening(),
             // The device configure function reads these switches only on supported firmware.
             withConditionalExpose(
                 {
@@ -12431,7 +12457,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_yesterday",
                 label: "Energy yesterday",
-                homeassistant: {name: "Energy yesterday"},
+                homeassistant: {name: "Energy yesterday", stateClass: null},
                 cluster: "customClusterEwelink",
                 attribute: "energyYesterday",
                 description: "Electricity consumption for the yesterday",
@@ -12574,7 +12600,7 @@ export const definitions: DefinitionWithExtend[] = [
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_yesterday",
                 label: "Energy yesterday",
-                homeassistant: {name: "Energy yesterday"},
+                homeassistant: {name: "Energy yesterday", stateClass: null},
                 cluster: "customClusterEwelink",
                 attribute: "energyYesterday",
                 description: "Electricity consumption for the yesterday",
@@ -12809,6 +12835,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueStep: 0.5,
                 unit: "seconds",
                 scale: 2,
+                fzConvert: delayedPowerOnTimeFzConvert(),
             }),
             m.binary<"customClusterEwelink", SonoffEwelink>({
                 name: "detach_relay_mode",
@@ -13146,6 +13173,7 @@ export const definitions: DefinitionWithExtend[] = [
                 unit: "seconds",
                 scale: 2,
                 endpointNames: ["l1", "l2"],
+                fzConvert: delayedPowerOnTimeFzConvert(["l1", "l2"]),
             }),
             sonoffExtend.programmableStepperSequence(["1", "2", "3", "4"]),
         ],
@@ -13215,6 +13243,7 @@ export const definitions: DefinitionWithExtend[] = [
                 unit: "seconds",
                 scale: 2,
                 endpointNames: ["l1", "l2"],
+                fzConvert: delayedPowerOnTimeFzConvert(["l1", "l2"]),
             }),
         ],
         configure: async (device, coordinatorEndpoint) => {
@@ -13297,6 +13326,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueStep: 0.5,
                 unit: "seconds",
                 scale: 2,
+                fzConvert: delayedPowerOnTimeFzConvert(),
             }),
             sonoffExtend.inchingControlSet({}, 86399.5),
             m.enumLookup<"customClusterEwelink", SonoffEwelink>({
@@ -14156,7 +14186,7 @@ export const definitions: DefinitionWithExtend[] = [
             ),
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_yesterday",
-                homeassistant: {name: "Energy yesterday"},
+                homeassistant: {name: "Energy yesterday", stateClass: null},
                 cluster: "customClusterEwelink",
                 attribute: "energyYesterday",
                 description: "Electricity consumption for the yesterday",
@@ -14471,6 +14501,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueMin: 0.5,
                 valueMax: 3599.5,
                 valueStep: 0.5,
+                fzConvert: delayedPowerOnTimeFzConvert(),
             }),
             sonoffExtend.externalSwitchTriggerMode(),
             sonoffExtend.detachRelayModeControl(1),
@@ -15038,6 +15069,7 @@ export const definitions: DefinitionWithExtend[] = [
                 valueMin: 0.5,
                 valueMax: 3599.5,
                 valueStep: 0.5,
+                fzConvert: delayedPowerOnTimeFzConvert(),
             }),
             sonoffExtend.externalSwitchTriggerMode(),
             sonoffExtend.detachRelayModeControl(1),
@@ -15342,7 +15374,7 @@ export const definitions: DefinitionWithExtend[] = [
             }),
             m.numeric<"customClusterEwelink", SonoffEwelink>({
                 name: "energy_yesterday",
-                homeassistant: {name: "Energy yesterday"},
+                homeassistant: {name: "Energy yesterday", stateClass: null},
                 cluster: "customClusterEwelink",
                 attribute: "energyYesterday",
                 description: "Electricity consumption for the yesterday",

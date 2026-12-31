@@ -7,6 +7,25 @@ const ea = exposes.access;
 
 export const definitions: DefinitionWithExtend[] = [
     {
+        fingerprint: tuya.fingerprint("TS0601", ["_TZE284_mqaeyix5"]),
+        model: "ZBDS11WT",
+        vendor: "Nedis",
+        description: "Smart Zigbee smoke sensor",
+        extend: [tuya.modernExtend.tuyaBase({dp: true})],
+        exposes: [
+            e.smoke(),
+            e.enum("battery_state", ea.STATE, ["low", "high"]).withDescription("State of the battery").withCategory("diagnostic"),
+            e.binary("device_fault", ea.STATE, true, false).withDescription("Indicates a fault with the device").withCategory("diagnostic"),
+        ],
+        meta: {
+            tuyaDatapoints: [
+                [1, "smoke", tuya.valueConverter.trueFalse0],
+                [11, "device_fault", {from: (bitmap) => (bitmap & 1) !== 0}],
+                [14, "battery_state", tuya.valueConverterBasic.lookup({low: 0, high: 1})],
+            ],
+        },
+    },
+    {
         fingerprint: tuya.fingerprint("TS0601", ["_TZE200_ne4pikwm", "_TZE284_ne4pikwm", "_TZE284_hcs66axl"]),
         model: "ZBHTR20WT",
         vendor: "Nedis",

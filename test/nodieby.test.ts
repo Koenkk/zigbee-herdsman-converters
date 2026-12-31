@@ -1,7 +1,7 @@
 import {beforeEach, describe, expect, it} from "vitest";
 import {Zcl} from "zigbee-herdsman";
 import {findByDevice} from "../src/index";
-import type {Definition, Fz, KeyValueAny, Tz} from "../src/lib/types";
+import type {Definition, Expose, Fz, KeyValueAny, Tz} from "../src/lib/types";
 import {mockDevice} from "./utils";
 
 // These tests pin the on-air Zigbee behaviour of the ND-01 converter to exactly
@@ -15,7 +15,7 @@ import {mockDevice} from "./utils";
 //     ID 0x0003 sensitivity   UINT8
 //     ID 0x0004 alarmDuration UINT16
 //     ID 0x0005 alarmDelay    UINT8
-//   EP1 = genOnOff (armed) + ssIasZone (motion) + custom cluster
+//   EP1 = genOnOff (armed) + ssIasZone (alarm) + custom cluster
 //   EP2 = genOnOff (siren)
 
 function buildDevice() {
@@ -65,10 +65,23 @@ describe("NoDieby ND-01", () => {
         });
     });
 
-    it("reads IAS zoneStatus on configure so occupancy is initialised at join", () => {
-        // iasZoneAlarm is event-driven; without this read occupancy stays unknown
+    it("reads IAS zoneStatus on configure so the alarm state is initialised at join", () => {
+        // iasZoneAlarm is event-driven; without this read the alarm state stays unknown
         // until the first notification. Configure ran in beforeEach.
         expect(device.getEndpoint(1).read).toHaveBeenCalledWith("ssIasZone", ["zoneStatus"]);
+    });
+
+    it("exposes unambiguous names", () => {
+        const exposes = definition.exposes as Expose[];
+        expect(exposes.filter((expose) => expose.type === "switch").map((expose) => expose.endpoint)).toStrictEqual(["armed", "siren"]);
+        expect(exposes.filter((expose) => expose.name && !expose.endpoint).map((expose) => [expose.property, expose.label])).toStrictEqual([
+            ["alarm", "Alarm"],
+            ["led_brightness", "LED brightness"],
+            ["siren_volume", "Siren volume"],
+            ["sensitivity", "Sensitivity"],
+            ["alarm_duration", "Alarm duration"],
+            ["alarm_delay", "Alarm delay"],
+        ]);
     });
 
     describe("toZigbee (commands sent to the device)", () => {
@@ -76,15 +89,15 @@ describe("NoDieby ND-01", () => {
 
         const writeCases: {key: string; value: number | string; attribute: string; written: number}[] = [
             {key: "led_brightness", value: 50, attribute: "ledBrightness", written: 50},
-            {key: "volume", value: 80, attribute: "sirenVolume", written: 80},
+            {key: "siren_volume", value: 80, attribute: "sirenVolume", written: 80},
             {key: "sensitivity", value: "high", attribute: "sensitivity", written: 2},
-            {key: "alarm_duration", value: 200, attribute: "alarmDuration", written: 200},
+            {key: "alarm_duration", value: 600, attribute: "alarmDuration", written: 600},
             {key: "alarm_delay", value: 30, attribute: "alarmDelay", written: 30},
         ];
 
         it.each(writeCases)("set $key writes to the custom cluster on EP1 without a manufacturer code", async ({key, value, attribute, written}) => {
             const ep = device.getEndpoint(1);
-            const meta = buildMeta(device, definition, {endpoint_name: "alarm", message: {[key]: value}});
+            const meta = buildMeta(device, definition, {message: {[key]: value}});
 
             const result = await findTz(key).convertSet(ep, key, value, meta);
 
@@ -94,7 +107,7 @@ describe("NoDieby ND-01", () => {
 
         it.each(writeCases)("get $key reads the matching custom attribute on EP1", async ({key, attribute}) => {
             const ep = device.getEndpoint(1);
-            const meta = buildMeta(device, definition, {endpoint_name: "alarm"});
+            const meta = buildMeta(device, definition);
 
             await findTz(key).convertGet(ep, key, meta);
 
@@ -103,7 +116,7 @@ describe("NoDieby ND-01", () => {
 
         it("set armed state toggles genOnOff on EP1", async () => {
             const ep = device.getEndpoint(1);
-            const meta = buildMeta(device, definition, {endpoint_name: "alarm", message: {state: "ON"}});
+            const meta = buildMeta(device, definition, {endpoint_name: "armed", message: {state: "ON"}});
 
             await findTz("state").convertSet(ep, "state", "ON", meta);
 
@@ -135,21 +148,21 @@ describe("NoDieby ND-01", () => {
             return result;
         };
 
-        it("maps an IAS zone status change to occupancy", () => {
-            expect(runFz("ssIasZone", "commandStatusChangeNotification", {zonestatus: 1})).toMatchObject({occupancy: true});
-            expect(runFz("ssIasZone", "commandStatusChangeNotification", {zonestatus: 0})).toMatchObject({occupancy: false});
+        it("maps an IAS zone status change to alarm", () => {
+            expect(runFz("ssIasZone", "commandStatusChangeNotification", {zonestatus: 1})).toMatchObject({alarm: true});
+            expect(runFz("ssIasZone", "commandStatusChangeNotification", {zonestatus: 0})).toMatchObject({alarm: false});
         });
 
         it("maps custom cluster attribute reports to the right exposes on EP1", () => {
-            expect(runFz("nodiebyConfig", "attributeReport", {ledBrightness: 42})).toStrictEqual({led_brightness_alarm: 42});
-            expect(runFz("nodiebyConfig", "attributeReport", {sirenVolume: 75})).toStrictEqual({volume_alarm: 75});
-            expect(runFz("nodiebyConfig", "attributeReport", {sensitivity: 0})).toStrictEqual({sensitivity_alarm: "low"});
-            expect(runFz("nodiebyConfig", "attributeReport", {alarmDuration: 250})).toStrictEqual({alarm_duration_alarm: 250});
-            expect(runFz("nodiebyConfig", "attributeReport", {alarmDelay: 10})).toStrictEqual({alarm_delay_alarm: 10});
+            expect(runFz("nodiebyConfig", "attributeReport", {ledBrightness: 42})).toStrictEqual({led_brightness: 42});
+            expect(runFz("nodiebyConfig", "attributeReport", {sirenVolume: 75})).toStrictEqual({siren_volume: 75});
+            expect(runFz("nodiebyConfig", "attributeReport", {sensitivity: 0})).toStrictEqual({sensitivity: "low"});
+            expect(runFz("nodiebyConfig", "attributeReport", {alarmDuration: 250})).toStrictEqual({alarm_duration: 250});
+            expect(runFz("nodiebyConfig", "attributeReport", {alarmDelay: 10})).toStrictEqual({alarm_delay: 10});
         });
 
         it("maps genOnOff reports to the armed (EP1) and siren (EP2) switches", () => {
-            expect(runFz("genOnOff", "attributeReport", {onOff: 1}, 1)).toMatchObject({state_alarm: "ON"});
+            expect(runFz("genOnOff", "attributeReport", {onOff: 1}, 1)).toMatchObject({state_armed: "ON"});
             expect(runFz("genOnOff", "attributeReport", {onOff: 0}, 2)).toMatchObject({state_siren: "OFF"});
         });
     });

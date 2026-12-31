@@ -43,11 +43,12 @@ export const definitions: DefinitionWithExtend[] = [
         meta: {disableDefaultResponse: true},
     },
     {
-        zigbeeModel: ["ZD1-EN"],
+        zigbeeModel: ["ZD1-EN", "ZD2-EN"],
         model: "ZD1-EN",
         vendor: "IMOU",
         description: "Door & window sensor",
-        extend: [m.iasZoneAlarm({zoneType: "alarm", zoneAttributes: ["alarm_1", "tamper", "battery_low"]}), m.battery()],
+        whiteLabel: [{model: "ZD2-EN", fingerprint: [{modelID: "ZD2-EN"}]}],
+        extend: [m.iasZoneAlarm({zoneType: "contact", zoneAttributes: ["alarm_1", "tamper", "battery_low"]}), m.battery()],
     },
     {
         zigbeeModel: ["ZGA1-EN"],

@@ -3,9 +3,27 @@ import * as tz from "../converters/toZigbee";
 import * as exposes from "../lib/exposes";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
-import type {DefinitionWithExtend} from "../lib/types";
+import type {DefinitionWithExtend, Fz, KeyValueAny} from "../lib/types";
+import * as utils from "../lib/utils";
 
 const e = exposes.presets;
+
+const fzLocal = {
+    thermostat: {
+        ...fz.thermostat,
+        convert: (model, msg, publish, options, meta) => {
+            const data = {...msg.data};
+            // Reserved bit 8 can also be set: 256 = idle, 257 = heat
+            if (data.runningState !== undefined) data.runningState &= 0xff;
+            const result = fz.thermostat.convert(model, {...msg, data}, publish, options, meta) as KeyValueAny;
+            const sequence = result.control_sequence_of_operation;
+            if (sequence !== undefined && sequence !== meta.state?.control_sequence_of_operation) {
+                meta.deviceExposesChanged();
+            }
+            return result;
+        },
+    } satisfies Fz.Converter<"hvacThermostat", undefined, ["attributeReport", "readResponse"]>,
+};
 
 export const definitions: DefinitionWithExtend[] = [
     {
@@ -74,26 +92,28 @@ export const definitions: DefinitionWithExtend[] = [
         model: "02973.B",
         vendor: "Vimar",
         description: "Vimar IoT thermostat",
-        fromZigbee: [fz.thermostat],
+        version: "0.0.1",
+        fromZigbee: [fzLocal.thermostat],
         toZigbee: [
             tz.thermostat_local_temperature,
             tz.thermostat_occupied_heating_setpoint,
             tz.thermostat_occupied_cooling_setpoint,
             tz.thermostat_system_mode,
         ],
-        exposes: [
-            e
-                .climate()
-                .withSetpoint("occupied_heating_setpoint", 4, 40, 0.1)
-                .withSetpoint("occupied_cooling_setpoint", 4, 40, 0.1)
-                .withLocalTemperature()
-                .withSystemMode(["off", "heat", "cool"]),
-        ],
+        exposes: (device) => {
+            // ctrlSeqeOfOper 2 = heating only: no cooling to expose
+            const heatingOnly =
+                !utils.isDummyDevice(device) && device.getEndpoint(10)?.getClusterAttributeValue("hvacThermostat", "ctrlSeqeOfOper") === 2;
+            const climate = e.climate().withSetpoint("occupied_heating_setpoint", 4, 40, 0.1);
+            if (!heatingOnly) climate.withSetpoint("occupied_cooling_setpoint", 4, 40, 0.1);
+            return [climate.withLocalTemperature().withSystemMode(heatingOnly ? ["off", "heat"] : ["off", "heat", "cool"])];
+        },
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(10);
             const binds = ["genBasic", "genIdentify", "hvacThermostat"];
             await reporting.bind(endpoint, coordinatorEndpoint, binds);
             await reporting.thermostatTemperature(endpoint);
+            await endpoint.read("hvacThermostat", ["ctrlSeqeOfOper"]);
         },
     },
     {

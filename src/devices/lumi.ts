@@ -4072,6 +4072,7 @@ export const definitions: DefinitionWithExtend[] = [
         // Ignore energy metering reports, rely on aqara_opple: https://github.com/Koenkk/zigbee2mqtt/issues/10709
         fromZigbee: [
             fz.on_off,
+            lumi.fromZigbee.lumi_state_change_source,
             fz.device_temperature,
             lumi.fromZigbee.lumi_specific,
             fz.ignore_metering,
@@ -4088,6 +4089,11 @@ export const definitions: DefinitionWithExtend[] = [
             e.switch_type(),
             e.voltage(),
             e.current(),
+            e
+                .enum("state_change_source", ea.STATE, ["manual", "zigbee", "unknown"])
+                .withDescription(
+                    "Who made the last state change. manual: a person using the wall switch, zigbee: a remote command (app, automation...)",
+                ),
         ],
         toZigbee: [lumi.toZigbee.lumi_switch_type, tz.on_off, lumi.toZigbee.lumi_switch_power_outage_memory, lumi.toZigbee.lumi_led_disabled_night],
         configure: async (device, coordinatorEndpoint) => {
@@ -4143,8 +4149,19 @@ export const definitions: DefinitionWithExtend[] = [
         model: "SSM-U02",
         vendor: "Aqara",
         description: "Single switch module T1 (no neutral)",
-        fromZigbee: [fz.on_off, lumi.fromZigbee.lumi_specific],
-        exposes: [e.switch(), e.power_outage_memory(), e.switch_type(), e.power_outage_count(), e.device_temperature()],
+        fromZigbee: [fz.on_off, lumi.fromZigbee.lumi_state_change_source, lumi.fromZigbee.lumi_specific],
+        exposes: [
+            e.switch(),
+            e.power_outage_memory(),
+            e.switch_type(),
+            e.power_outage_count(),
+            e.device_temperature(),
+            e
+                .enum("state_change_source", ea.STATE, ["manual", "zigbee", "unknown"])
+                .withDescription(
+                    "Who made the last state change. manual: a person using the wall switch, zigbee: a remote command (app, automation...)",
+                ),
+        ],
         toZigbee: [lumi.toZigbee.lumi_switch_type, tz.on_off, lumi.toZigbee.lumi_switch_power_outage_memory],
         extend: [lumi.modernExtend.addManuSpecificLumiCluster(), m.forcePowerSource({powerSource: "Mains (single phase)"})],
         configure: async (device, coordinatorEndpoint) => {
@@ -7373,5 +7390,17 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Aqara",
         description: "LED strip T2",
         extend: [m.identify(), m.light({colorTemp: {range: [111, 500]}, color: {modes: ["xy", "hs"]}}), lumi.lumiModernExtend.lumiZigbeeOTA()],
+    },
+    {
+        zigbeeModel: ["lumi.models.4447_14469"],
+        model: "CD-M15D",
+        vendor: "Aqara",
+        description: "Curtain controller C100",
+        extend: [
+            lumi.modernExtend.addManuSpecificLumiCluster(),
+            m.windowCovering({controls: ["lift"], coverMode: true}),
+            m.identify(),
+            lumi.lumiModernExtend.lumiZigbeeOTA(),
+        ],
     },
 ];
