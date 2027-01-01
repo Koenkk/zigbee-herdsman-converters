@@ -225,6 +225,7 @@ import {definitions as matcallBv} from "./matcall_bv";
 import {definitions as mazda} from "./mazda";
 import {definitions as meazon} from "./meazon";
 import {definitions as megaman} from "./megaman";
+import {definitions as melery} from "./melery";
 import {definitions as mercator} from "./mercator";
 import {definitions as miboxer} from "./miboxer";
 import {definitions as micromatic} from "./micromatic";
@@ -639,6 +640,7 @@ const definitions: DefinitionWithExtend[] = [
     ...mazda,
     ...meazon,
     ...megaman,
+    ...melery,
     ...mercator,
     ...miboxer,
     ...micromatic,

@@ -9333,22 +9333,6 @@ export const definitions: DefinitionWithExtend[] = [
         ],
     },
     {
-        fingerprint: tuya.fingerprint("TS011F", ["_TZ3000_bep7ccew"]),
-        model: "TS011F_2_gang_power",
-        vendor: "Tuya",
-        description: "2 gang socket with power monitoring and USB",
-        extend: [
-            tuyaMagicPacket(),
-            m.deviceEndpoints({
-                endpoints: {left: 1, right: 2},
-                multiEndpointSkip: ["current", "voltage", "power", "energy"],
-            }),
-            m.onOff({powerOnBehavior: false, endpointNames: ["left", "right"]}),
-            m.identify(),
-            m.electricityMeter(),
-        ],
-    },
-    {
         zigbeeModel: ["TS0041"],
         model: "TS0041",
         vendor: "Tuya",
