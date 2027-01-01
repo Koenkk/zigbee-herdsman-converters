@@ -1,21 +1,21 @@
-import * as m from 'zigbee-herdsman-converters/lib/modernExtend';
-import * as tuya from 'zigbee-herdsman-converters/lib/tuya';
+import * as m from "zigbee-herdsman-converters/lib/modernExtend";
+import * as tuya from "zigbee-herdsman-converters/lib/tuya";
 
 export default {
-    fingerprint: tuya.fingerprint('TS011F', ['_TZ3000_bep7ccew']),
-    model: 'WWS013-20UT',
-    vendor: 'MELERY',
-    description: 'UK double socket with USB-C and power monitoring',
+    fingerprint: tuya.fingerprint("TS011F", ["_TZ3000_bep7ccew"]),
+    model: "WWS013-20UT",
+    vendor: "MELERY",
+    description: "UK double socket with USB-C and power monitoring",
     ota: true,
     extend: [
         tuya.modernExtend.tuyaBase(),
         m.deviceEndpoints({
             endpoints: {left: 1, right: 2},
-            multiEndpointSkip: ['power', 'current', 'voltage', 'energy', 'power_on_behavior'],
+            multiEndpointSkip: ["power", "current", "voltage", "energy", "power_on_behavior"],
         }),
-        tuya.modernExtend.tuyaOnOff({endpoints: ['left', 'right'], indicatorMode: true, childLock: true, onOffCountdown: true}),
+        tuya.modernExtend.tuyaOnOff({endpoints: ["left", "right"], indicatorMode: true, childLock: true, onOffCountdown: true}),
         {
-            configure: [m.setupConfigureForReporting('genOnOff', 'onOff', {config: {min: 'MIN', max: 'MAX', change: 1}})],
+            configure: [m.setupConfigureForReporting("genOnOff", "onOff", {config: {min: "MIN", max: "MAX", change: 1}})],
             isModernExtend: true,
         },
         m.electricityMeter({
