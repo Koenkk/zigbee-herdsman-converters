@@ -6,6 +6,7 @@ import * as legacy from "../lib/legacy";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
 import * as tuya from "../lib/tuya";
+import {createTuyaEncryptedLock} from "../lib/tuya/encryptedLock";
 import type {DefinitionWithExtend, Fz, Tuya, Tz} from "../lib/types";
 import * as utils from "../lib/utils";
 import * as zosung from "../lib/zosung";
@@ -3185,4 +3186,15 @@ export const definitions: DefinitionWithExtend[] = [
             ],
         },
     },
+    createTuyaEncryptedLock(
+        {
+            fingerprint: [{modelID: "TY0A01", manufacturerName: "_TYST12_yr4g31kf"}],
+            model: "ZDL-SNM10-BK-MS",
+            vendor: "Moes",
+            description: "Smart fingerprint door handle lock",
+        },
+        {
+            stateMode: "enumDp47",
+        },
+    ),
 ];
