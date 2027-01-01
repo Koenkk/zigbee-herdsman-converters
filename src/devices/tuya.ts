@@ -220,6 +220,40 @@ const storeLocal = {
 };
 
 const convLocal = {
+    ht22Schedule: {
+        // 4 transitions of 4 bytes each: minutes since midnight (uint16 BE), temperature * 10 (uint16 BE)
+        from: (value: number[]) => {
+            const transitions = [];
+            for (let index = 0; index + 3 < value.length; index += 4) {
+                const minutes = (value[index] << 8) | value[index + 1];
+                const temperature = ((value[index + 2] << 8) | value[index + 3]) / 10;
+                const hh = String(Math.floor(minutes / 60)).padStart(2, "0");
+                const mm = String(minutes % 60).padStart(2, "0");
+                transitions.push(`${hh}:${mm}/${temperature.toFixed(1)}`);
+            }
+            return transitions.join(" ");
+        },
+        to: (value: string) => {
+            const payload = [];
+            const transitions = value.trim().split(/\s+/);
+            if (transitions.length !== 4) {
+                throw new Error("Invalid schedule: there should be 4 transitions");
+            }
+            for (const transition of transitions) {
+                const match = transition.match(/^(\d{1,2}):(\d{2})\/(\d+(?:\.\d+)?)$/);
+                if (!match) {
+                    throw new Error(`Invalid schedule: wrong transition format: ${transition}`);
+                }
+                const minutes = Number.parseInt(match[1], 10) * 60 + Number.parseInt(match[2], 10);
+                const temperature = Math.round(Number.parseFloat(match[3]) * 10);
+                if (minutes >= 24 * 60 || Number.parseInt(match[2], 10) > 59 || temperature < 50 || temperature > 350) {
+                    throw new Error(`Invalid hour, minute or temperature of: ${transition}`);
+                }
+                payload.push(minutes >> 8, minutes & 0xff, temperature >> 8, temperature & 0xff);
+            }
+            return payload;
+        },
+    },
     mgDim02zBrightness: {
         from: (value: number) => {
             return tvc.scale0_254to0_1000.from(value);
@@ -16430,6 +16464,13 @@ export const definitions: DefinitionWithExtend[] = [
                 .withPreset(["manual", "auto", "eco"])
                 .withSetpoint("current_heating_setpoint", 5, 35, 0.5, ea.STATE_SET)
                 .withLocalTemperature(ea.STATE),
+            e.text("schedule_monday", ea.STATE_SET).withDescription("Schedule for monday, 4 transitions of `hh:mm/cc.c`"),
+            e.text("schedule_tuesday", ea.STATE_SET).withDescription("Schedule for tuesday, 4 transitions of `hh:mm/cc.c`"),
+            e.text("schedule_wednesday", ea.STATE_SET).withDescription("Schedule for wednesday, 4 transitions of `hh:mm/cc.c`"),
+            e.text("schedule_thursday", ea.STATE_SET).withDescription("Schedule for thursday, 4 transitions of `hh:mm/cc.c`"),
+            e.text("schedule_friday", ea.STATE_SET).withDescription("Schedule for friday, 4 transitions of `hh:mm/cc.c`"),
+            e.text("schedule_saturday", ea.STATE_SET).withDescription("Schedule for saturday, 4 transitions of `hh:mm/cc.c`"),
+            e.text("schedule_sunday", ea.STATE_SET).withDescription("Schedule for sunday, 4 transitions of `hh:mm/cc.c`"),
         ],
         meta: {
             tuyaDatapoints: [
@@ -16472,10 +16513,21 @@ export const definitions: DefinitionWithExtend[] = [
                         },
                         from: (v: number, meta: Fz.Meta) => {
                             meta.state.system_mode_device = ["heat", "cool"][v];
+                            // On join the relay state (DP 14) is reported before the mode
+                            if (meta.state.running_state !== undefined && meta.state.running_state !== "idle") {
+                                meta.state.running_state = meta.state.system_mode_device;
+                            }
                             return powerAndModeToSystemMode(meta);
                         },
                     },
                 ],
+                [101, "schedule_monday", convLocal.ht22Schedule],
+                [102, "schedule_tuesday", convLocal.ht22Schedule],
+                [103, "schedule_wednesday", convLocal.ht22Schedule],
+                [104, "schedule_thursday", convLocal.ht22Schedule],
+                [105, "schedule_friday", convLocal.ht22Schedule],
+                [106, "schedule_saturday", convLocal.ht22Schedule],
+                [107, "schedule_sunday", convLocal.ht22Schedule],
             ],
         },
     },
