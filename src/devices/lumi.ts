@@ -438,11 +438,12 @@ async function configureAqaraH2EuShutterSwitch(device: Zh.Device, coordinatorEnd
     for (const endpointName of aqaraH2EuShutterSwitchEndpointNames) {
         const endpoint = device.getEndpoint(aqaraH2EuShutterSwitchEndpoints[endpointName]);
         await reporting.bind(endpoint, coordinatorEndpoint, ["manuSpecificLumi", "genMultistateInput"]);
-        // Disable reporting for presentValue (max=0xFFFF = "shall not issue reports", ZCL).
-        // Button presses are firmware-generated unsolicited reports and keep working;
-        // an active reporting entry caused the hourly stale action replays.
+        // Report presentValue on button presses only (max=0 = no periodic reports, ZCL).
+        // Periodic reports caused hourly stale action replays, but without a reporting entry (max=0xFFFF)
+        // the buttons go silent on firmware 4122. change=0 is needed to report repeated identical presses.
         // https://github.com/Koenkk/zigbee2mqtt/issues/32059
-        await endpoint.configureReporting("genMultistateInput", reporting.payload("presentValue", 0, 65535, 1));
+        // https://github.com/Koenkk/zigbee2mqtt/issues/34111
+        await endpoint.configureReporting("genMultistateInput", reporting.payload("presentValue", 0, 0, 0));
         // Initialize Aqara's per-button multi-click setting on startup.
         await endpoint.read<"manuSpecificLumi", ManuSpecificLumi>("manuSpecificLumi", [aqaraH2EuShutterSwitchMultiClickAttribute], {
             manufacturerCode,
@@ -4090,9 +4091,9 @@ export const definitions: DefinitionWithExtend[] = [
             e.voltage(),
             e.current(),
             e
-                .enum("state_change_source", ea.STATE, ["manual", "zigbee", "unknown"])
+                .enum("state_change_source", ea.STATE, ["manual", "zigbee", "power_restored", "unknown"])
                 .withDescription(
-                    "Who made the last state change. manual: a person using the wall switch, zigbee: a remote command (app, automation...)",
+                    "Who made the last state change. manual: a person using the wall switch, zigbee: a remote command (app, automation...), power_restored: the device itself, when the power came back",
                 ),
         ],
         toZigbee: [lumi.toZigbee.lumi_switch_type, tz.on_off, lumi.toZigbee.lumi_switch_power_outage_memory, lumi.toZigbee.lumi_led_disabled_night],
@@ -4157,9 +4158,9 @@ export const definitions: DefinitionWithExtend[] = [
             e.power_outage_count(),
             e.device_temperature(),
             e
-                .enum("state_change_source", ea.STATE, ["manual", "zigbee", "unknown"])
+                .enum("state_change_source", ea.STATE, ["manual", "zigbee", "power_restored", "unknown"])
                 .withDescription(
-                    "Who made the last state change. manual: a person using the wall switch, zigbee: a remote command (app, automation...)",
+                    "Who made the last state change. manual: a person using the wall switch, zigbee: a remote command (app, automation...), power_restored: the device itself, when the power came back",
                 ),
         ],
         toZigbee: [lumi.toZigbee.lumi_switch_type, tz.on_off, lumi.toZigbee.lumi_switch_power_outage_memory],
@@ -6046,7 +6047,7 @@ export const definitions: DefinitionWithExtend[] = [
                 }
             },
         },
-        version: "0.0.2",
+        version: "0.0.3",
         configure: configureAqaraH2EuShutterSwitch,
         extend: [
             lumi.modernExtend.addManuSpecificLumiCluster(),
