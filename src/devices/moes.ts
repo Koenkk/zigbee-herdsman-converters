@@ -3197,4 +3197,21 @@ export const definitions: DefinitionWithExtend[] = [
             stateMode: "enumDp47",
         },
     ),
+    createTuyaEncryptedLock(
+        {
+            fingerprint: [{modelID: "TY0A01", manufacturerName: "_TYST12_bfejtdig"}],
+            model: "X1-Pro",
+            vendor: "Moes",
+            description: "Smart fingerprint/PIN/NFC door lock",
+        },
+        {
+            stateMode: "enumDp47",
+            accessDps: {
+                1: {action: "access_fingerprint", hasUserId: true},
+                2: {action: "access_pin", hasUserId: true},
+                5: {action: "access_card", hasUserId: true},
+                41: {action: "access_remote", hasUserId: false},
+            },
+        },
+    ),
 ];

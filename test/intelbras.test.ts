@@ -313,3 +313,50 @@ describe("Moes ZDL-SNM10-BK-MS", () => {
         expect(t.lastSent()).toStrictEqual({dp: 49, value: [0, 0, 1, ...Buffer.from("12345678"), 0, 1]});
     });
 });
+
+describe("Moes X1-Pro", () => {
+    let t: Awaited<ReturnType<typeof setup>>;
+
+    beforeEach(async () => {
+        vi.useFakeTimers();
+        t = await setup("_TYST12_bfejtdig");
+    });
+
+    afterEach(() => {
+        t.stop();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    it("is matched with access_card and without untested sound_volume or credential controls", () => {
+        expect(t.definition.model).toBe("X1-Pro");
+        expect(t.definition.vendor).toBe("Moes");
+        const exposes = t.definition.exposes as {name: string; values?: string[]}[];
+        const names = exposes.map((x) => x.name);
+        expect(names).toContain("battery");
+        expect(names).toContain("action_user");
+        expect(names).not.toContain("sound_volume");
+        expect(names).not.toContain("credential_enroll");
+        expect(names).not.toContain("credential_delete");
+        const actionExpose = exposes.find((x) => x.name === "action");
+        expect(actionExpose?.values).toStrictEqual(["access_fingerprint", "access_pin", "access_card", "access_remote"]);
+    });
+
+    it("decodes DP47 state, DP10 battery, and DP1/DP2/DP5/DP41 access events captured from hardware", async () => {
+        const log = async (...points: number[][]) => {
+            const fz = t.definition.fromZigbee.find((c) => c.cluster === "tuyaEncryptedLock") as Fz.Converter;
+            const header = [0, 11, 0, 0x38, 0x6d, 0x70, 0xb6];
+            const msg = {type: "commandLogReport", data: {payload: encrypt([...header, ...points.flat()])}, device: t.device, meta: {}};
+            return await fz.convert(t.definition, msg as unknown as Fz.Message, () => {}, {}, {device: t.device} as unknown as Fz.Meta);
+        };
+        expect(await t.report(10, point(47, 4, [0]))).toStrictEqual({state: "UNLOCK"});
+        expect(await t.report(11, point(47, 4, [1]))).toStrictEqual({state: "LOCK"});
+        // DP57 appeared once with value 1 on hardware and never reports LOCK; must be ignored.
+        expect(await t.report(12, point(57, 1, [1]))).toStrictEqual({});
+        expect(await t.report(13, point(10, 2, [0, 0, 0, 0x64]))).toStrictEqual({battery: 100});
+        expect(await log(point(1, 2, [0, 0, 0, 0x0b]))).toStrictEqual({action: "access_fingerprint", action_user: 11});
+        expect(await log(point(2, 2, [0, 0, 0, 0x01]))).toStrictEqual({action: "access_pin", action_user: 1});
+        expect(await log(point(5, 2, [0, 0, 0, 0x0d]))).toStrictEqual({action: "access_card", action_user: 13});
+        expect(await log(point(41, 2, [0, 0, 2, 0xbc]))).toStrictEqual({action: "access_remote"});
+    });
+});
