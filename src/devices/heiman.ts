@@ -2428,6 +2428,12 @@ export const definitions: DefinitionWithExtend[] = [
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg"]);
             await reporting.batteryPercentageRemaining(endpoint);
+            // The device only sends its zone status when it changes, read it once to populate the initial state
+            try {
+                await endpoint.read("ssIasZone", ["zoneStatus"]);
+            } catch {
+                // Device may be sleeping, the state is then set by the first status change
+            }
         },
         exposes: [e.smoke(), e.battery_low(), e.battery(), e.test()],
     },
