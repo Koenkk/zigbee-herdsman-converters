@@ -245,7 +245,7 @@ describe("Intelbras IFR 3000+", () => {
     });
 });
 
-describe("Moes ZDL-SNM10-BK-MS", () => {
+describe("Moes encrypted locks (ZDL-SNM10-BK-MS / X1-Pro)", () => {
     let t: Awaited<ReturnType<typeof setup>>;
 
     beforeEach(async () => {
@@ -259,37 +259,51 @@ describe("Moes ZDL-SNM10-BK-MS", () => {
         vi.restoreAllMocks();
     });
 
-    it("is matched without untested sound_volume or credential controls", () => {
-        expect(t.definition.model).toBe("ZDL-SNM10-BK-MS");
-        expect(t.definition.vendor).toBe("Moes");
-        const names = (t.definition.exposes as {name: string}[]).map((x) => x.name);
-        expect(names).toContain("battery");
-        expect(names).toContain("action");
-        expect(names).toContain("action_user");
-        expect(names).not.toContain("sound_volume");
-        expect(names).not.toContain("credential_enroll");
-        expect(names).not.toContain("credential_delete");
-        const tzKeys = t.definition.toZigbee.flatMap((c) => c.key);
-        expect(tzKeys).toContain("state");
-        expect(tzKeys).not.toContain("sound_volume");
-        expect(tzKeys).not.toContain("credential_enroll");
-        expect(tzKeys).not.toContain("credential_delete");
-        expect(tzKeys).not.toContain("credential_cancel");
+    it("matches both Moes variants with access_card and without untested sound_volume or credential controls", async () => {
+        const x1Pro = await setup("_TYST12_bfejtdig");
+        try {
+            expect(t.definition.model).toBe("ZDL-SNM10-BK-MS");
+            expect(x1Pro.definition.model).toBe("X1-Pro");
+            for (const def of [t.definition, x1Pro.definition]) {
+                expect(def.vendor).toBe("Moes");
+                const exposes = def.exposes as {name: string; values?: string[]}[];
+                const names = exposes.map((x) => x.name);
+                expect(names).toContain("battery");
+                expect(names).toContain("action_user");
+                expect(names).not.toContain("sound_volume");
+                expect(names).not.toContain("credential_enroll");
+                expect(names).not.toContain("credential_delete");
+                expect(exposes.find((x) => x.name === "action")?.values).toStrictEqual([
+                    "access_fingerprint",
+                    "access_pin",
+                    "access_card",
+                    "access_remote",
+                ]);
+                const tzKeys = def.toZigbee.flatMap((c) => c.key);
+                expect(tzKeys).toContain("state");
+                expect(tzKeys).not.toContain("sound_volume");
+                expect(tzKeys).not.toContain("credential_enroll");
+                expect(tzKeys).not.toContain("credential_delete");
+                expect(tzKeys).not.toContain("credential_cancel");
+            }
+        } finally {
+            await x1Pro.stop();
+        }
     });
 
-    it("decodes lock state from DP47 and logs unknown enum values at debug level", async () => {
+    it("decodes lock state from DP47, ignores DP57/DP8, and logs unknown enum values at debug level", async () => {
         const debugSpy = vi.spyOn(logger, "debug");
         expect(await t.report(10, point(47, 4, [0]))).toStrictEqual({state: "UNLOCK"});
         expect(await t.report(11, point(47, 4, [1]))).toStrictEqual({state: "LOCK"});
         expect(await t.report(12, point(47, 4, [2]))).toStrictEqual({});
         expect(debugSpy).toHaveBeenCalledWith(expect.stringContaining("dp=47, type=4, length=1, value=02"), "zhc:tuya:encryptedlock");
         expect(debugSpy).not.toHaveBeenCalledWith(expect.stringContaining(KEY), expect.anything());
-        // Ignores DP57 and DP8 from other variants.
+        // DP57 appeared once on X1-Pro without reporting LOCK, and DP8 belongs to Stark Zigbee; both must be ignored.
         expect(await t.report(13, point(57, 1, [1]))).toStrictEqual({});
         expect(await t.report(14, point(8, 1, [1]))).toStrictEqual({});
     });
 
-    it("decodes battery DP10 and access events from commandLogReport and logs unknown DPs", async () => {
+    it("decodes battery and access events across commandReport and commandLogReport and logs unknown DPs", async () => {
         const debugSpy = vi.spyOn(logger, "debug");
         const log = async (...points: number[][]) => {
             const fz = t.definition.fromZigbee.find((c) => c.cluster === "tuyaEncryptedLock") as Fz.Converter;
@@ -297,13 +311,21 @@ describe("Moes ZDL-SNM10-BK-MS", () => {
             const msg = {type: "commandLogReport", data: {payload: encrypt([...header, ...points.flat()])}, device: t.device, meta: {}};
             return await fz.convert(t.definition, msg as unknown as Fz.Message, () => {}, {}, {device: t.device} as unknown as Fz.Meta);
         };
-        expect(await log(point(10, 2, [0, 0, 0, 34]))).toStrictEqual({battery: 34});
+        // Battery arrives via commandReport on X1-Pro (0x64 = 100%) and via commandLogReport on ZDL-SNM10-BK-MS (0x2c = 44%).
+        expect(await t.report(15, point(10, 2, [0, 0, 0, 0x64]))).toStrictEqual({battery: 100});
+        expect(await log(point(10, 2, [0, 0, 0, 0x2c]))).toStrictEqual({battery: 44});
         expect(await log(point(10, 2, [0, 0, 0, 150]))).toStrictEqual({});
-        expect(await log(point(1, 2, [0, 0, 0, 3]))).toStrictEqual({action: "access_fingerprint", action_user: 3});
-        expect(await log(point(2, 2, [0, 0, 0, 5]))).toStrictEqual({action: "access_pin", action_user: 5});
-        expect(await log(point(41, 2, [0, 0, 0, 0]))).toStrictEqual({action: "access_remote"});
-        expect(await log(point(3, 2, [0, 0, 0, 7]))).toStrictEqual({});
-        expect(debugSpy).toHaveBeenCalledWith(expect.stringContaining("dp=3, type=2, length=4, value=00000007"), "zhc:tuya:encryptedlock");
+        // Captured hardware payloads (ID 0 is valid on ZDL-SNM10-BK-MS; IDs 11/1/13 from X1-Pro).
+        expect(await log(point(1, 2, [0, 0, 0, 0x00]))).toStrictEqual({action: "access_fingerprint", action_user: 0});
+        expect(await log(point(1, 2, [0, 0, 0, 0x0b]))).toStrictEqual({action: "access_fingerprint", action_user: 11});
+        expect(await log(point(2, 2, [0, 0, 0, 0x00]))).toStrictEqual({action: "access_pin", action_user: 0});
+        expect(await log(point(5, 2, [0, 0, 0, 0x00]))).toStrictEqual({action: "access_card", action_user: 0});
+        expect(await log(point(5, 2, [0, 0, 0, 0x0d]))).toStrictEqual({action: "access_card", action_user: 13});
+        // DP41 arrives via commandLogReport on X1-Pro and via commandReport on ZDL-SNM10-BK-MS.
+        expect(await log(point(41, 2, [0, 0, 2, 0xbc]))).toStrictEqual({action: "access_remote"});
+        expect(await t.report(16, point(41, 2, [0, 0, 0, 0x00]))).toStrictEqual({action: "access_remote"});
+        expect(await log(point(22, 1, [0x01]))).toStrictEqual({});
+        expect(debugSpy).toHaveBeenCalledWith(expect.stringContaining("dp=22, type=1, length=1, value=01"), "zhc:tuya:encryptedlock");
     });
 
     it("sends remote lock/unlock via DP49 without inventing LOCK state", async () => {
@@ -311,52 +333,5 @@ describe("Moes ZDL-SNM10-BK-MS", () => {
         expect(t.lastSent()).toStrictEqual({dp: 49, value: [1, 0, 1, ...Buffer.from("12345678"), 0, 1]});
         expect(await t.set({state: "LOCK"})).toBeUndefined();
         expect(t.lastSent()).toStrictEqual({dp: 49, value: [0, 0, 1, ...Buffer.from("12345678"), 0, 1]});
-    });
-});
-
-describe("Moes X1-Pro", () => {
-    let t: Awaited<ReturnType<typeof setup>>;
-
-    beforeEach(async () => {
-        vi.useFakeTimers();
-        t = await setup("_TYST12_bfejtdig");
-    });
-
-    afterEach(() => {
-        t.stop();
-        vi.useRealTimers();
-        vi.restoreAllMocks();
-    });
-
-    it("is matched with access_card and without untested sound_volume or credential controls", () => {
-        expect(t.definition.model).toBe("X1-Pro");
-        expect(t.definition.vendor).toBe("Moes");
-        const exposes = t.definition.exposes as {name: string; values?: string[]}[];
-        const names = exposes.map((x) => x.name);
-        expect(names).toContain("battery");
-        expect(names).toContain("action_user");
-        expect(names).not.toContain("sound_volume");
-        expect(names).not.toContain("credential_enroll");
-        expect(names).not.toContain("credential_delete");
-        const actionExpose = exposes.find((x) => x.name === "action");
-        expect(actionExpose?.values).toStrictEqual(["access_fingerprint", "access_pin", "access_card", "access_remote"]);
-    });
-
-    it("decodes DP47 state, DP10 battery, and DP1/DP2/DP5/DP41 access events captured from hardware", async () => {
-        const log = async (...points: number[][]) => {
-            const fz = t.definition.fromZigbee.find((c) => c.cluster === "tuyaEncryptedLock") as Fz.Converter;
-            const header = [0, 11, 0, 0x38, 0x6d, 0x70, 0xb6];
-            const msg = {type: "commandLogReport", data: {payload: encrypt([...header, ...points.flat()])}, device: t.device, meta: {}};
-            return await fz.convert(t.definition, msg as unknown as Fz.Message, () => {}, {}, {device: t.device} as unknown as Fz.Meta);
-        };
-        expect(await t.report(10, point(47, 4, [0]))).toStrictEqual({state: "UNLOCK"});
-        expect(await t.report(11, point(47, 4, [1]))).toStrictEqual({state: "LOCK"});
-        // DP57 appeared once with value 1 on hardware and never reports LOCK; must be ignored.
-        expect(await t.report(12, point(57, 1, [1]))).toStrictEqual({});
-        expect(await t.report(13, point(10, 2, [0, 0, 0, 0x64]))).toStrictEqual({battery: 100});
-        expect(await log(point(1, 2, [0, 0, 0, 0x0b]))).toStrictEqual({action: "access_fingerprint", action_user: 11});
-        expect(await log(point(2, 2, [0, 0, 0, 0x01]))).toStrictEqual({action: "access_pin", action_user: 1});
-        expect(await log(point(5, 2, [0, 0, 0, 0x0d]))).toStrictEqual({action: "access_card", action_user: 13});
-        expect(await log(point(41, 2, [0, 0, 2, 0xbc]))).toStrictEqual({action: "access_remote"});
     });
 });

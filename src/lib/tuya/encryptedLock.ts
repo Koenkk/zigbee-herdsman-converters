@@ -92,6 +92,8 @@ export interface EncryptedLockCredentialsProfile {
 export interface EncryptedLockAccessDp {
     action: string;
     hasUserId: boolean;
+    /** Whether this access DP may also arrive in commandReport in addition to commandLogReport. */
+    allowReport?: boolean;
 }
 
 export interface EncryptedLockProfile {
@@ -108,7 +110,7 @@ export interface EncryptedLockProfile {
 const defaultAccessDps: Record<number, EncryptedLockAccessDp> = {
     1: {action: "access_fingerprint", hasUserId: true},
     2: {action: "access_pin", hasUserId: true},
-    41: {action: "access_remote", hasUserId: false},
+    41: {action: "access_remote", hasUserId: false, allowReport: true},
 };
 
 // DP58/DP59: pairs of (byte number from 1, bit mask), e.g. 01 0c 02 04 = IDs 2, 3 and 10.
@@ -380,11 +382,11 @@ function createFzLock(
                 const value = plain.subarray(offset + 4, offset + 4 + length);
                 offset += 4 + value.length;
                 let handled = false;
-                const accessEvent = log && type === 2 ? accessDps[dp] : undefined;
-                if (accessEvent) {
+                const accessEvent = type === 2 ? accessDps[dp] : undefined;
+                if (accessEvent && (log || accessEvent.allowReport)) {
                     handled = true;
                     result.action = accessEvent.action;
-                    // Fingerprint and PIN events carry the credential ID the lock assigned at enrollment.
+                    // Fingerprint, PIN and card events carry the credential ID the lock assigned at enrollment.
                     if (accessEvent.hasUserId && value.length === 4) result.action_user = value.readUInt32BE();
                 } else if (dp === 10 && type === 2 && value.length === 4) {
                     // Some variants send battery (DP10) via commandReport, others via commandLogReport.
