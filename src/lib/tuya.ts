@@ -623,6 +623,14 @@ function decodeTuyaVersion(value: number) {
     return `${major}.${minor}.${patch}`;
 }
 
+/**
+ * Whether the Firmware ID was composed here, i.e. not provided by the device.
+ * `meta` is cleared when a device leaves the network but `swBuildId` is not, hence the check on the format.
+ */
+function hasCustomFirmwareId(device: Zh.Device): boolean {
+    return !!device.meta.hasCustomFirmwareId || !!device.genBasic.swBuildId?.startsWith("Zigbee module: ");
+}
+
 // Return `seq` - transaction ID for handling concrete response
 export async function sendDataPoints(entity: Zh.Endpoint | Zh.Group, dpValues: Tuya.DpValue[], cmd = "dataRequest", seq?: number) {
     if (seq === undefined) {
@@ -4568,7 +4576,7 @@ const tuyaFz = {
         cluster: "manuSpecificTuya",
         type: ["commandMcuVersionResponse"],
         convert: (model, msg, publish, options, meta) => {
-            if (msg.device.genBasic.swBuildId && !msg.device.meta.hasCustomFirmwareId) {
+            if (msg.device.genBasic.swBuildId && !hasCustomFirmwareId(msg.device)) {
                 return; // leave default Firmware ID, if it exists
             }
 
@@ -4732,7 +4740,7 @@ export interface TuyaDPLightArgs {
  * - Populates Firmware ID with the results (if the device does not provide `swBuildId`)
  */
 const tuyaFirmwareId = async (device: Zh.Device) => {
-    if (device.genBasic.swBuildId && !device.meta.hasCustomFirmwareId) {
+    if (device.genBasic.swBuildId && !hasCustomFirmwareId(device)) {
         return; // leave default Firmware ID, if it exists
     }
 
