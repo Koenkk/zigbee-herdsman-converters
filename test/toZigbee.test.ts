@@ -2,6 +2,7 @@ import {beforeAll, beforeEach, describe, expect, test, vi} from "vitest";
 import {Zcl} from "zigbee-herdsman";
 import {Group} from "zigbee-herdsman/dist/controller/model";
 import * as zhc from "../src";
+import * as globalStore from "../src/lib/store";
 import type {KeyValue, Tz} from "../src/lib/types";
 import {mockDevice} from "./utils";
 
@@ -550,6 +551,10 @@ describe("toZigbee converters", () => {
     });
 
     describe("light_onoff_brightness", () => {
+        beforeEach(() => {
+            globalStore.clear();
+        });
+
         test("Flow with device having moveToLevelWithOnOffDisable=true and noOffTransitionWhenOff=true", async () => {
             const device = mockDevice({modelID: "CK-BL702-AL-01(7009_Z102LG03-1)", endpoints: [{ID: 1, meta: {onLevelSupported: false}}]});
             const mapped = await zhc.findByDevice(device);
@@ -576,6 +581,57 @@ describe("toZigbee converters", () => {
             await zhc.toZigbee.light_onoff_brightness.convertSet(device.endpoints[0], "state", "off", meta);
             expect(device.endpoints[0].command).toHaveBeenCalledTimes(4);
             expect(device.endpoints[0].command).toHaveBeenNthCalledWith(4, "genOnOff", "off", {}, {});
+        });
+
+        const turnOn = async (manufacturerName: string, message: Tz.Meta["message"], state: string) => {
+            const device = mockDevice({modelID: "TS0505B", manufacturerName, endpoints: [{ID: 1, meta: {onLevelSupported: false}}]});
+            const mapped = await zhc.findByDevice(device);
+            const meta: Tz.Meta = {state: {state, brightness: 200}, device, message, mapped, options: {}, endpoint_name: null, publish: null};
+            const converter = mapped.toZigbee.find((c) => c.key.includes("state") && c.key.includes("brightness"));
+            await converter.convertSet(device.endpoints[0], "state", "ON", meta);
+            return vi.mocked(device.endpoints[0].command).mock.calls.map(([cluster, command, payload]) => [cluster, command, payload]);
+        };
+
+        test.each([
+            ["MiBoxer SZ5", "_TZB210_w9hcix2r"],
+            ["MiBoxer E3-ZR", "_TZB210_yatkpuha"],
+            ["other TS0505B_1", "_TZ3000_quqaeew6"],
+        ])("%s only sends on when no brightness or transition is requested", async (_name, manufacturerName) => {
+            expect(await turnOn(manufacturerName, {state: "ON"}, "OFF")).toStrictEqual([["genOnOff", "on", {}]]);
+        });
+
+        test("TS0505B_1 restores the level on a plain on after being turned off with a transition", async () => {
+            globalStore.putValue("0x12345678_1", "turnedOffWithTransition", true);
+            globalStore.putValue("0x12345678_1", "brightness", 120);
+            expect(await turnOn("_TZ3000_quqaeew6", {state: "ON"}, "OFF")).toStrictEqual([
+                ["genLevelCtrl", "moveToLevelWithOnOff", {level: 120, transtime: 1, optionsMask: 0, optionsOverride: 0}],
+            ]);
+        });
+
+        test("TS0505B_1 still uses the shortest transition when transition 0 is requested", async () => {
+            expect(await turnOn("_TZ3000_quqaeew6", {state: "ON", transition: 0}, "OFF")).toStrictEqual([
+                ["genLevelCtrl", "moveToLevelWithOnOff", {level: 200, transtime: 1, optionsMask: 0, optionsOverride: 0}],
+            ]);
+        });
+
+        test("MiBoxer SZ5 turns on before setting the level when a brightness is requested", async () => {
+            expect(await turnOn("_TZB210_w9hcix2r", {state: "ON", brightness: 45}, "OFF")).toStrictEqual([
+                ["genOnOff", "on", {}],
+                ["genLevelCtrl", "moveToLevel", {level: 45, transtime: 1, optionsMask: 0, optionsOverride: 0}],
+            ]);
+        });
+
+        test("MiBoxer SZ5 does not send on when already on", async () => {
+            expect(await turnOn("_TZB210_w9hcix2r", {state: "ON", brightness: 45}, "ON")).toStrictEqual([
+                ["genLevelCtrl", "moveToLevel", {level: 45, transtime: 1, optionsMask: 0, optionsOverride: 0}],
+            ]);
+        });
+
+        test("MiBoxer E3-ZR still sets the level before turning on", async () => {
+            expect(await turnOn("_TZB210_yatkpuha", {state: "ON", brightness: 45}, "OFF")).toStrictEqual([
+                ["genLevelCtrl", "moveToLevel", {level: 45, transtime: 1, optionsMask: 1, optionsOverride: 1}],
+                ["genOnOff", "on", {}],
+            ]);
         });
     });
 
