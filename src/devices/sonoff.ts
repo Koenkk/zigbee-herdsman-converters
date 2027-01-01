@@ -4830,55 +4830,114 @@ const sonoffExtend = {
                 .withCategory("config"),
         ];
 
-        const toZigbee: Tz.Converter[] = [
-            {
-                key: ["remote_temperature"],
-                convertSet: async (entity, key, value, meta) => {
-                    if (!isOnline(meta)) {
-                        return {state: {remote_temperature: value}};
+        const sensorDefinitions = [
+            ["remote_temperature", 0x00, 2, "int16"],
+            ["remote_humidity", 0x01, 2, "uint16"],
+            ["remote_pressure", 0x02, 4, "int32"],
+        ] as const;
+        type RemoteWrite = {
+            entity: Zh.Endpoint | Zh.Group;
+            payload: number[];
+            options: ReturnType<typeof utils.getOptions>;
+        };
+        type RemoteWriteQueue = {running: boolean; pending: RemoteWrite | null};
+        const writeQueues = new Map<string | number, RemoteWriteQueue>();
+
+        const queueWrite = (entity: Zh.Endpoint | Zh.Group, payload: number[], meta: Tz.Meta) => {
+            const queueKey = meta.device.ieeeAddr;
+            let queue = writeQueues.get(queueKey);
+
+            if (!queue) {
+                queue = {running: false, pending: null};
+                writeQueues.set(queueKey, queue);
+            }
+
+            // Keep only the newest not-yet-started payload for this device.
+            queue.pending = {entity, payload, options: utils.getOptions(meta.mapped, entity)};
+            if (queue.running) return;
+
+            queue.running = true;
+            void (async () => {
+                while (queue.pending) {
+                    const job = queue.pending;
+                    queue.pending = null;
+
+                    try {
+                        await job.entity.write(
+                            clusterName,
+                            {
+                                [ATTR_ID]: {
+                                    value: {elementType: Zcl.DataType.UINT8, elements: job.payload},
+                                    type: Zcl.DataType.ARRAY,
+                                },
+                            },
+                            job.options,
+                        );
+                    } catch (error) {
+                        logger.error(`SNZB-02UL remote data write failed: ${String(error)}`, NS);
                     }
-                    const scaled = Math.round((value as number) * 100);
-                    await writePayload(entity, [buildItem(0x00, 0x01, 2, (buf, offset) => buf.writeInt16LE(scaled, offset))], meta);
-                    return {state: {remote_temperature: value}};
-                },
+                }
+
+                queue.running = false;
+                writeQueues.delete(queueKey);
+            })();
+        };
+
+        const batchedConverter: Tz.Converter = {
+            key: sensorDefinitions.map(([key]) => key),
+            convertSet: (entity, key, value, meta) => {
+                const values = {...meta.state, ...meta.message, [key]: value};
+                const state: KeyValue = {};
+                const items: Buffer[] = [];
+
+                for (const [sensorKey, type, length, encoding] of sensorDefinitions) {
+                    const sensorValue = values[sensorKey];
+                    if (sensorValue === undefined || sensorValue === null || !Number.isFinite(Number(sensorValue))) continue;
+
+                    state[sensorKey] = sensorValue;
+                    if (!isOnline(meta)) continue;
+
+                    const item = Buffer.alloc(4 + length);
+                    item[0] = type;
+                    item[1] = 0x00;
+                    item[2] = 0x01;
+                    item[3] = length;
+                    const scaled = Math.round(Number(sensorValue) * 100);
+                    if (encoding === "int16") item.writeInt16LE(scaled, 4);
+                    else if (encoding === "uint16") item.writeUInt16LE(scaled, 4);
+                    else item.writeInt32LE(scaled, 4);
+                    items.push(item);
+                }
+
+                if (items.length > 0) {
+                    const length = 1 + items.reduce((sum, item) => sum + item.length, 0);
+                    const payload = [0x01, 0x01, 0x00, 0x03, length, items.length, ...items.flatMap((item) => [...item])];
+                    queueWrite(entity, payload, meta);
+                }
+
+                return {state};
             },
-            {
-                key: ["remote_humidity"],
-                convertSet: async (entity, key, value, meta) => {
-                    if (!isOnline(meta)) {
-                        return {state: {remote_humidity: value}};
-                    }
-                    const scaled = Math.round((value as number) * 100);
-                    await writePayload(entity, [buildItem(0x01, 0x01, 2, (buf, offset) => buf.writeUInt16LE(scaled, offset))], meta);
-                    return {state: {remote_humidity: value}};
-                },
-            },
-            {
-                key: ["remote_pressure"],
-                convertSet: async (entity, key, value, meta) => {
-                    if (!isOnline(meta)) {
-                        return {state: {remote_pressure: value}};
-                    }
-                    const scaled = Math.round((value as number) * 100);
-                    await writePayload(entity, [buildItem(0x02, 0x01, 4, (buf, offset) => buf.writeInt32LE(scaled, offset))], meta);
-                    return {state: {remote_pressure: value}};
-                },
-            },
-            {
-                key: ["remote_sensors_state"],
-                convertSet: async (entity, key, value, meta) => {
-                    if (value === "enable") {
-                        return {state: {remote_sensors_state: value}};
-                    }
-                    const stateCode = STATE_CODE[value as string] ?? 0x01;
-                    await writePayload(
-                        entity,
-                        [0x00, 0x01, 0x02].map((type) => buildItem(type, stateCode, 0)),
-                        meta,
-                    );
+        };
+
+        const originalRemoteStateConverter = {
+            key: ["remote_sensors_state"],
+            convertSet: async (entity: Zh.Endpoint | Zh.Group, key: string, value: unknown, meta: Tz.Meta) => {
+                if (value === "enable") {
                     return {state: {remote_sensors_state: value}};
-                },
+                }
+                const stateCode = STATE_CODE[value as string] ?? 0x01;
+                await writePayload(
+                    entity,
+                    [0x00, 0x01, 0x02].map((type) => buildItem(type, stateCode, 0)),
+                    meta,
+                );
+                return {state: {remote_sensors_state: value}};
             },
+        } satisfies Tz.Converter;
+
+        const toZigbee: Tz.Converter[] = [
+            batchedConverter,
+            originalRemoteStateConverter,
         ];
 
         return {exposes, fromZigbee: [], toZigbee, isModernExtend: true};
