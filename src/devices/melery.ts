@@ -1,10 +1,12 @@
-import * as m from "zigbee-herdsman-converters/lib/modernExtend";
-import * as tuya from "zigbee-herdsman-converters/lib/tuya";
+import type {DefinitionWithExtend} from "../lib/types";
+import * as m from "../lib/modernExtend";
+import * as tuya from "../lib/tuya";
 
-export default {
-    fingerprint: tuya.fingerprint("TS011F", ["_TZ3000_bep7ccew"]),
-    model: "WWS013-20UT",
-    vendor: "MELERY",
+export const definitions: DefinitionWithExtend[] = [
+    {
+        fingerprint: tuya.fingerprint("TS011F", ["_TZ3000_bep7ccew"]),
+        model: "WWS013-20UT",
+        vendor: "MELERY",
     description: "UK double socket with USB-C and power monitoring",
     ota: true,
     extend: [
