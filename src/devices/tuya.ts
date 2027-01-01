@@ -24121,6 +24121,8 @@ export const definitions: DefinitionWithExtend[] = [
         model: "TYZGTH1CH-D1RF",
         vendor: "Mumubiz",
         description: "Smart switch with temperature/humidity sensor",
+        // Device can end up with a bogus endpoint 0, which would otherwise be used as default
+        endpoint: (device) => ({default: 1}),
         meta: {
             tuyaSendCommand: "sendData",
         },
