@@ -1606,7 +1606,8 @@ export const definitions: DefinitionWithExtend[] = [
         model: "SR-ZG9002K16-Pro",
         vendor: "Sunricher",
         description: "Zigbee smart wall panel remote",
-        extend: [m.battery(), sunricher.extend.SRZG9002K16Pro()],
+        // The action does not tell which button was pressed, that is in `action_buttons`, so no button event entities
+        extend: [m.battery(), sunricher.extend.SRZG9002K16Pro(), m.actionEvents({buttons: {}, actions: {}})],
     },
     {
         zigbeeModel: ["ZG9030A-MW"],

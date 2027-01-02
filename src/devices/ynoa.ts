@@ -30,6 +30,19 @@ export const definitions: DefinitionWithExtend[] = [
         fromZigbee: [fz.command_on, fz.command_off, fz.command_move, fz.command_stop, fz.battery],
         exposes: [e.action(["on", "off", "brightness_move_up", "brightness_move_down", "brightness_stop"]), e.battery()],
         toZigbee: [],
+        extend: [
+            // One button: `on` and `off` are both a press of it, the moves are both a hold
+            m.actionEvents({
+                buttons: {button: {label: "Button", deviceClass: "button"}},
+                actions: {
+                    on: {button: "button", eventType: "single_press"},
+                    off: {button: "button", eventType: "single_press"},
+                    brightness_move_up: {button: "button", eventType: "long_press_start"},
+                    brightness_move_down: {button: "button", eventType: "long_press_start"},
+                    brightness_stop: {button: "button", eventType: "long_press_end"},
+                },
+            }),
+        ],
         configure: async (device, coordinatorEndpoint) => {
             const endpoint = device.getEndpoint(1);
             await reporting.bind(endpoint, coordinatorEndpoint, ["genPowerCfg"]);
