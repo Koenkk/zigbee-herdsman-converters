@@ -4699,7 +4699,7 @@ export const definitions: DefinitionWithExtend[] = [
         vendor: "Aqara",
         description: "Wireless remote switch E1 (single rocker)",
         meta: {battery: {voltageToPercentage: {min: 2850, max: 3000}}},
-        extend: [lumi.modernExtend.addManuSpecificLumiCluster(), m.quirkCheckinInterval("1_HOUR")],
+        extend: [lumi.modernExtend.addManuSpecificLumiCluster(), m.quirkCheckinInterval("1_HOUR"), lumi.lumiModernExtend.lumiZigbeeOTA()],
         fromZigbee: [lumi.fromZigbee.lumi_action_multistate, lumi.fromZigbee.lumi_specific],
         toZigbee: [lumi.toZigbee.lumi_switch_click_mode],
         exposes: [
