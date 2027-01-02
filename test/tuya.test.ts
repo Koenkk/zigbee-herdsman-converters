@@ -311,38 +311,64 @@ describe("lib/tuya", () => {
     describe("Tuya firmware ID", () => {
         afterEach(() => vi.restoreAllMocks());
 
+        const receiveMcuVersion = async (device: ReturnType<typeof mockDevice>, version: number) => {
+            await tuya.fz.mcu_version.convert(
+                {} as Definition,
+                {
+                    data: {seq: 1, version},
+                    endpoint: device.getEndpoint(1),
+                    device,
+                    meta: {rawData: Buffer.alloc(0)},
+                    groupID: 0,
+                    type: "commandMcuVersionResponse",
+                    cluster: "manuSpecificTuya",
+                    linkquality: 0,
+                } as never,
+                () => {},
+                {},
+                {device, state: {}, deviceExposesChanged: () => {}},
+            );
+        };
+
         it("saves the firmware ID only when it changes", async () => {
             const device = mockDevice({modelID: "TS0601", manufacturerName: "_TZE284_iwn0gpzz", endpoints: [{ID: 1}]});
             device.updateGenBasic({appVersion: 74});
             const save = vi.spyOn(device, "save").mockImplementation(() => {});
-            const endpoint = device.getEndpoint(1);
-            const receive = async (version: number) => {
-                await tuya.fz.mcu_version.convert(
-                    {} as Definition,
-                    {
-                        data: {seq: 1, version},
-                        endpoint,
-                        device,
-                        meta: {rawData: Buffer.alloc(0)},
-                        groupID: 0,
-                        type: "commandMcuVersionResponse",
-                        cluster: "manuSpecificTuya",
-                        linkquality: 0,
-                    } as never,
-                    () => {},
-                    {},
-                    {device, state: {}, deviceExposesChanged: () => {}},
-                );
-            };
-
-            for (let i = 0; i < 5; i++) await receive(227);
+            for (let i = 0; i < 5; i++) await receiveMcuVersion(device, 227);
             expect(device.genBasic.swBuildId).toBe("Zigbee module: 1.0.10, MCU module: 3.2.3");
             expect(device.meta.hasCustomFirmwareId).toBe(true);
             expect(save).toHaveBeenCalledTimes(1);
 
-            await receive(228);
+            await receiveMcuVersion(device, 228);
             expect(device.genBasic.swBuildId).toBe("Zigbee module: 1.0.10, MCU module: 3.2.4");
             expect(save).toHaveBeenCalledTimes(2);
+        });
+
+        it("updates its own firmware ID after the device left and joined again", async () => {
+            const device = mockDevice({modelID: "TS0601", manufacturerName: "_TZE204_rtrmfadk", endpoints: [{ID: 1}]});
+            // zigbee-herdsman clears `meta` when a device leaves, but keeps `genBasic`
+            device.updateGenBasic({appVersion: 73, swBuildId: "Zigbee module: 1.0.9, MCU module: 1.0.4"});
+            vi.spyOn(device, "save").mockImplementation(() => {});
+            const endpoint = device.getEndpoint(1);
+            const definition = await findByDevice(device);
+
+            await definition.configure?.(device, endpoint, definition);
+            expect(endpoint.command).toHaveBeenCalledWith("manuSpecificTuya", "mcuVersionRequest", {seq: 0x0002});
+
+            await receiveMcuVersion(device, 69);
+            expect(device.genBasic.swBuildId).toBe("Zigbee module: 1.0.9, MCU module: 1.0.5");
+            expect(device.meta.hasCustomFirmwareId).toBe(true);
+        });
+
+        it("keeps a firmware ID provided by the device", async () => {
+            const device = mockDevice({modelID: "TS0601", manufacturerName: "_TZE204_rtrmfadk", endpoints: [{ID: 1}]});
+            device.updateGenBasic({appVersion: 73, swBuildId: "0122052017"});
+            const save = vi.spyOn(device, "save").mockImplementation(() => {});
+
+            await receiveMcuVersion(device, 69);
+            expect(device.genBasic.swBuildId).toBe("0122052017");
+            expect(device.meta.hasCustomFirmwareId).toBeUndefined();
+            expect(save).not.toHaveBeenCalled();
         });
     });
 
