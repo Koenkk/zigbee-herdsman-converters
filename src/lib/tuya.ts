@@ -1347,7 +1347,9 @@ export const skip = {
 
 export const configureMagicPacket = async (device: Zh.Device, coordinatorEndpoint: Zh.Endpoint) => {
     await utils.ignoreUnsupportedAttribute(async () => {
-        await device.endpoints[0].read("genBasic", ["manufacturerName", "zclVersion", "appVersion", "modelId", "powerSource", 0xfffe]);
+        // Some devices end up with a bogus endpoint 0 (e.g. TYZGTH1CH-D1RF), which doesn't respond
+        const endpoint = device.endpoints.find((e) => e.ID !== 0) ?? device.endpoints[0];
+        await endpoint.read("genBasic", ["manufacturerName", "zclVersion", "appVersion", "modelId", "powerSource", 0xfffe]);
     }, "Tuya configureMagicPacket");
 };
 
