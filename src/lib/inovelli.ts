@@ -1196,7 +1196,7 @@ const COMMON_ATTRIBUTES: {[s: string]: Attribute} = {
             default: {values: {"Single Pole": 0, "Aux Switch": 1}},
             [Model.VZM31]: {
                 values: {"Single Pole": 0, "3-Way Dumb Switch": 1, "3-Way Aux Switch": 2, "Single-Pole Full Sine Wave": 3},
-                conditionalValues: {"Single-Pole Full Sine Wave": {removedInFirmware: [3, 0]}},
+                conditionalValues: {"Single-Pole Full Sine Wave": {addedInFirmware: [3, 0]}},
             },
         },
         min: 0,
