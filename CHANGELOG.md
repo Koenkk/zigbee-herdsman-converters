@@ -1,5 +1,29 @@
 # Changelog
 
+## [26.150.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.149.0...v26.150.0) (2027-01-02)
+
+
+### Features
+
+* **add:** BSEED GDG16-PC146ZUKSKM2PDAC1B ([#14336](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14336)) ([9e2c9c8](https://github.com/Koenkk/zigbee-herdsman-converters/commit/9e2c9c8e92282479fe6fda61fef67f2c82c564bb))
+* **add:** HT-22 ([#14319](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14319)) ([7fde50e](https://github.com/Koenkk/zigbee-herdsman-converters/commit/7fde50ec27525dbea685235275de754cbf36b5c1))
+* **add:** WWS013-20UT ([#14358](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14358)) ([16b3cde](https://github.com/Koenkk/zigbee-herdsman-converters/commit/16b3cdede25f39a5d704b5346c952c9c48396e07))
+* ZBee154: support custom images and additional icons ([#14354](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14354)) ([f63db72](https://github.com/Koenkk/zigbee-herdsman-converters/commit/f63db72dccb0d1cf20d687face64c48f7b31a6c8))
+
+
+### Bug Fixes
+
+* Add endpoints to color converters ([#14346](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14346)) ([c9df130](https://github.com/Koenkk/zigbee-herdsman-converters/commit/c9df13024119be9cdc2f7f98f70995a43c38016e))
+* Aqara FP400: reduce unnecessary traffic ([#14364](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14364)) ([b16a39e](https://github.com/Koenkk/zigbee-herdsman-converters/commit/b16a39e69efd31a921e91d618d61582ab38d6fbd))
+* **detect:** Detect `929003810201_01`, `929003810201_02`, `929003810201_03` and `929003810201_04` as Philips 5063430P7 ([#14350](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14350)) ([58e82bc](https://github.com/Koenkk/zigbee-herdsman-converters/commit/58e82bc0042773482b783ad828ace6fdbd2f714e))
+* **detect:** Detect `929003810401_01`, `929003810401_02` and `929003810401_03` as Philips 5063331P7 ([#14355](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14355)) ([57a9ec8](https://github.com/Koenkk/zigbee-herdsman-converters/commit/57a9ec8cb5f42b7410ee0a8f1e4b41d3bd462ecd))
+* Heiman HS1SA-E: report the initial smoke, test and battery-low state ([#14359](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14359)) ([53d0156](https://github.com/Koenkk/zigbee-herdsman-converters/commit/53d015612e283fc56aff502e7afb4c8252d09eee))
+* Mumubiz TYZGTH1CH-D1RF: fix commands timing out after restart ([#14353](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14353)) ([868770a](https://github.com/Koenkk/zigbee-herdsman-converters/commit/868770a4bbe4f77715d9396264684ddbd0472e9d))
+* Niko 552-721X2: report actions for all buttons ([#14351](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14351)) ([b35a4a7](https://github.com/Koenkk/zigbee-herdsman-converters/commit/b35a4a7688cd210c9ab8f9fd23b0f8763d76803c))
+* Nova Digital NTZB-01: expose `power_outage_memory` https://github.com/Koenkk/zigbee2mqtt/issues/34187 ([012144b](https://github.com/Koenkk/zigbee-herdsman-converters/commit/012144b8445ae30ae361a5aa6ef0ba5023d1ca4c))
+* Third Reality 3RVS01031Z: expose `voltage` and `battery_low` https://github.com/Koenkk/zigbee2mqtt/issues/34173 ([a81b648](https://github.com/Koenkk/zigbee-herdsman-converters/commit/a81b6483d4674b49ee19a70081ac010c32c7b392))
+* Tuya TS0601: update the MCU firmware version after rejoining ([#14361](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14361)) ([8976a6d](https://github.com/Koenkk/zigbee-herdsman-converters/commit/8976a6d76590b4f02de24538e5f3f24250275a12))
+
 ## [26.149.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.148.0...v26.149.0) (2026-12-31)
 
 
