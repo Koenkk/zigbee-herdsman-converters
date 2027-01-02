@@ -4935,10 +4935,7 @@ const sonoffExtend = {
             },
         } satisfies Tz.Converter;
 
-        const toZigbee: Tz.Converter[] = [
-            batchedConverter,
-            originalRemoteStateConverter,
-        ];
+        const toZigbee: Tz.Converter[] = [batchedConverter, originalRemoteStateConverter];
 
         return {exposes, fromZigbee: [], toZigbee, isModernExtend: true};
     },
