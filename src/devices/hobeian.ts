@@ -4,7 +4,7 @@ import * as legacy from "../lib/legacy";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
 import * as tuya from "../lib/tuya";
-import type {DefinitionWithExtend, Expose, Fz, KeyValueAny, Tz} from "../lib/types";
+import type {DefinitionWithExtend, Expose, Fz, KeyValueAny, Tuya, Tz} from "../lib/types";
 import {
     addActionGroup,
     getFromLookup,
@@ -25,6 +25,27 @@ const fzZosung = zosung.fzZosung;
 const tzZosung = zosung.tzZosung;
 const ez = zosung.presetsZosung;
 const te = tuya.exposes;
+
+const zg223zRainwater = tuya.valueConverterBasic.lookup({
+    none: tuya.enum(0),
+    raining: tuya.enum(1),
+});
+
+const zg223zRain: Tuya.ValueConverterSingle = {
+    from: (value, meta, options, _publish, msg) => {
+        const rainwater = zg223zRainwater.from(value, meta, options);
+        const entries: Tuya.DpValue[] = msg?.data.dpValues ?? [];
+        const last = entries.findLast((entry) => entry.dp === 1);
+
+        // Object-returning converters preserve earlier properties.
+        // Only contribute the final DP1 value, while validating every report.
+        if (last && tuya.getDataValue(last) !== value) {
+            return {};
+        }
+
+        return {rainwater, rain: rainwater === "raining"};
+    },
+};
 
 // Device reports the temperature in the selected temperature_unit instead of always in Celsius. Convert it back
 // so `temperature` (exposed with a fixed °C unit) stays consistent.
@@ -1576,6 +1597,7 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Rainwater detection sensor",
         extend: [tuya.modernExtend.tuyaBase({dp: true})],
         exposes: [
+            e.rain().withHomeAssistant({deviceClass: "moisture"}),
             e.enum("rainwater", ea.STATE, ["none", "raining"]).withDescription("Sensor rainwater status"),
             e.illuminance(),
             e
@@ -1609,14 +1631,7 @@ export const definitions: DefinitionWithExtend[] = [
         ],
         meta: {
             tuyaDatapoints: [
-                [
-                    1,
-                    "rainwater",
-                    tuya.valueConverterBasic.lookup({
-                        none: tuya.enum(0),
-                        raining: tuya.enum(1),
-                    }),
-                ],
+                [1, null, zg223zRain],
                 [102, "illuminance", tuya.valueConverter.raw],
                 [104, "battery", tuya.valueConverter.raw],
                 [2, "sensitivity", tuya.valueConverter.raw],
