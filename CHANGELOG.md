@@ -1,5 +1,13 @@
 # Changelog
 
+## [26.150.1](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.150.0...v26.150.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **detect:** Detect `_TZ3000_dowj6gyi` as Tuya IH-K009 ([#14365](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14365)) ([72e1cdc](https://github.com/Koenkk/zigbee-herdsman-converters/commit/72e1cdc070c12011a35271434befbf2b543a2850))
+* **detect:** Detect `NHPB/SWITCH/1` as Schneider Electric 545D6615 ([#14366](https://github.com/Koenkk/zigbee-herdsman-converters/issues/14366)) ([6bd9f09](https://github.com/Koenkk/zigbee-herdsman-converters/commit/6bd9f098c42e0da9450173dbd1da273eca239e11))
+
 ## [26.150.0](https://github.com/Koenkk/zigbee-herdsman-converters/compare/v26.149.0...v26.150.0) (2027-01-02)
 
 
