@@ -241,10 +241,16 @@ function runQueued(task: () => Promise<void>) {
     return running;
 }
 
+function seqMatches(entity: Zh.Endpoint | Zh.Group, expected: number, seq: number) {
+    // ZG-IR01 only sends the low byte of the sequence in the data messages, while Code00 carries the full 16-bit value
+    const lowByteSeq = isEndpoint(entity) && entity.getDevice().modelID === "ZG-IR01";
+    return expected === seq || (lowByteSeq && seq === (expected & 0xff));
+}
+
 function messagesGet(entity: Zh.Endpoint | Zh.Group, seq: number) {
     const info = globalStore.getValue(entity, "irMessageInfo");
     const expected = info?.seq || 0;
-    if (expected !== seq) {
+    if (!seqMatches(entity, expected, seq)) {
         throw new Error(`Unexpected sequence value (expected: ${expected} current: ${seq}).`);
     }
     if (info) {
@@ -260,7 +266,7 @@ function messagesSet(entity: Zh.Endpoint | Zh.Group, seq: number, data: unknown)
 function messagesClear(entity: Zh.Endpoint | Zh.Group, seq: number) {
     const info = globalStore.getValue(entity, "irMessageInfo");
     const expected = info?.seq || 0;
-    if (expected !== seq) {
+    if (!seqMatches(entity, expected, seq)) {
         throw new Error(`Unexpected sequence value (expected: ${expected} current: ${seq}).`);
     }
     globalStore.clearValue(entity, "irMessageInfo");
