@@ -415,18 +415,6 @@ const tzLocal = {
             return result;
         },
     } satisfies Tz.Converter,
-    on_off: {
-        ...tz.on_off,
-        convertSet: async (entity, key, value, meta) => {
-            const result = await tz.on_off.convertSet(entity, key, value, meta);
-            const enforce_child_lock = meta.options?.enforce_child_lock === "ON";
-            if (enforce_child_lock) {
-                await entity.write("genOnOff", {[childLockAttribute]: {value: true, type: Zcl.DataType.BOOLEAN}});
-            }
-            await entity.read("genOnOff", [childLockAttribute]);
-            return result;
-        },
-    } satisfies Tz.Converter,
     power_on_behavior: {
         ...tz.power_on_behavior,
         convertSet: async (entity, key, value, meta) => {
@@ -1377,7 +1365,7 @@ export const definitions: DefinitionWithExtend[] = [
                 energy: {min: 5, max: 1800, change: 50, multiplier: 1, divisor: 100},
             }),
         ],
-        toZigbee: [tzLocal.on_off, tzLocal.on_with_timed_off, tzLocal.power_on_behavior, tzLocal.child_lock],
+        toZigbee: [tzLocal.on_with_timed_off, tzLocal.power_on_behavior, tzLocal.child_lock],
         fromZigbee: [fzLocal.power_on_behavior, fzLocal.child_lock],
         exposes: [
             e.power_on_behavior(["off", "on", "previous"]),
