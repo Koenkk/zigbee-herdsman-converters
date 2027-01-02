@@ -1477,7 +1477,7 @@ describe("Inovelli firmware-gated exposes", () => {
      * When firmware is unknown (undefined) we expose *everything* so the UI has maximum capabilities.
      */
     describe.each([
-        {fw: undefined, singlePoleFullSine: false, fanToggle: true, dimmingAlgo: true, auxDetection: true, dumbDetection: true},
+        {fw: undefined, singlePoleFullSine: true, fanToggle: true, dimmingAlgo: true, auxDetection: true, dumbDetection: true},
         {fw: "2.18", singlePoleFullSine: false, fanToggle: false, dimmingAlgo: false, auxDetection: false, dumbDetection: false},
         {fw: "3.0", singlePoleFullSine: true, fanToggle: true, dimmingAlgo: false, auxDetection: false, dumbDetection: false},
         {fw: "3.04", singlePoleFullSine: true, fanToggle: true, dimmingAlgo: false, auxDetection: false, dumbDetection: false},
