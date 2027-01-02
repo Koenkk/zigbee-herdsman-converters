@@ -242,17 +242,9 @@ function runQueued(task: () => Promise<void>) {
 }
 
 function seqMatches(entity: Zh.Endpoint | Zh.Group, expected: number, seq: number) {
-    if (expected === seq) {
-        return true;
-    }
-    // ZG-IR01 firmware bug: once its internal sequence counter passes 255, the
-    // learning transfer's data messages carry only the low byte, while the start
-    // message (Code00) carries the full 16-bit value (e.g. 4041 -> 201).
-    if (isEndpoint(entity) && entity.getDevice().modelID === "ZG-IR01" && seq === (expected & 0xff)) {
-        logger.debug(`ZG-IR01 low-byte sequence accepted (expected: ${expected} current: ${seq})`, NS);
-        return true;
-    }
-    return false;
+    // ZG-IR01 only sends the low byte of the sequence in the data messages, while Code00 carries the full 16-bit value
+    const lowByteSeq = isEndpoint(entity) && entity.getDevice().modelID === "ZG-IR01";
+    return expected === seq || (lowByteSeq && seq === (expected & 0xff));
 }
 
 function messagesGet(entity: Zh.Endpoint | Zh.Group, seq: number) {

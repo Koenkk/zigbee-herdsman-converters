@@ -1,10 +1,11 @@
+import {Zcl} from "zigbee-herdsman";
 import * as fz from "../converters/fromZigbee";
 import * as exposes from "../lib/exposes";
 import * as legacy from "../lib/legacy";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
 import * as tuya from "../lib/tuya";
-import type {DefinitionWithExtend, Expose, Fz, KeyValueAny, ModernExtend, Tz} from "../lib/types";
+import type {DefinitionWithExtend, Expose, Fz, KeyValueAny, Tuya, Tz} from "../lib/types";
 import {
     addActionGroup,
     getFromLookup,
@@ -25,6 +26,24 @@ const fzZosung = zosung.fzZosung;
 const tzZosung = zosung.tzZosung;
 const ez = zosung.presetsZosung;
 const te = tuya.exposes;
+
+interface HobeianC1Cluster {
+    attributes: {
+        inputMode: number;
+        overloadProtection: number;
+        powerLimit: number;
+        overvoltageProtection: number;
+        voltageLimit: number;
+        overcurrentProtection: number;
+        currentLimit: number;
+        protectionStatus: number;
+    };
+    commands: never;
+    commandResponses: never;
+}
+
+// Bit position in `protectionStatus` equals the index
+const c1Faults = ["overload", "overvoltage", "overcurrent", "meter_offline", "config_error"];
 
 // Device reports the temperature in the selected temperature_unit instead of always in Celsius. Convert it back
 // so `temperature` (exposed with a fixed °C unit) stays consistent.
@@ -181,268 +200,161 @@ const fzLocal = {
     } satisfies Fz.Converter<"ssIasZone", undefined, ["attributeReport", "readResponse"]>,
 };
 
-function c1Gen1(metered: boolean): ModernExtend[] {
-    type SettingsCluster = {
-        attributes: Record<
-            | "input_mode"
-            | "overload_protection"
-            | "power_limit"
-            | "overvoltage_protection"
-            | "voltage_limit"
-            | "overcurrent_protection"
-            | "current_limit"
-            | "protection_status",
-            number
-        >;
-        commands: never;
-        commandResponses: never;
-    };
-    const settings = "hobeianC1Settings";
-    const relay = "genOnOff";
-    const electrical = "haElectricalMeasurement";
-    const metering = "seMetering";
-    const reports: ("attributeReport" | "readResponse")[] = ["attributeReport", "readResponse"];
-    const inputs = ["momentary", "follow", "edge", "button_detached", "button_activation", "switch_detached", "switch_activation"];
-    const startup: Record<string, number> = {off: 0, on: 1, follow: 3, previous: 255};
-    // Property, attribute, unit, min, max, raw units per user unit. Switches have no unit.
-    type Setting = keyof SettingsCluster["attributes"];
-    const limits: [Setting, number, string?, number?, number?, number?][] = [
-        ["overload_protection", 0xd031],
-        ["power_limit", 0xd032, "W", 1, 3500, 1],
-        ["overvoltage_protection", 0xd033],
-        ["voltage_limit", 0xd034, "V", 110, 265, 1],
-        ["overcurrent_protection", 0xd035],
-        ["current_limit", 0xd036, "A", 1, 16, 1000],
-    ];
-    const faults = ["overload", "overvoltage", "overcurrent", "meter_offline", "config_error", "trip_save_pending"];
-    // Field, ZCL name, ID, divisor, invalid code, unit.
-    const readings: [string, string, number, number, number, string | null][] = [
-        ["voltage", "rmsVoltage", 0x0505, 10, 65535, "V"],
-        ["current", "rmsCurrent", 0x0508, 1000, 65535, "A"],
-        ["power", "activePower", 0x050b, 1, -32768, "W"],
-        ["ac_frequency", "acFrequency", 0x0300, 100, 65535, "Hz"],
-        ["reactive_power", "reactivePower", 0x050e, 1, -32768, "var"],
-        ["apparent_power", "apparentPower", 0x050f, 1, 65535, "VA"],
-        ["power_factor", "powerFactor", 0x0510, 100, -128, null],
-        ["energy", "currentSummDelivered", 0x0000, 1000, 0xffffffffffff, "kWh"],
-    ];
-    const attr = (name: string, id: number, type: number, write = true) => ({
-        name,
-        ID: id,
-        type,
-        write: write ? (true as const) : undefined,
-        report: true as const,
-    });
-    const config = (expose: Expose) => expose.withCategory("config");
-    const readAttr = (data: KeyValueAny, name: string, id: number) => data[name] ?? data[id];
-
-    function settingsReport(data: KeyValueAny) {
-        const out: KeyValueAny = {};
-        const mode = readAttr(data, "input_mode", 0xd030);
-        if (inputs[mode] !== undefined) out.input_mode = inputs[mode];
-        if (!metered) return out;
-        for (const [key, id, unit, , , scale] of limits) {
-            const raw = readAttr(data, key, id);
-            if (raw !== undefined) out[key] = unit ? raw / scale : raw ? "ON" : "OFF";
-        }
-        const mask = readAttr(data, "protection_status", 0xd037);
-        if (mask !== undefined) {
-            out.protection_status = mask;
-            faults.forEach((key, i) => {
-                out[key] = Boolean(mask & (1 << i));
-            });
-        }
-        return out;
-    }
-
-    function readMeter(data: KeyValueAny, fields: (typeof readings)[number][]) {
-        const out: KeyValueAny = {};
-        for (const [key, name, id, scale, invalid] of fields) {
-            const raw = readAttr(data, name, id);
-            if (raw === undefined) continue;
-            const n = Number(raw);
-            out[key] = !Number.isFinite(n) || n === invalid || (invalid < 0 && n === -invalid) ? null : n / scale;
-        }
-        return out;
-    }
-
-    function startupState(data: KeyValueAny) {
-        const value = readAttr(data, "startUpOnOff", 0x4003);
-        const key = Object.keys(startup).find((k) => startup[k] === value);
-        return key ? {power_on_behavior: key} : {};
-    }
-
-    function controls(): Tz.Converter {
-        const keys = ["input_mode", "power_on_behavior", "return_web"];
-        if (metered) keys.push(...limits.map(([key]) => key));
-        return {
-            key: keys,
-            async convertGet(entity, key) {
-                if (key === "return_web") throw new Error("return_web is a one-shot command");
-                if (key === "power_on_behavior") await entity.read(relay, ["startUpOnOff"]);
-                else await entity.read<typeof settings, SettingsCluster>(settings, [key as Setting]);
-            },
-            async convertSet(entity, key, value) {
-                if (!("ID" in entity) || entity.ID !== 1 || typeof entity.read !== "function")
-                    throw new Error("Use the individual device on endpoint 1");
-                if (key === "return_web") {
-                    if (value !== "RETURN") throw new Error("Use RETURN to reboot into Web firmware");
-                    // No manufacturer-specific header. Device leaves Zigbee immediately after this write.
-                    await entity.write(relay, {[0x6001]: {value: 1, type: 0x10}});
-                    return;
-                }
-                if (key === "power_on_behavior") {
-                    if (typeof value !== "string" || !Object.hasOwn(startup, value)) throw new Error("Invalid power_on_behavior");
-                    if (value === "follow") {
-                        const mode = readAttr(await entity.read<typeof settings, SettingsCluster>(settings, ["input_mode"]), "input_mode", 0xd030);
-                        if (![1, 2, 5, 6].includes(mode)) throw new Error("Follow requires a wall switch input mode");
-                    }
-                    await entity.write(relay, {startUpOnOff: startup[value]});
-                    return {state: startupState(await entity.read(relay, ["startUpOnOff"]))};
-                }
-                let raw: number;
-                if (key === "input_mode") {
-                    raw = typeof value === "string" ? inputs.indexOf(value) : -1;
-                    if (raw < 0) throw new Error("Invalid input_mode");
-                } else {
-                    const spec = metered && limits.find(([k]) => k === key);
-                    if (!spec) throw new Error(`Unsupported property: ${key}`);
-                    const [, , unit, min, max, scale] = spec;
-                    if (unit) {
-                        if (
-                            typeof value !== "number" ||
-                            !Number.isFinite(value) ||
-                            value < min ||
-                            value > max ||
-                            Math.abs(value * scale - Math.round(value * scale)) > 1e-7
-                        ) {
-                            throw new Error(`${key} must be ${min}–${max} ${unit} in steps of ${1 / scale}`);
-                        }
-                        raw = Math.round(value * scale);
-                    } else {
-                        if (value !== "ON" && value !== "OFF" && typeof value !== "boolean") throw new Error("Use ON or OFF");
-                        raw = Number(value === "ON" || value === true);
-                    }
-                }
-                const payload: Partial<SettingsCluster["attributes"]> = {};
-                payload[key as Setting] = raw;
-                await entity.write<typeof settings, SettingsCluster>(settings, payload);
-                const state = settingsReport(await entity.read<typeof settings, SettingsCluster>(settings, [key as Setting]));
-                // Changing to a push button cancels follow-on-boot in c1_io.h.
-                if (key === "input_mode") Object.assign(state, startupState(await entity.read(relay, ["startUpOnOff"])));
-                return {state};
-            },
-        };
-    }
-
-    const attributes: Record<string, ReturnType<typeof attr>> = {input_mode: attr("input_mode", 0xd030, 0x30)};
-    const measurements: Expose[] = [];
-    const diagnostics: Expose[] = [];
-    const configs: Expose[] = [
-        config(e.enum("input_mode", ea.ALL, inputs).withDescription("External switch or button mode (GPIO12)")),
-        config(e.power_on_behavior(Object.keys(startup)).withDescription("Relay state at startup. Follow requires a wall switch.")),
-    ];
-    const fromZigbee: DefinitionWithExtend["fromZigbee"] = [
-        {cluster: relay, type: reports, convert: (_, msg) => startupState(msg.data)},
-        {cluster: settings, type: reports, convert: (_, msg) => settingsReport(msg.data)},
-    ];
-    const toZigbee: Tz.Converter[] = [controls()];
-    if (metered) {
-        for (const [key, id, unit, min, max, scale] of limits) {
-            attributes[key] = attr(key, id, unit ? 0x21 : 0x10);
-            configs.push(
-                config(
-                    unit
-                        ? e
-                              .numeric(key, ea.ALL)
-                              .withUnit(unit)
-                              .withValueMin(min)
-                              .withValueMax(max)
-                              .withValueStep(1 / scale)
-                        : e.binary(key, ea.ALL, "ON", "OFF"),
-                ),
-            );
-        }
-        attributes.protection_status = attr("protection_status", 0xd037, 0x20, false);
-        diagnostics.push(
-            e.numeric("protection_status", ea.STATE_GET).withCategory("diagnostic").withDescription("Protection bitmask; 0 means clear"),
-        );
-        for (const key of faults) diagnostics.push(e.binary(key, ea.STATE, true, false).withCategory("diagnostic"));
-        for (const [key, , , , , unit] of readings) {
-            const field = e.numeric(key, ea.STATE_GET);
-            measurements.push(unit ? field.withUnit(unit) : field);
-        }
-        for (const [cluster, fields] of [
-            [electrical, readings.slice(0, -1)],
-            [metering, readings.slice(-1)],
-        ] as const) {
-            fromZigbee.push({cluster, type: reports, convert: (_, msg) => readMeter(msg.data, fields)});
-            toZigbee.push({
-                key: fields.map(([key]) => key),
-                convertGet: async (entity, key) => {
-                    const field = fields.find(([k]) => k === key);
-                    if (field) await entity.read(cluster, [field[2]]);
-                },
-            });
-        }
-        toZigbee.push({
-            key: ["protection_status"],
-            convertGet: async (entity) => {
-                await entity.read<typeof settings, SettingsCluster>(settings, ["protection_status"]);
-            },
-        });
-    }
-    return [
-        m.deviceAddCustomCluster(settings, {name: settings, ID: 0xe001, attributes, commands: {}, commandsResponse: {}}),
-        m.onOff({powerOnBehavior: false}),
-        {
-            isModernExtend: true,
-            fromZigbee,
-            toZigbee,
-            exposes: [
-                ...measurements,
-                ...diagnostics,
-                ...configs,
-                config(e.enum("return_web", ea.SET, ["RETURN"]).withDescription("Reboot into Web firmware. Zigbee will go offline.")),
-            ],
-            configure: [
-                async (device) => {
-                    const ep = device.getEndpoint(1);
-                    await ep.read(relay, ["startUpOnOff"]);
-                    await ep.read<typeof settings, SettingsCluster>(settings, ["input_mode"]);
-                    if (metered) {
-                        // Firmware pushes snapshots to the coordinator; no polling or extra reporting timers.
-                        for (const pair of [limits.slice(0, 2), limits.slice(2, 4), limits.slice(4)]) {
-                            await ep.read<typeof settings, SettingsCluster>(
-                                settings,
-                                pair.map(([key]) => key),
-                            );
-                        }
-                        await ep.read<typeof settings, SettingsCluster>(settings, ["protection_status"]);
-                        await ep.read(electrical, ["rmsVoltage", "rmsCurrent", "activePower"]);
-                        await ep.read(electrical, ["acFrequency", "reactivePower", "apparentPower", "powerFactor"]);
-                        await ep.read(metering, ["currentSummDelivered"]);
-                    }
-                },
-            ],
+const c1Extend = [
+    m.deviceAddCustomCluster("hobeianC1", {
+        name: "hobeianC1",
+        ID: 0xe001,
+        attributes: {
+            inputMode: {name: "inputMode", ID: 0xd030, type: Zcl.DataType.ENUM8, write: true},
+            overloadProtection: {name: "overloadProtection", ID: 0xd031, type: Zcl.DataType.BOOLEAN, write: true},
+            powerLimit: {name: "powerLimit", ID: 0xd032, type: Zcl.DataType.UINT16, write: true},
+            overvoltageProtection: {name: "overvoltageProtection", ID: 0xd033, type: Zcl.DataType.BOOLEAN, write: true},
+            voltageLimit: {name: "voltageLimit", ID: 0xd034, type: Zcl.DataType.UINT16, write: true},
+            overcurrentProtection: {name: "overcurrentProtection", ID: 0xd035, type: Zcl.DataType.BOOLEAN, write: true},
+            currentLimit: {name: "currentLimit", ID: 0xd036, type: Zcl.DataType.UINT16, write: true},
+            protectionStatus: {name: "protectionStatus", ID: 0xd037, type: Zcl.DataType.UINT8},
         },
-    ];
-}
+        commands: {},
+        commandsResponse: {},
+    }),
+    m.onOff({powerOnBehavior: false}),
+    m.enumLookup({
+        name: "power_on_behavior",
+        cluster: "genOnOff",
+        attribute: "startUpOnOff",
+        lookup: {off: 0, on: 1, follow: 3, previous: 255},
+        description: "Relay state at startup, follow requires a wall switch input mode",
+        entityCategory: "config",
+    }),
+    m.enumLookup<"hobeianC1", HobeianC1Cluster>({
+        name: "input_mode",
+        cluster: "hobeianC1",
+        attribute: "inputMode",
+        lookup: {momentary: 0, follow: 1, edge: 2, button_detached: 3, button_activation: 4, switch_detached: 5, switch_activation: 6},
+        description: "External switch or button mode",
+        entityCategory: "config",
+    }),
+    m.enumLookup({
+        name: "return_web",
+        cluster: "genOnOff",
+        attribute: {ID: 0x6001, type: Zcl.DataType.BOOLEAN},
+        lookup: {RETURN: 1},
+        description: "Reboot into web firmware, Zigbee will go offline",
+        access: "SET",
+        entityCategory: "config",
+    }),
+];
 
 export const definitions: DefinitionWithExtend[] = [
     {
-        fingerprint: [{modelID: "C1-GEN1", manufacturerName: "HOBEIAN"}],
+        zigbeeModel: ["C1-GEN1"],
         model: "C1-GEN1",
         vendor: "HOBEIAN",
-        description: "C1 Gen1 relay",
-        extend: c1Gen1(false),
+        description: "Relay",
+        extend: c1Extend,
     },
     {
-        fingerprint: [{modelID: "C1M-GEN1", manufacturerName: "HOBEIAN"}],
+        zigbeeModel: ["C1M-GEN1"],
         model: "C1M-GEN1",
         vendor: "HOBEIAN",
-        description: "C1M Gen1 relay with energy metering and protection",
-        extend: c1Gen1(true),
+        description: "Relay with energy metering and protection",
+        extend: [
+            ...c1Extend,
+            m.electricityMeter({acFrequency: true, powerFactor: true, apparentPower: true, configureReporting: false}),
+            m.binary<"hobeianC1", HobeianC1Cluster>({
+                name: "overload_protection",
+                cluster: "hobeianC1",
+                attribute: "overloadProtection",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Switch off when the power limit is exceeded",
+                entityCategory: "config",
+            }),
+            m.numeric<"hobeianC1", HobeianC1Cluster>({
+                name: "power_limit",
+                cluster: "hobeianC1",
+                attribute: "powerLimit",
+                unit: "W",
+                valueMin: 1,
+                valueMax: 3500,
+                valueStep: 1,
+                description: "Overload protection threshold",
+                entityCategory: "config",
+            }),
+            m.binary<"hobeianC1", HobeianC1Cluster>({
+                name: "overvoltage_protection",
+                cluster: "hobeianC1",
+                attribute: "overvoltageProtection",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Switch off when the voltage limit is exceeded",
+                entityCategory: "config",
+            }),
+            m.numeric<"hobeianC1", HobeianC1Cluster>({
+                name: "voltage_limit",
+                cluster: "hobeianC1",
+                attribute: "voltageLimit",
+                unit: "V",
+                valueMin: 110,
+                valueMax: 265,
+                valueStep: 1,
+                description: "Overvoltage protection threshold",
+                entityCategory: "config",
+            }),
+            m.binary<"hobeianC1", HobeianC1Cluster>({
+                name: "overcurrent_protection",
+                cluster: "hobeianC1",
+                attribute: "overcurrentProtection",
+                valueOn: ["ON", 1],
+                valueOff: ["OFF", 0],
+                description: "Switch off when the current limit is exceeded",
+                entityCategory: "config",
+            }),
+            m.numeric<"hobeianC1", HobeianC1Cluster>({
+                name: "current_limit",
+                cluster: "hobeianC1",
+                attribute: "currentLimit",
+                unit: "A",
+                valueMin: 1,
+                valueMax: 16,
+                valueStep: 0.001,
+                scale: 1000,
+                description: "Overcurrent protection threshold",
+                entityCategory: "config",
+            }),
+            {
+                isModernExtend: true,
+                exposes: [e.power_reactive(), ...c1Faults.map((name) => e.binary(name, ea.STATE, true, false).withCategory("diagnostic"))],
+                fromZigbee: [
+                    {
+                        cluster: "hobeianC1",
+                        type: ["attributeReport", "readResponse"],
+                        convert: (model, msg, publish, options, meta) => {
+                            const status = msg.data.protectionStatus;
+                            if (status === undefined) return;
+                            return Object.fromEntries(c1Faults.map((name, i) => [name, (status & (1 << i)) !== 0]));
+                        },
+                    } satisfies Fz.Converter<"hobeianC1", HobeianC1Cluster, ["attributeReport", "readResponse"]>,
+                ],
+                configure: [
+                    async (device) => {
+                        const endpoint = device.getEndpoint(1);
+                        // Measurements are pushed by the firmware without configuring reporting, only the scaling has to be set
+                        endpoint.saveClusterAttributeKeyValue("haElectricalMeasurement", {
+                            acVoltageMultiplier: 1,
+                            acVoltageDivisor: 10,
+                            acCurrentMultiplier: 1,
+                            acCurrentDivisor: 1000,
+                            acFrequencyMultiplier: 1,
+                            acFrequencyDivisor: 100,
+                        });
+                        endpoint.saveClusterAttributeKeyValue("seMetering", {multiplier: 1, divisor: 1000});
+                        endpoint.save();
+                        await endpoint.read<"hobeianC1", HobeianC1Cluster>("hobeianC1", ["protectionStatus"]);
+                    },
+                ],
+            },
+        ],
     },
     {
         zigbeeModel: ["ZG-IR01", "HS-IR01"],
@@ -2851,7 +2763,7 @@ export const definitions: DefinitionWithExtend[] = [
         zigbeeModel: ["ZG-IR02"],
         model: "ZG-IR02",
         vendor: "HOBEIAN",
-        description: "Smart Air IR remote switch",
+        description: "Smart air conditioner IR remote",
         extend: [
             tuya.modernExtend.tuyaBase({dp: true}),
             zosung.zosungExtend.addZosungIRTransmitCluster(),
@@ -2863,31 +2775,23 @@ export const definitions: DefinitionWithExtend[] = [
             fzZosung.zosung_send_ir_code_02,
             fzZosung.zosung_send_ir_code_03,
             fzZosung.zosung_send_ir_code_04,
-            fzZosung.zosung_send_ir_code_05,
-            fz.battery,
+            fzLocal.zgIr01LearnedIrCode,
         ],
-        toZigbee: [tzLocal.zgIr01IrCodeToSend, tzZosung.zosung_learn_ir_code],
+        toZigbee: [tzLocal.zgIr01IrCodeToSend],
         exposes: [
             e
                 .numeric("air_id", ea.STATE_SET)
                 .withValueMin(0)
                 .withValueMax(547)
-                .withDescription("Air conditioner [Air ID], Air ID: https://www.zigbee2mqtt.io/devices/ZG-IR02.html"),
-
+                .withDescription("Air conditioner code, see the device page for the supported codes"),
             e
                 .numeric("brand_id", ea.STATE_SET)
                 .withValueMin(0)
                 .withValueMax(114)
-                .withDescription(
-                    "Enter the air Brand ID [Brand ID], When clicking Auto pairing[start].Brand ID: https://www.zigbee2mqtt.io/devices/ZG-IR02.html,",
-                ),
-
+                .withDescription("Air conditioner brand used for auto pairing, see the device page for the supported brands"),
             e
                 .enum("auto_pairing", ea.STATE_SET, ["auto", "start", "next", "stop_save", "no_brand_id"])
-                .withDescription(
-                    "Test code issuance via Brand ID. Send the next group at an interval of 2 seconds,You must enter the Brand ID first.",
-                ),
-
+                .withDescription("Test the codes of the selected brand_id one by one, use stop_save once the air conditioner responds"),
             e
                 .climate()
                 .withSetpoint("occupied_heating_setpoint", 16, 30, 1)
@@ -2896,56 +2800,22 @@ export const definitions: DefinitionWithExtend[] = [
                 .withSwingMode(["on", "off"])
                 .withLocalTemperature(ea.STATE),
             e.humidity(),
-            //ez.learn_ir_code().withDescription("Turn on to learn new IR code "),
-            e
-                .enum("learn_ircode", ea.STATE_SET, ["stop", "start"])
-                .withDescription(
-                    "After enabling, received IR codes will be uploaded for display. It exits if no code is received within a 30-second timeout..",
-                ),
+            e.enum("learn_ircode", ea.STATE_SET, ["stop", "start"]).withDescription("Learn a new IR code, stops after 30 seconds without a signal"),
             ez.learned_ir_code(),
             ez.learned_ir_timings(),
-            ez
-                .ir_code_to_send()
-                .withDescription(
-                    "The IR code to send by device (Support SmartIR IR code library https://github.com/smartHomeHub/SmartIR/blob/master/docs/CLIMATE.md)",
+            ez.ir_code_to_send(),
+            ez.ir_emitter(),
+            ...[1, 2, 3, 4, 5, 6].flatMap((i) => [
+                e.binary(`switch_${i}`, ea.STATE_SET, "ON", "OFF").withDescription(`IR switch ${i}`),
+                ...["on", "off"].map((state) =>
+                    e
+                        .enum(`switch_${i}_${state}`, ea.STATE_SET, ["study", "registered", "unregistered"])
+                        .withDescription(`Switch ${i} ${state} IR code study and study status`),
                 ),
-
-            ez.ir_emitter().withDescription("IR emitter feature"),
-
-            e.binary("switch1", ea.STATE_SET, "ON", "OFF").withDescription("IR Switch1"),
-            e.binary("switch2", ea.STATE_SET, "ON", "OFF").withDescription("IR Switch2"),
-            e.binary("switch3", ea.STATE_SET, "ON", "OFF").withDescription("IR Switch3"),
-            e.binary("switch4", ea.STATE_SET, "ON", "OFF").withDescription("IR Switch4"),
-            e.binary("switch5", ea.STATE_SET, "ON", "OFF").withDescription("IR Switch5"),
-            e.binary("switch6", ea.STATE_SET, "ON", "OFF").withDescription("IR Switch6"),
-
-            e.enum("switch1_on", ea.STATE_SET, ["study", "registered", "unregistered"]).withDescription("Switch 1 on IR code Study and Study status"),
-            e
-                .enum("switch1_off", ea.STATE_SET, ["study", "registered", "unregistered"])
-                .withDescription("Switch 1 off IR code Study and Study status"),
-            e.enum("switch2_on", ea.STATE_SET, ["study", "registered", "unregistered"]).withDescription("Switch 2 on IR code Study and Study status"),
-            e
-                .enum("switch2_off", ea.STATE_SET, ["study", "registered", "unregistered"])
-                .withDescription("Switch 2 off IR code Study and Study status"),
-            e.enum("switch3_on", ea.STATE_SET, ["study", "registered", "unregistered"]).withDescription("Switch 3 on IR code Study and Study status"),
-            e
-                .enum("switch3_off", ea.STATE_SET, ["study", "registered", "unregistered"])
-                .withDescription("Switch 3 off IR code Study and Study status"),
-            e.enum("switch4_on", ea.STATE_SET, ["study", "registered", "unregistered"]).withDescription("Switch 4 on IR code Study and Study status"),
-            e
-                .enum("switch4_off", ea.STATE_SET, ["study", "registered", "unregistered"])
-                .withDescription("Switch 4 off IR code Study and Study status"),
-            e.enum("switch5_on", ea.STATE_SET, ["study", "registered", "unregistered"]).withDescription("Switch 5 on IR code Study and Study status"),
-            e
-                .enum("switch5_off", ea.STATE_SET, ["study", "registered", "unregistered"])
-                .withDescription("Switch 5 off IR code Study and Study status"),
-            e.enum("switch6_on", ea.STATE_SET, ["study", "registered", "unregistered"]).withDescription("Switch 6 on IR code Study and Study status"),
-            e
-                .enum("switch6_off", ea.STATE_SET, ["study", "registered", "unregistered"])
-                .withDescription("Switch 6 off IR code Study and Study status"),
-            tuya.exposes.temperatureUnit(),
-            tuya.exposes.temperatureCalibration(),
-            tuya.exposes.humidityCalibration(),
+            ]),
+            te.temperatureUnit(),
+            te.temperatureCalibration(),
+            te.humidityCalibration(),
             e.battery(),
         ],
         meta: {
@@ -2963,7 +2833,7 @@ export const definitions: DefinitionWithExtend[] = [
                         no_brand_id: tuya.enum(4),
                     }),
                 ],
-                [115, "occupied_heating_setpoint", tuya.valueConverter.raw],
+                [104, "learn_ircode", tuya.valueConverterBasic.lookup({stop: tuya.enum(0), start: tuya.enum(1)})],
                 [
                     105,
                     "system_mode",
@@ -2977,32 +2847,22 @@ export const definitions: DefinitionWithExtend[] = [
                     }),
                 ],
                 [106, "fan_mode", tuya.valueConverterBasic.lookup({auto: tuya.enum(0), low: tuya.enum(1), medium: tuya.enum(2), high: tuya.enum(3)})],
-                [113, "swing_mode", tuya.valueConverterBasic.lookup({off: tuya.enum(0), on: tuya.enum(1)})],
-                [104, "learn_ircode", tuya.valueConverterBasic.lookup({stop: tuya.enum(0), start: tuya.enum(1)})],
-                [1, "switch1", tuya.valueConverter.onOff],
-                [2, "switch2", tuya.valueConverter.onOff],
-                [3, "switch3", tuya.valueConverter.onOff],
-                [4, "switch4", tuya.valueConverter.onOff],
-                [5, "switch5", tuya.valueConverter.onOff],
-                [6, "switch6", tuya.valueConverter.onOff],
-                [109, "local_temperature", tuya.valueConverter.divideBy10],
-                [110, "humidity", tuya.valueConverter.raw],
-                [112, "battery", tuya.valueConverter.raw],
-                [111, "temperature_unit", tuya.valueConverter.temperatureUnit],
                 [107, "temperature_calibration", tuya.valueConverter.divideBy10],
                 [108, "humidity_calibration", tuya.valueConverter.raw],
-                [120, "switch1_on", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
-                [121, "switch1_off", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
-                [122, "switch2_on", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
-                [123, "switch2_off", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
-                [124, "switch3_on", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
-                [125, "switch3_off", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
-                [126, "switch4_on", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
-                [127, "switch4_off", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
-                [128, "switch5_on", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
-                [129, "switch5_off", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
-                [130, "switch6_on", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
-                [131, "switch6_off", tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)})],
+                [109, "local_temperature", tuya.valueConverter.divideBy10],
+                [110, "humidity", tuya.valueConverter.raw],
+                [111, "temperature_unit", tuya.valueConverter.temperatureUnit],
+                [112, "battery", tuya.valueConverter.raw],
+                [113, "swing_mode", tuya.valueConverterBasic.lookup({off: tuya.enum(0), on: tuya.enum(1)})],
+                [115, "occupied_heating_setpoint", tuya.valueConverter.raw],
+                ...[1, 2, 3, 4, 5, 6].flatMap((i): Tuya.MetaTuyaDataPoints => {
+                    const study = tuya.valueConverterBasic.lookup({study: tuya.enum(0), registered: tuya.enum(1), unregistered: tuya.enum(2)});
+                    return [
+                        [i, `switch_${i}`, tuya.valueConverter.onOff],
+                        [118 + i * 2, `switch_${i}_on`, study],
+                        [119 + i * 2, `switch_${i}_off`, study],
+                    ];
+                }),
             ],
         },
     },
