@@ -643,7 +643,7 @@ describe("FP400 definition", () => {
             const stop = await start(device);
             await vi.advanceTimersByTimeAsync(60000);
             expect(occupancyReads(device, 3)).toBe(0);
-            for (const id of [4, 5, 6, 7, 8, 9, 10]) expect(occupancyReads(device, id), `endpoint ${id}`).toBe(1);
+            for (const id of [4, 5, 6, 7, 8, 9, 10]) expect(device.getEndpoint(id).read).not.toHaveBeenCalled();
             await stop();
         });
 

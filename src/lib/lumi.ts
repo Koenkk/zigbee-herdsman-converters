@@ -3073,7 +3073,7 @@ function fp400DecodeZones(value: unknown): KeyValue[] | undefined {
 /**
  * The sensor's own detection zones, on endpoints 3-10 (zone_id_N tells which zone an endpoint carries). The zones the
  * sensor has report their occupancy in the reporting entries room presence and the light leave (fp400ShareReporting);
- * everything else is polled, also on endpoints without a zone, which answer too. Configure reads are left out. The zone
+ * the poll falls back to all zone endpoints if childEndpointList is unavailable. Configure reads are left out. The zone
  * list (native_zones) is read on the first poll, after each native_zone or native_zone_remove, on refresh, and when the
  * poll finds zones created or removed in the Aqara app. From two zones on, the list takes more than one frame, and Ember
  * coordinators pass on only the first (Koenkk/zigbee-herdsman#1886): there the read fails and the list is not published.
@@ -3242,8 +3242,8 @@ function fp400NativeZones(): ModernExtend[] {
                     await listZones(device);
                 }
                 const reported: number[] = device.meta?.fp400ReportedEndpoints ?? [];
-                for (const name of endpointNames) {
-                    const endpoint = device.getEndpoint(Number(name));
+                for (const id of zones ?? FP400_ZONE_ENDPOINTS) {
+                    const endpoint = device.getEndpoint(id);
                     const reads: Promise<unknown>[] = [
                         endpoint.read<"aqaraFp400Radar", AqaraFp400Radar>("aqaraFp400Radar", ["zoneId", "humanCount"], {manufacturerCode}),
                     ];
