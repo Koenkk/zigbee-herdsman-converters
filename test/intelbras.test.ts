@@ -1,10 +1,11 @@
 import {createCipheriv, createDecipheriv} from "node:crypto";
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {findByDevice} from "../src/index";
+import {logger} from "../src/lib/logger";
 import type {Fz, KeyValueAny, Tz} from "../src/lib/types";
 import {mockDevice} from "./utils";
 
-// Encrypted Tuya lock protocol shared by the Intelbras IFR 7001 and the NEO by Avant Stark Zigbee.
+// Encrypted Tuya lock protocol (TY0A01) shared by Intelbras, NEO by Avant, and Moes locks.
 // Tests start from an established session and play the lock's side with real AES-128-ECB frames.
 
 const KEY = "00112233445566778899aabbccddeeff";
@@ -19,10 +20,10 @@ const decrypt = (payload: Buffer) => {
     return Buffer.concat([d.update(payload), d.final()]);
 };
 
-async function setup(manufacturerName: string) {
+async function setup(manufacturerName: string, metaKey: "tuyaEncryptedLock" | "intelbrasLock" = "tuyaEncryptedLock") {
     const device = mockDevice({modelID: "TY0A01", manufacturerName, endpoints: [{ID: 1, inputClusters: ["genBasic"]}]}, "EndDevice");
     vi.spyOn(device, "save").mockImplementation(() => {});
-    device.meta.intelbrasLock = {phase: "ready", key: KEY, baseKey: "", nonce: "", sequence: 1, replay: 1, authKey: "12345678"};
+    device.meta[metaKey] = {phase: "ready", key: KEY, baseKey: "", nonce: "", sequence: 1, replay: 1, authKey: "12345678"};
     const definition = await findByDevice(device);
     const endpoint = device.getEndpoint(1);
     const published: KeyValueAny[] = [];
@@ -31,7 +32,7 @@ async function setup(manufacturerName: string) {
 
     // Lock -> coordinator: one encrypted report with a sequence and datapoints.
     const report = async (sequence: number, ...points: number[][]) => {
-        const fz = definition.fromZigbee.find((c) => c.cluster === "intelbrasLock") as Fz.Converter;
+        const fz = definition.fromZigbee.find((c) => c.cluster === "tuyaEncryptedLock") as Fz.Converter;
         const msg = {type: "commandReport", data: {payload: encrypt([sequence >> 8, sequence & 0xff, ...points.flat()])}, device, endpoint, meta: {}};
         const result = await fz.convert(definition, msg as unknown as Fz.Message, publish, options, {device} as unknown as Fz.Meta);
         if (result) published.push(result);
@@ -98,7 +99,7 @@ describe("NEO by Avant Stark Zigbee", () => {
 
     it("decodes access events and battery like the IFR 7001", async () => {
         const log = async (dp: number, id: number) => {
-            const fz = t.definition.fromZigbee.find((c) => c.cluster === "intelbrasLock") as Fz.Converter;
+            const fz = t.definition.fromZigbee.find((c) => c.cluster === "tuyaEncryptedLock") as Fz.Converter;
             const header = [0, 11, 0, 0x38, 0x6d, 0x70, 0xb6];
             const msg = {type: "commandLogReport", data: {payload: encrypt([...header, ...point(dp, 2, [0, 0, 0, id])])}, device: t.device, meta: {}};
             return await fz.convert(t.definition, msg as unknown as Fz.Message, () => {}, {}, {device: t.device} as unknown as Fz.Meta);
@@ -181,7 +182,8 @@ describe("Intelbras IFR 7001", () => {
 
     beforeEach(async () => {
         vi.useFakeTimers();
-        t = await setup("_TYST12_snr3p274");
+        // Keep IFR 7001 tests on the legacy meta key to verify backwards compatibility with existing database.db sessions.
+        t = await setup("_TYST12_snr3p274", "intelbrasLock");
     });
 
     afterEach(() => {
@@ -234,11 +236,102 @@ describe("Intelbras IFR 3000+", () => {
     it("reports which PIN opened the door", async () => {
         // Captured from a real IFR 3000+: administrator PIN (ID 0), then a second PIN (ID 2).
         const log = async (header: number[], id: number) => {
-            const fz = t.definition.fromZigbee.find((c) => c.cluster === "intelbrasLock") as Fz.Converter;
+            const fz = t.definition.fromZigbee.find((c) => c.cluster === "tuyaEncryptedLock") as Fz.Converter;
             const msg = {type: "commandLogReport", data: {payload: encrypt([...header, ...point(2, 2, [0, 0, 0, id])])}, device: t.device, meta: {}};
             return await fz.convert(t.definition, msg as unknown as Fz.Message, () => {}, {}, {device: t.device} as unknown as Fz.Meta);
         };
         expect(await log([0x00, 0x90, 0x00, 0x6b, 0x17, 0x36, 0x72], 0)).toStrictEqual({action: "access_pin", action_user: 0});
         expect(await log([0x00, 0x99, 0x00, 0x6b, 0x17, 0x36, 0x81], 2)).toStrictEqual({action: "access_pin", action_user: 2});
+    });
+});
+
+describe("Moes encrypted locks (ZDL-SNM10-BK-MS / X1-Pro)", () => {
+    let t: Awaited<ReturnType<typeof setup>>;
+
+    beforeEach(async () => {
+        vi.useFakeTimers();
+        t = await setup("_TYST12_yr4g31kf");
+    });
+
+    afterEach(() => {
+        t.stop();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    it("matches both Moes variants with access_card and without untested sound_volume or credential controls", async () => {
+        const x1Pro = await setup("_TYST12_bfejtdig");
+        try {
+            expect(t.definition.model).toBe("ZDL-SNM10-BK-MS");
+            expect(x1Pro.definition.model).toBe("X1-Pro");
+            for (const def of [t.definition, x1Pro.definition]) {
+                expect(def.vendor).toBe("Moes");
+                const exposes = def.exposes as {name: string; values?: string[]}[];
+                const names = exposes.map((x) => x.name);
+                expect(names).toContain("battery");
+                expect(names).toContain("action_user");
+                expect(names).not.toContain("sound_volume");
+                expect(names).not.toContain("credential_enroll");
+                expect(names).not.toContain("credential_delete");
+                expect(exposes.find((x) => x.name === "action")?.values).toStrictEqual([
+                    "access_fingerprint",
+                    "access_pin",
+                    "access_card",
+                    "access_remote",
+                ]);
+                const tzKeys = def.toZigbee.flatMap((c) => c.key);
+                expect(tzKeys).toContain("state");
+                expect(tzKeys).not.toContain("sound_volume");
+                expect(tzKeys).not.toContain("credential_enroll");
+                expect(tzKeys).not.toContain("credential_delete");
+                expect(tzKeys).not.toContain("credential_cancel");
+            }
+        } finally {
+            await x1Pro.stop();
+        }
+    });
+
+    it("decodes lock state from DP47, ignores DP57/DP8, and logs unknown enum values at debug level", async () => {
+        const debugSpy = vi.spyOn(logger, "debug");
+        expect(await t.report(10, point(47, 4, [0]))).toStrictEqual({state: "UNLOCK"});
+        expect(await t.report(11, point(47, 4, [1]))).toStrictEqual({state: "LOCK"});
+        expect(await t.report(12, point(47, 4, [2]))).toStrictEqual({});
+        expect(debugSpy).toHaveBeenCalledWith(expect.stringContaining("dp=47, type=4, length=1, value=02"), "zhc:tuya:encryptedlock");
+        expect(debugSpy).not.toHaveBeenCalledWith(expect.stringContaining(KEY), expect.anything());
+        // DP57 appeared once on X1-Pro without reporting LOCK, and DP8 belongs to Stark Zigbee; both must be ignored.
+        expect(await t.report(13, point(57, 1, [1]))).toStrictEqual({});
+        expect(await t.report(14, point(8, 1, [1]))).toStrictEqual({});
+    });
+
+    it("decodes battery and access events across commandReport and commandLogReport and logs unknown DPs", async () => {
+        const debugSpy = vi.spyOn(logger, "debug");
+        const log = async (...points: number[][]) => {
+            const fz = t.definition.fromZigbee.find((c) => c.cluster === "tuyaEncryptedLock") as Fz.Converter;
+            const header = [0, 11, 0, 0x38, 0x6d, 0x70, 0xb6];
+            const msg = {type: "commandLogReport", data: {payload: encrypt([...header, ...points.flat()])}, device: t.device, meta: {}};
+            return await fz.convert(t.definition, msg as unknown as Fz.Message, () => {}, {}, {device: t.device} as unknown as Fz.Meta);
+        };
+        // Battery arrives via commandReport on X1-Pro (0x64 = 100%) and via commandLogReport on ZDL-SNM10-BK-MS (0x2c = 44%).
+        expect(await t.report(15, point(10, 2, [0, 0, 0, 0x64]))).toStrictEqual({battery: 100});
+        expect(await log(point(10, 2, [0, 0, 0, 0x2c]))).toStrictEqual({battery: 44});
+        expect(await log(point(10, 2, [0, 0, 0, 150]))).toStrictEqual({});
+        // Captured hardware payloads (ID 0 is valid on ZDL-SNM10-BK-MS; IDs 11/1/13 from X1-Pro).
+        expect(await log(point(1, 2, [0, 0, 0, 0x00]))).toStrictEqual({action: "access_fingerprint", action_user: 0});
+        expect(await log(point(1, 2, [0, 0, 0, 0x0b]))).toStrictEqual({action: "access_fingerprint", action_user: 11});
+        expect(await log(point(2, 2, [0, 0, 0, 0x00]))).toStrictEqual({action: "access_pin", action_user: 0});
+        expect(await log(point(5, 2, [0, 0, 0, 0x00]))).toStrictEqual({action: "access_card", action_user: 0});
+        expect(await log(point(5, 2, [0, 0, 0, 0x0d]))).toStrictEqual({action: "access_card", action_user: 13});
+        // DP41 arrives via commandLogReport on X1-Pro and via commandReport on ZDL-SNM10-BK-MS.
+        expect(await log(point(41, 2, [0, 0, 2, 0xbc]))).toStrictEqual({action: "access_remote"});
+        expect(await t.report(16, point(41, 2, [0, 0, 0, 0x00]))).toStrictEqual({action: "access_remote"});
+        expect(await log(point(22, 1, [0x01]))).toStrictEqual({});
+        expect(debugSpy).toHaveBeenCalledWith(expect.stringContaining("dp=22, type=1, length=1, value=01"), "zhc:tuya:encryptedlock");
+    });
+
+    it("sends remote lock/unlock via DP49 without inventing LOCK state", async () => {
+        expect(await t.set({state: "UNLOCK"})).toBeUndefined();
+        expect(t.lastSent()).toStrictEqual({dp: 49, value: [1, 0, 1, ...Buffer.from("12345678"), 0, 1]});
+        expect(await t.set({state: "LOCK"})).toBeUndefined();
+        expect(t.lastSent()).toStrictEqual({dp: 49, value: [0, 0, 1, ...Buffer.from("12345678"), 0, 1]});
     });
 });

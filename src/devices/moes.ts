@@ -6,6 +6,7 @@ import * as legacy from "../lib/legacy";
 import * as m from "../lib/modernExtend";
 import * as reporting from "../lib/reporting";
 import * as tuya from "../lib/tuya";
+import {createTuyaEncryptedLock, type EncryptedLockProfile} from "../lib/tuya/encryptedLock";
 import type {DefinitionWithExtend, Fz, Tuya, Tz} from "../lib/types";
 import * as utils from "../lib/utils";
 import * as zosung from "../lib/zosung";
@@ -13,6 +14,16 @@ import * as zosung from "../lib/zosung";
 const e = exposes.presets;
 const ea = exposes.access;
 const te = tuya.exposes;
+
+const moesEncryptedLockProfile: EncryptedLockProfile = {
+    stateMode: "enumDp47",
+    accessDps: {
+        1: {action: "access_fingerprint", hasUserId: true},
+        2: {action: "access_pin", hasUserId: true},
+        5: {action: "access_card", hasUserId: true},
+        41: {action: "access_remote", hasUserId: false, allowReport: true},
+    },
+};
 
 const fzZosung = zosung.fzZosung;
 const tzZosung = zosung.tzZosung;
@@ -3185,4 +3196,22 @@ export const definitions: DefinitionWithExtend[] = [
             ],
         },
     },
+    createTuyaEncryptedLock(
+        {
+            fingerprint: [{modelID: "TY0A01", manufacturerName: "_TYST12_yr4g31kf"}],
+            model: "ZDL-SNM10-BK-MS",
+            vendor: "Moes",
+            description: "Smart fingerprint/PIN/RFID door handle lock",
+        },
+        moesEncryptedLockProfile,
+    ),
+    createTuyaEncryptedLock(
+        {
+            fingerprint: [{modelID: "TY0A01", manufacturerName: "_TYST12_bfejtdig"}],
+            model: "X1-Pro",
+            vendor: "Moes",
+            description: "Smart fingerprint/PIN/NFC door lock",
+        },
+        moesEncryptedLockProfile,
+    ),
 ];
