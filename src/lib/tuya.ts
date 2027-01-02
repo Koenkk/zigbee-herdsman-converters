@@ -1355,7 +1355,9 @@ export const skip = {
 
 export const configureMagicPacket = async (device: Zh.Device, coordinatorEndpoint: Zh.Endpoint) => {
     await utils.ignoreUnsupportedAttribute(async () => {
-        await device.endpoints[0].read("genBasic", ["manufacturerName", "zclVersion", "appVersion", "modelId", "powerSource", 0xfffe]);
+        // Some devices end up with a bogus endpoint 0 (e.g. TYZGTH1CH-D1RF), which doesn't respond
+        const endpoint = device.endpoints.find((e) => e.ID !== 0) ?? device.endpoints[0];
+        await endpoint.read("genBasic", ["manufacturerName", "zclVersion", "appVersion", "modelId", "powerSource", 0xfffe]);
     }, "Tuya configureMagicPacket");
 };
 
@@ -4815,7 +4817,7 @@ const tuyaModernExtend = {
                     .withDescription("Temperature lower than value"),
             );
 
-        const handlers = getHandlersForDP("auto_settings", 0x77, dataTypes.string, {
+        const [[fz], [tz]] = getHandlersForDP("auto_settings", 0x77, dataTypes.string, {
             from: (value: string) => {
                 const buffer = Buffer.from(value, "hex");
                 if (buffer.length > 0) {
@@ -4828,7 +4830,7 @@ const tuyaModernExtend = {
                     };
                 }
             },
-            to: async (value: KeyValueAny, meta: Tz.Meta) => {
+            to: (value: KeyValueAny) => {
                 const buffer = Buffer.alloc(13);
                 buffer.writeUint16LE(value.enabled ? 0x80 : 0x00, 0);
                 buffer.writeInt32LE(value.temp_greater_value * 10, 2);
@@ -4836,16 +4838,58 @@ const tuyaModernExtend = {
                 buffer.writeUInt8(1, 7);
                 buffer.writeInt32LE(value.temp_lower_value * 10, 8);
                 buffer.writeUInt8(value.temp_lower_then === "ON" ? 1 : 0, 12);
-                // Disable manual mode, otherwise auto settings is not applied.
-                await sendDataPointEnum(meta.device.endpoints[0], 0x65, 0, "sendData", 1);
                 return buffer.toString("hex");
             },
         });
 
+        // Individual properties, mapped to the corresponding `auto_settings` feature
+        const properties = {
+            auto_mode: "enabled",
+            temperature_threshold_high: "temp_greater_value",
+            temperature_threshold_high_action: "temp_greater_then",
+            temperature_threshold_low: "temp_lower_value",
+            temperature_threshold_low_action: "temp_lower_then",
+        };
+        const toState = (settings: KeyValueAny) => ({
+            auto_settings: settings,
+            ...Object.fromEntries(Object.entries(properties).map(([name, feature]) => [name, settings[feature]])),
+        });
+        const threshold = (name: string, description: string) =>
+            e.numeric(name, ea.STATE_SET).withValueMin(-20).withValueMax(80).withValueStep(0.1).withUnit("°C").withDescription(description);
+
         return {
-            exposes: [exp],
-            fromZigbee: handlers[0],
-            toZigbee: handlers[1],
+            exposes: [
+                e.binary("auto_mode", ea.STATE_SET, true, false).withDescription("Enable auto settings, only applied when manual mode is OFF"),
+                threshold("temperature_threshold_high", "Upper temperature threshold"),
+                e.enum("temperature_threshold_high_action", ea.STATE_SET, ["ON", "OFF"]).withDescription("Action above the upper threshold"),
+                threshold("temperature_threshold_low", "Lower temperature threshold"),
+                e.enum("temperature_threshold_low_action", ea.STATE_SET, ["ON", "OFF"]).withDescription("Action below the lower threshold"),
+                exp,
+            ],
+            fromZigbee: [
+                {
+                    ...fz,
+                    convert: async (model, msg, publish, options, meta) => {
+                        const result = (await fz.convert(model, msg, publish, options, meta)) as KeyValueAny;
+                        if (result?.auto_settings) return toState(result.auto_settings);
+                    },
+                },
+            ],
+            toZigbee: [
+                {
+                    key: ["auto_settings", ...Object.keys(properties)],
+                    convertSet: async (entity, key, value, meta) => {
+                        // All settings are written at once, keep the current value of the ones not being set.
+                        const settings = {...(meta.state.auto_settings as KeyValueAny), ...(meta.message.auto_settings as KeyValueAny)};
+                        for (const [name, feature] of Object.entries(properties)) {
+                            settings[feature] = meta.message[name] ?? settings[feature];
+                            if (settings[feature] == null) throw new Error(`'${name}' is unknown, set all auto settings at once first`);
+                        }
+                        await tz.convertSet(entity, "auto_settings", settings, {...meta, message: {auto_settings: settings}});
+                        return {state: toState(settings)};
+                    },
+                },
+            ],
             isModernExtend: true,
         };
     },

@@ -243,16 +243,8 @@ describe("lib/tuya", () => {
                 ...meta,
                 message: data.from,
             });
-            // Should disable manual mode
             expect(device.endpoints[0].command).toHaveBeenNthCalledWith(
                 1,
-                "manuSpecificTuya",
-                "sendData",
-                {seq: 1, dpValues: [{data: Buffer.from([0]), datatype: 4, dp: 101}]},
-                {disableDefaultResponse: true},
-            );
-            expect(device.endpoints[0].command).toHaveBeenNthCalledWith(
-                2,
                 "manuSpecificTuya",
                 "sendData",
                 {seq: 1, dpValues: [data.to]},
@@ -266,7 +258,19 @@ describe("lib/tuya", () => {
             // biome-ignore lint/suspicious/noExplicitAny: generic
             const msg = {data: {dpValues: [data.to]}} as Fz.Message<any, any, any>;
             const result = await fromZigbee[0].convert(definition, msg, null, null, null);
-            expect(result).toStrictEqual(data.from);
+            expect(result).toMatchObject(data.from);
+        });
+    });
+
+    describe("configureMagicPacket", () => {
+        it.each([
+            ["skips a bogus endpoint 0", [0, 1, 242], 1],
+            ["uses the first endpoint otherwise", [2, 1], 2],
+            ["uses endpoint 0 when there is no other", [0], 0],
+        ])("%s", async (_name, endpointIDs, expected) => {
+            const device = mockDevice({modelID: "TS000F", manufacturerName: "_TZ3218_7fiyo3kv", endpoints: endpointIDs.map((Id) => ({ID: Id}))});
+            await tuya.configureMagicPacket(device, null);
+            expect(device.endpoints.filter((e) => vi.mocked(e.read).mock.calls.length > 0).map((e) => e.ID)).toStrictEqual([expected]);
         });
     });
 

@@ -24225,6 +24225,7 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Smart switch with temperature/humidity sensor",
         // Device can end up with a bogus endpoint 0, which would otherwise be used as default
         endpoint: (device) => ({default: 1}),
+        version: "0.0.1",
         meta: {
             tuyaSendCommand: "sendData",
         },
@@ -24235,6 +24236,8 @@ export const definitions: DefinitionWithExtend[] = [
                 powerOutageMemory: true,
                 switchType: false,
             }),
+            // Required for the device to report relay changes made by itself (auto mode)
+            m.bindCluster({cluster: "genOnOff", clusterType: "input"}),
             tuya.modernExtend.dpChildLock({dp: 0x6f}),
             tuya.modernExtend.dpTemperature({dp: 0x66}),
             tuya.modernExtend.dpHumidity({dp: 0x67}),
