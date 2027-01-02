@@ -1831,10 +1831,10 @@ export const definitions: DefinitionWithExtend[] = [
                 commands: {},
                 commandsResponse: {},
             }),
-            m.battery({percentageReporting: false}),
+            m.battery({voltage: true, percentageReporting: false}),
             m.iasZoneAlarm({
                 zoneType: "vibration",
-                zoneAttributes: ["alarm_1"],
+                zoneAttributes: ["alarm_1", "battery_low"],
             }),
             m.numeric<"3rVirationSpecialcluster", ThirdAcceleration>({
                 name: "cool_down_time",
