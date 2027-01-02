@@ -1472,17 +1472,17 @@ describe("Inovelli baseline exposes", () => {
 describe("Inovelli firmware-gated exposes", () => {
     /**
      * VZM31-SN is the only model whose exposes depend on firmware: `Single-Pole Full Sine Wave` is
-     * removed from `switchType` starting at fw 3.0, `Toggle` is added to `fanControlMode` at fw 3.0,
+     * added to `switchType` starting at fw 3.0, `Toggle` is added to `fanControlMode` at fw 3.0,
      * `dimmingAlgorithm`/`auxDetectionLevel` appear at fw 3.05, and `dumbDetectionLevel` appears at 3.07.
      * When firmware is unknown (undefined) we expose *everything* so the UI has maximum capabilities.
      */
     describe.each([
-        {fw: undefined, singlePoleFullSine: true, fanToggle: true, dimmingAlgo: true, auxDetection: true, dumbDetection: true},
-        {fw: "2.18", singlePoleFullSine: true, fanToggle: false, dimmingAlgo: false, auxDetection: false, dumbDetection: false},
-        {fw: "3.0", singlePoleFullSine: false, fanToggle: true, dimmingAlgo: false, auxDetection: false, dumbDetection: false},
-        {fw: "3.04", singlePoleFullSine: false, fanToggle: true, dimmingAlgo: false, auxDetection: false, dumbDetection: false},
-        {fw: "3.05", singlePoleFullSine: false, fanToggle: true, dimmingAlgo: true, auxDetection: true, dumbDetection: false},
-        {fw: "3.07", singlePoleFullSine: false, fanToggle: true, dimmingAlgo: true, auxDetection: true, dumbDetection: true},
+        {fw: undefined, singlePoleFullSine: false, fanToggle: true, dimmingAlgo: true, auxDetection: true, dumbDetection: true},
+        {fw: "2.18", singlePoleFullSine: false, fanToggle: false, dimmingAlgo: false, auxDetection: false, dumbDetection: false},
+        {fw: "3.0", singlePoleFullSine: true, fanToggle: true, dimmingAlgo: false, auxDetection: false, dumbDetection: false},
+        {fw: "3.04", singlePoleFullSine: true, fanToggle: true, dimmingAlgo: false, auxDetection: false, dumbDetection: false},
+        {fw: "3.05", singlePoleFullSine: true, fanToggle: true, dimmingAlgo: true, auxDetection: true, dumbDetection: false},
+        {fw: "3.07", singlePoleFullSine: true, fanToggle: true, dimmingAlgo: true, auxDetection: true, dumbDetection: true},
     ])("VZM31-SN firmware $fw", ({fw, singlePoleFullSine, fanToggle, dimmingAlgo, auxDetection, dumbDetection}) => {
         let exposes: Expose[];
 
