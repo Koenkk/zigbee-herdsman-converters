@@ -1406,10 +1406,7 @@ export const light_onoff_brightness: Tz.Converter = {
             // randomly switching off for levels lower than some threshold. Is those cases it's better to
             // use "moveToLevel" with explicit On and Off when the state changes.
 
-            const turnOnBeforeMoveToLevel = utils.getMetaValue(entity, meta.mapped, "turnOnBeforeMoveToLevel", "allEqual", false);
-            const stateChanges = typeof meta.state.state === "string" && meta.state.state.toLowerCase() !== targetState;
-
-            if (stateChanges && !(targetState === "on" && turnOnBeforeMoveToLevel)) {
+            if (typeof meta.state.state === "string" && meta.state.state.toLowerCase() !== targetState) {
                 if (targetState === "on") {
                     // Set ExecuteIfOff, otherwise the level is ignored as the device is still off
                     // https://github.com/Koenkk/zigbee2mqtt/issues/34001
@@ -1422,9 +1419,6 @@ export const light_onoff_brightness: Tz.Converter = {
                 }
                 await on_off.convertSet(entity, "state", state, meta);
             } else {
-                if (stateChanges) {
-                    await on_off.convertSet(entity, "state", state, meta);
-                }
                 const payload = {level: Number(brightness), transtime: transition.time, ...optionalParams};
                 await entity.command("genLevelCtrl", "moveToLevel", payload, utils.getOptions(meta.mapped, entity));
             }

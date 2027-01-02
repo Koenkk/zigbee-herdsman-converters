@@ -187,13 +187,6 @@ export interface DefinitionMeta {
     turnsOffAtBrightness1?: boolean;
     moveToLevelWithOnOffDisable?: boolean | ((entity: Zh.Endpoint) => boolean);
     /**
-     * Only used with `moveToLevelWithOnOffDisable`: send `on` before `moveToLevel` when turning on,
-     * for devices that lose their color when receiving `moveToLevel` while off.
-     *
-     * @defaultValue false
-     */
-    turnOnBeforeMoveToLevel?: boolean | ((entity: Zh.Endpoint) => boolean);
-    /**
      * Omit optional optionsMask/optionsOverride parameters for devices with strict ZCL v1 compliance
      *
      * @defaultValue false

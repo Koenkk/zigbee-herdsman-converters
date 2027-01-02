@@ -592,12 +592,24 @@ describe("toZigbee converters", () => {
             return vi.mocked(device.endpoints[0].command).mock.calls.map(([cluster, command, payload]) => [cluster, command, payload]);
         };
 
-        test.each([
-            ["MiBoxer SZ5", "_TZB210_w9hcix2r"],
-            ["MiBoxer E3-ZR", "_TZB210_yatkpuha"],
-            ["other TS0505B_1", "_TZ3000_quqaeew6"],
-        ])("%s only sends on when no brightness or transition is requested", async (_name, manufacturerName) => {
-            expect(await turnOn(manufacturerName, {state: "ON"}, "OFF")).toStrictEqual([["genOnOff", "on", {}]]);
+        test("MiBoxer SZ5 turns on before restoring the level on a plain on", async () => {
+            expect(await turnOn("_TZB210_w9hcix2r", {state: "ON"}, "OFF")).toStrictEqual([
+                ["genOnOff", "on", {}],
+                ["genLevelCtrl", "moveToLevel", {level: 200, transtime: 1, optionsMask: 0, optionsOverride: 0}],
+            ]);
+        });
+
+        test("MiBoxer E3-ZR sets the level before turning on on a plain on", async () => {
+            expect(await turnOn("_TZB210_yatkpuha", {state: "ON"}, "OFF")).toStrictEqual([
+                ["genLevelCtrl", "moveToLevel", {level: 200, transtime: 1, optionsMask: 1, optionsOverride: 1}],
+                ["genOnOff", "on", {}],
+            ]);
+        });
+
+        test("other TS0505B_1 uses moveToLevelWithOnOff on a plain on", async () => {
+            expect(await turnOn("_TZ3000_quqaeew6", {state: "ON"}, "OFF")).toStrictEqual([
+                ["genLevelCtrl", "moveToLevelWithOnOff", {level: 200, transtime: 1, optionsMask: 0, optionsOverride: 0}],
+            ]);
         });
 
         test("TS0505B_1 restores the level on a plain on after being turned off with a transition", async () => {

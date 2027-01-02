@@ -1539,6 +1539,20 @@ const tzLocal = {
             const transition = utils.getTransition(entity, "brightness", meta);
             let transitionSeconds = transition.time / 10;
             let newMeta = meta;
+
+            // MiBoxer SZ5 resets to cold white when receiving moveToLevel while off, so turn it on first.
+            // https://github.com/Koenkk/zigbee2mqtt/issues/28213
+            const requestedState = utils.isString(meta.message.state) ? meta.message.state.toLowerCase() : undefined;
+            if (
+                meta.state.state !== "ON" &&
+                (requestedState === "on" || requestedState === "toggle") &&
+                (utils.isGroup(entity) ? entity.members : [entity]).some((e) => e.getDevice().manufacturerName === "_TZB210_w9hcix2r")
+            ) {
+                meta = {...meta, message: {...meta.message, state: "ON"}, state: {...meta.state, state: "ON"}};
+                newMeta = meta;
+                await tz.on_off.convertSet(entity, "state", "ON", meta);
+            }
+
             if (transitionSeconds === 0) {
                 const {message} = meta;
                 const wantedState = message.state != null ? (typeof message.state === "string" ? message.state.toLowerCase() : null) : undefined;
@@ -1548,15 +1562,6 @@ const tzLocal = {
                 if (wantedState === "off" && !isZbeacon) {
                     // Erase transition because that way we get actual instant turn off
                     newMeta.message = {state: "OFF"};
-                } else if (
-                    wantedState === "on" &&
-                    !transition.specified &&
-                    message.brightness == null &&
-                    message.brightness_percent == null &&
-                    globalStore.getValue(entity, "turnedOffWithTransition") !== true
-                ) {
-                    // Plain on: adding a transition would turn this into a brightness command, which makes
-                    // some devices lose their color, https://github.com/Koenkk/zigbee2mqtt/issues/28213
                 } else {
                     // Best we can do is set the transition to 0.1 seconds
                     // That is the same thing as is done for TS0505B_2
@@ -6014,8 +6019,6 @@ export const definitions: DefinitionWithExtend[] = [
                 e.getDevice().manufacturerName === "_TZB210_yatkpuha" ||
                 e.getDevice().manufacturerName === "_TZB210_wy1pyu1q" || // https://github.com/Koenkk/zigbee2mqtt/issues/33830
                 e.getDevice().manufacturerName === "_TZB210_w9hcix2r", // https://github.com/Koenkk/zigbee2mqtt/issues/28213
-            // Resets to cold white when receiving moveToLevel while off, https://github.com/Koenkk/zigbee2mqtt/issues/28213
-            turnOnBeforeMoveToLevel: (e) => e.getDevice().manufacturerName === "_TZB210_w9hcix2r",
         },
         toZigbee: [tzLocal.TS0505B_1_transitionFixesOnOffBrightness],
         configure: (device, coordinatorEndpoint) => {
