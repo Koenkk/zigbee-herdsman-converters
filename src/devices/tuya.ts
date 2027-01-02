@@ -24123,6 +24123,7 @@ export const definitions: DefinitionWithExtend[] = [
         description: "Smart switch with temperature/humidity sensor",
         // Device can end up with a bogus endpoint 0, which would otherwise be used as default
         endpoint: (device) => ({default: 1}),
+        version: "0.0.1",
         meta: {
             tuyaSendCommand: "sendData",
         },
@@ -24133,6 +24134,8 @@ export const definitions: DefinitionWithExtend[] = [
                 powerOutageMemory: true,
                 switchType: false,
             }),
+            // Required for the device to report relay changes made by itself (auto mode)
+            m.bindCluster({cluster: "genOnOff", clusterType: "input"}),
             tuya.modernExtend.dpChildLock({dp: 0x6f}),
             tuya.modernExtend.dpTemperature({dp: 0x66}),
             tuya.modernExtend.dpHumidity({dp: 0x67}),
@@ -24182,26 +24185,9 @@ export const definitions: DefinitionWithExtend[] = [
                 type: tuya.dataTypes.enum,
                 valueOn: ["ON", 1],
                 valueOff: ["OFF", 0],
-                description:
-                    "ON: the relay is only switched by the user, auto_mode is ignored. OFF: the device switches the relay when auto_mode is ON.",
+                description: "Manual mode, ON = auto settings disabled, OFF = auto settings enabled",
             }),
             tuya.modernExtend.dpTHZBSettings(),
-            // With this binding the device also reports relay changes through genOnOff.
-            m.bindCluster({cluster: "genOnOff", clusterType: "input"}),
-            {
-                // Without the genOnOff binding, relay changes made by the device itself (auto mode) are only reported through DP 1.
-                isModernExtend: true,
-                fromZigbee: [
-                    {
-                        cluster: "manuSpecificTuya",
-                        type: ["commandDataResponse", "commandDataReport", "commandActiveStatusReport", "commandActiveStatusReportAlt"],
-                        convert: (model, msg, publish, options, meta) => {
-                            const dpValue = msg.data.dpValues.find((d: Tuya.DpValue) => d.dp === 1);
-                            if (dpValue) return {state: tuya.getDataValue(dpValue) ? "ON" : "OFF"};
-                        },
-                    },
-                ],
-            },
         ],
     },
     {
