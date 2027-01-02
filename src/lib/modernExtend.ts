@@ -1388,9 +1388,9 @@ export function light(args: LightArgs = {}): ModernExtend {
 
     if (colorTemp || argsColor) {
         fromZigbee.push(fz.color_colortemp);
-        if (colorTemp && argsColor) toZigbee.push(tz.light_color_colortemp);
-        else if (colorTemp) toZigbee.push(tz.light_colortemp);
-        else if (argsColor) toZigbee.push(tz.light_color);
+        if (colorTemp && argsColor) toZigbee.push(endpointNames ? {...tz.light_color_colortemp, endpoints: endpointNames} : tz.light_color_colortemp);
+        else if (colorTemp) toZigbee.push(endpointNames ? {...tz.light_colortemp, endpoints: endpointNames} : tz.light_colortemp);
+        else if (argsColor) toZigbee.push(endpointNames ? {...tz.light_color, endpoints: endpointNames} : tz.light_color);
         toZigbee.push(tz.light_color_mode, tz.light_color_options);
     }
 
